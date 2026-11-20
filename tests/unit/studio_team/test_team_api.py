@@ -532,3 +532,141 @@ def test_provider_put_body_bypass_attempts_never_echo_the_key(client):
         assert r.status_code == 422
     _assert_no_key(*refused, client.get("/openapi.json"))
     assert client.get("/api/team/providers").json() == []
+
+
+# -- final-fix-wave A: dollar budgets are refused until some backend reports prices -------------------
+def _director_profile(**over):
+    body = {
+        "agent_id": "director", "tier": 2, "allow_cloud": False,
+        "targets": [{"backend": "ollama", "model": "qwen3.5:9b"}],
+    }
+    body.update(over)
+    return body
+
+
+def test_profile_put_with_budget_usd_is_refused_422_and_nothing_stored(client):
+    before = client.get("/api/team/profiles/director").json()
+    r = client.put("/api/team/profiles/director", json=_director_profile(budget_usd=5))
+    assert r.status_code == 422
+    assert "budget_usd is not enforced yet" in r.json()["detail"]
+    assert client.get("/api/team/profiles/director").json() == before
+    r2 = client.put("/api/team/profiles/director", json=_director_profile(budget_usd="5.00"))
+    assert r2.status_code == 422
+    assert client.get("/api/team/profiles/director").json() == before
+
+
+def test_profile_put_with_null_or_absent_budget_works(client):
+    assert client.put("/api/team/profiles/director", json=_director_profile(budget_usd=None)).status_code == 200
+    assert client.put("/api/team/profiles/director", json=_director_profile()).status_code == 200
+    assert client.get("/api/team/profiles/director").json()["budget_usd"] is None
+
+
+def test_stored_profile_with_budget_still_loads_through_the_api(client):
+    from decimal import Decimal
+
+    from engine.studio_team.schemas import BrainProfile
+
+    client.services.profiles.put(BrainProfile(**_director_profile(budget_usd=Decimal("2.5"))))
+    got = client.get("/api/team/profiles/director")
+    assert got.status_code == 200 and Decimal(str(got.json()["budget_usd"])) == Decimal("2.5")
+    # Re-saving it with the budget still in the body is refused, and the stored profile is untouched.
+    assert client.put("/api/team/profiles/director", json=got.json()).status_code == 422
+    assert Decimal(str(client.get("/api/team/profiles/director").json()["budget_usd"])) == Decimal("2.5")
+
+
+# -- final-fix-wave B: the SDK key has its own slot and endpoints ------------------------------------
+SDK_KEY = "AIzaSy-SDK-LEAK-CANARY-4242"
+
+
+def _assert_no_sdk_key(*responses):
+    for r in responses:
+        assert SDK_KEY not in r.text, f"sdk key leaked in {r.request.method} {r.request.url}: {r.text}"
+
+
+def test_sdk_key_put_has_key_delete_roundtrip_and_never_echoed(client):
+    responses = [client.get("/api/team/sdk-key")]
+    assert responses[0].status_code == 200 and responses[0].json() == {"has_key": False}
+
+    put = client.put("/api/team/sdk-key", json={"api_key": SDK_KEY})
+    responses.append(put)
+    assert put.status_code == 200 and put.json() == {"has_key": True}
+    assert client.services.secrets.get("sdk:gemini") == SDK_KEY
+    got = client.get("/api/team/sdk-key")
+    responses.append(got)
+    assert got.json() == {"has_key": True}
+
+    deleted = client.delete("/api/team/sdk-key")
+    responses.append(deleted)
+    assert deleted.status_code == 200 and deleted.json() == {"has_key": False}
+    assert client.get("/api/team/sdk-key").json() == {"has_key": False}
+    assert client.services.secrets.get("sdk:gemini") is None
+    # Deleting when there is no key is not an error.
+    assert client.delete("/api/team/sdk-key").status_code == 200
+    _assert_no_sdk_key(*responses, client.get("/openapi.json"))
+    cfg = client.services.providers._path.parent
+    for f in cfg.iterdir():
+        assert SDK_KEY not in f.read_text(encoding="utf-8", errors="ignore")
+
+
+def test_sdk_key_bad_bodies_are_422_and_never_echo_the_key(client):
+    hdr = {"content-type": "application/json"}
+    refused = [
+        client.put("/api/team/sdk-key", json={"api_key": ""}),
+        client.put("/api/team/sdk-key", json={"api_key": "   "}),
+        client.put("/api/team/sdk-key", json={"api_key": "café-" + SDK_KEY}),
+        client.put("/api/team/sdk-key", json={"api_key": "has space " + SDK_KEY}),
+        client.put("/api/team/sdk-key", json={"api_key": [SDK_KEY]}),
+        client.put("/api/team/sdk-key", json={"api_key": None}),
+        client.put("/api/team/sdk-key", json={}),
+        client.put("/api/team/sdk-key", json={"api_key": SDK_KEY, SDK_KEY: 1}),
+        client.put("/api/team/sdk-key", content=json.dumps([SDK_KEY]), headers=hdr),
+        client.put("/api/team/sdk-key", content=b"\xff\xfe" + SDK_KEY.encode(), headers=hdr),
+        client.put("/api/team/sdk-key", content=('{"api_key":"%s",' % SDK_KEY).encode(), headers=hdr),
+    ]
+    for r in refused:
+        assert r.status_code == 422, (r.status_code, r.text)
+    _assert_no_sdk_key(*refused)
+    assert client.get("/api/team/sdk-key").json() == {"has_key": False}
+
+
+def test_delete_provider_gemini_does_not_touch_the_sdk_key(client):
+    """The reviewer's probe: a gateway provider named gemini shared the SDK key's slot."""
+    assert client.put("/api/team/sdk-key", json={"api_key": SDK_KEY}).status_code == 200
+    gw = client.put("/api/team/providers/gemini", json=_provider_body())
+    assert gw.status_code == 200 and gw.json()["has_key"] is True
+    # The profile that uses the SDK target (director with an sdk target), as in the probe.
+    prof = _director_profile(allow_cloud=True, targets=[{"backend": "sdk", "model": "gemini-x"}])
+    assert client.put("/api/team/profiles/director", json=prof).status_code == 200
+
+    deleted = client.delete("/api/team/providers/gemini")
+    assert deleted.status_code == 200
+    assert client.get("/api/team/sdk-key").json() == {"has_key": True}
+    assert client.services.secrets.get("sdk:gemini") == SDK_KEY
+
+    # And the other way round: removing the SDK key leaves a gateway provider's own key alone.
+    client.put("/api/team/providers/gemini", json=_provider_body())
+    assert client.delete("/api/team/sdk-key").status_code == 200
+    assert client.services.providers.api_key("gemini") == KEY
+
+
+def test_sdk_slot_is_separate_from_a_provider_slot(client):
+    from engine.studio_team.backends.sdk import GEMINI_SECRET_REF
+
+    assert GEMINI_SECRET_REF == "sdk:gemini"
+    client.services.secrets.set("provider:gemini", KEY)
+    assert client.get("/api/team/sdk-key").json() == {"has_key": False}
+
+
+# -- final-fix-wave D: numeric bounds through the API -------------------------------------------------
+def test_profile_put_with_max_tokens_zero_is_422_without_echoing_other_text(client):
+    canary = "PROMPT-TEXT-CANARY-777"
+    r = client.put(
+        "/api/team/profiles/director",
+        json=_director_profile(max_tokens=0, targets=[{"backend": "ollama", "model": canary}]),
+    )
+    assert r.status_code == 422
+    assert "max_tokens" in r.text
+    assert client.get("/api/team/profiles/director").json()["max_tokens"] == 2048
+    for bad in (-1, 1_000_001):
+        assert client.put("/api/team/profiles/director", json=_director_profile(max_tokens=bad)).status_code == 422
+    assert client.put("/api/team/profiles/director", json=_director_profile(max_tokens=4096)).status_code == 200

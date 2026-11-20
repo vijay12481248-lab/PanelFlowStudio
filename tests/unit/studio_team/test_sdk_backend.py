@@ -90,7 +90,7 @@ def _factory(agent, seen=None):
 
 def _backend(agent, seen=None, secrets=None, prices=None):
     return SdkBackend(
-        secrets if secrets is not None else FakeSecrets({"provider:gemini": KEY}),
+        secrets if secrets is not None else FakeSecrets({"sdk:gemini": KEY}),
         agent_factory=_factory(agent, seen),
         prices=prices,
     )
@@ -205,7 +205,7 @@ async def test_factory_exception_is_sanitized():
     def boom(config):
         raise OSError(f"cannot start harness {KEY}")
 
-    backend = SdkBackend(FakeSecrets({"provider:gemini": KEY}), agent_factory=boom)
+    backend = SdkBackend(FakeSecrets({"sdk:gemini": KEY}), agent_factory=boom)
     with pytest.raises(BrainError, match="OSError") as info:
         await backend.complete(TARGET, PROFILE, _req())
     _assert_clean(info.value)
@@ -319,7 +319,7 @@ async def test_complete_uses_a_fresh_empty_workspace_and_removes_it():
         seen["cwd"] = os.path.realpath(ws) == os.path.realpath(os.getcwd())
         return FakeAgent(FakeResponse("ok"))
 
-    await SdkBackend(FakeSecrets({"provider:gemini": KEY}), agent_factory=make).complete(TARGET, PROFILE, _req())
+    await SdkBackend(FakeSecrets({"sdk:gemini": KEY}), agent_factory=make).complete(TARGET, PROFILE, _req())
     assert seen["empty"] is True and seen["cwd"] is False
     assert not os.path.exists(seen["ws"])
 
@@ -333,7 +333,7 @@ async def test_workspace_removed_after_failure_too():
         return FakeAgent(chat_error=ValueError("x"))
 
     with pytest.raises(BrainError):
-        await SdkBackend(FakeSecrets({"provider:gemini": KEY}), agent_factory=make).complete(TARGET, PROFILE, _req())
+        await SdkBackend(FakeSecrets({"sdk:gemini": KEY}), agent_factory=make).complete(TARGET, PROFILE, _req())
     assert not os.path.exists(seen["ws"])
 
 
@@ -343,7 +343,7 @@ def _live_store():
         return None
     try:
         store = SecretStore(Path(path))
-        return store if store.has("provider:gemini") else None
+        return store if store.has("sdk:gemini") else None
     except Exception:  # noqa: BLE001 - no usable store means skip
         return None
 
@@ -353,10 +353,21 @@ def _live_store():
 async def test_live_gemini_call():
     store = _live_store()
     if store is None:
-        pytest.skip("no provider:gemini secret (set PANELFLOW_STUDIO_SECRETS to the secret file)")
+        pytest.skip("no sdk:gemini secret (set PANELFLOW_STUDIO_SECRETS to the secret file)")
     model = os.environ.get("PANELFLOW_GEMINI_MODEL", "gemini-2.5-flash")
     target = BrainTarget(backend=Backend.SDK, model=model)
     req = BrainRequest(agent_id="a", prompt="Reply with one word: hello", timeout_seconds=90)
     res = await SdkBackend(store).complete(target, PROFILE, req)
     assert res.text.strip()
     assert res.backend == Backend.SDK
+
+
+@pytest.mark.asyncio
+async def test_sdk_backend_never_consults_the_gateway_provider_slot():
+    """A gateway provider named gemini owns provider:gemini; the SDK must not read it (nor delete it)."""
+    from engine.studio_team.backends.sdk import GEMINI_SECRET_REF
+
+    assert GEMINI_SECRET_REF == "sdk:gemini"
+    backend = SdkBackend(FakeSecrets({"provider:gemini": KEY}), agent_factory=_factory(None))
+    with pytest.raises(BrainError, match="no Gemini key configured"):
+        await backend.complete(TARGET, PROFILE, _req())

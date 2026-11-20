@@ -1,7 +1,8 @@
 """Studio Team settings API: providers, per-agent brain profiles, the AGY switch and the ledger summary.
 
-API keys go in through ``PUT /providers/{id}`` and are held by the DPAPI ``SecretStore``. They never appear in
-any response body, error detail or log line of this module (``has_key`` is the only trace).
+API keys go in through ``PUT /providers/{id}`` (gateways) or ``PUT /sdk-key`` (the Gemini key of the Antigravity
+SDK backend) and are held by the DPAPI ``SecretStore``. They never appear in any response body, error detail or
+log line of this module (``has_key`` is the only trace).
 """
 from __future__ import annotations
 
@@ -21,7 +22,8 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 from engine.config.settings import settings
 from engine.studio_team.backends.base import BrainBackend
 from engine.studio_team.backends.openai_compat import OpenAICompatBackend, ollama_backend
-from engine.studio_team.backends.sdk import SdkBackend
+from engine.studio_team.backends.openai_compat import _KEY_OK
+from engine.studio_team.backends.sdk import GEMINI_SECRET_REF, SdkBackend
 from engine.studio_team.ledger import Ledger
 from engine.studio_team.router import BrainRouter
 from engine.studio_team.schemas import (
@@ -133,7 +135,7 @@ def _guard():
 def _safe_errors(exc: ValidationError) -> list:
     # include_input=False: for a missing field pydantic would otherwise echo the whole body, key included.
     # An unknown field NAME is caller text too (it could be the key): only known field names are echoed.
-    known = set(ProviderBody.model_fields) | set(ProviderEntry.model_fields)
+    known = set(ProviderBody.model_fields) | set(ProviderEntry.model_fields) | set(SdkKeyBody.model_fields)
     errors = exc.errors(include_url=False, include_context=False, include_input=False)
     for err in errors:
         err["loc"] = tuple(part if isinstance(part, int) or part in known else "<field>" for part in err["loc"])
@@ -294,6 +296,51 @@ async def test_provider(provider_id: str) -> dict:
     return {"ok": error is None, "latency_ms": latency_ms, "error": error}
 
 
+# -- SDK key --------------------------------------------------------------------------------------
+class SdkKeyBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    api_key: str
+
+
+def _sdk_key_view(services: TeamServices) -> dict:
+    return {"has_key": services.secrets.has(GEMINI_SECRET_REF)}
+
+
+@router.get("/sdk-key")
+def get_sdk_key() -> dict:
+    services = get_services()
+    with _guard():
+        return _sdk_key_view(services)
+
+
+@router.put("/sdk-key")
+async def put_sdk_key(request: Request) -> dict:
+    # Parsed by hand, like PUT /providers: FastAPI's own 422 would echo the submitted key.
+    try:
+        raw = await request.json()
+        body = SdkKeyBody.model_validate(raw)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=_safe_errors(exc)) from None
+    except ValueError:
+        raise HTTPException(status_code=422, detail="The request body must be a JSON object.") from None
+    key = body.api_key.strip()  # SecretStore strips too; what is checked is what is stored
+    if not _KEY_OK.fullmatch(key):
+        raise HTTPException(status_code=422, detail="api_key must be printable ASCII without spaces")
+    services = get_services()
+    with _guard():
+        services.secrets.set(GEMINI_SECRET_REF, key)
+        return _sdk_key_view(services)
+
+
+@router.delete("/sdk-key")
+def delete_sdk_key() -> dict:
+    services = get_services()
+    with _guard():
+        services.secrets.delete(GEMINI_SECRET_REF)
+        return _sdk_key_view(services)
+
+
 # -- profiles -------------------------------------------------------------------------------------
 @router.get("/profiles")
 def list_profiles() -> list:
@@ -320,6 +367,13 @@ def put_profile(agent_id: str, profile: BrainProfile) -> dict:
     with _guard():
         if profile.agent_id != agent_id:
             raise HTTPException(status_code=422, detail="agent_id in the body does not match the URL")
+        if profile.budget_usd is not None:
+            # The router enforces budgets, but no backend reports a price yet (gateway calls cost 0, the SDK price
+            # table is empty), so a budget would give a false sense of protection. Stored ones still load.
+            raise HTTPException(
+                status_code=422,
+                detail="budget_usd is not enforced yet: no backend reports prices; set a price table first",
+            )
         services.profiles.put(profile)
         return services.profiles.get(agent_id).model_dump(mode="json")
 

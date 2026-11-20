@@ -45,10 +45,29 @@ curl.exe -X POST -H "X-PanelFlow-Token: <TOKEN>" http://127.0.0.1:8765/api/team/
 
 Delete `body.json` afterwards, since it holds the key in plain text.
 
-Other calls: `GET /api/team/providers`, `DELETE /api/team/providers/{id}`, `GET/PUT /api/team/profiles`, `GET/PUT /api/team/settings`
-(the AGY switch), `GET /api/team/ledger/summary`. **Keys are write-only**: you can send one in, but no call ever returns it
-(you only see `has_key: true`). They are stored encrypted with Windows DPAPI (the encryption Windows itself offers to each user account), so the file only opens for your Windows user on this PC.
+Other calls: `GET /api/team/providers`, `DELETE /api/team/providers/{id}`, `GET /api/team/profiles` (all nine roles),
+`GET /api/team/profiles/{role}` and `PUT /api/team/profiles/{role}` (one role at a time; there is no call that replaces the whole
+list), `GET/PUT /api/team/settings` (the AGY switch), `GET /api/team/ledger/summary`. **Keys are write-only**: you can send one
+in, but no call ever returns it (you only see `has_key: true`). They are stored encrypted with Windows DPAPI (the encryption
+Windows itself offers to each user account), so the file only opens for your Windows user on this PC.
 A key is only sent over https, or to this computer.
+
+## The Gemini key for the Antigravity SDK backend
+
+The SDK backend (a role whose brain is `sdk`) does not use a provider. It has **its own key slot**, set with its own calls, so it
+can never collide with a gateway provider (even one you name `gemini`). In Command Prompt:
+
+```
+curl -X PUT http://127.0.0.1:8765/api/team/sdk-key ^
+  -H "X-PanelFlow-Token: <TOKEN>" -H "Content-Type: application/json" ^
+  -d "{\"api_key\":\"PLACEHOLDER-KEY\"}"
+curl -H "X-PanelFlow-Token: <TOKEN>" http://127.0.0.1:8765/api/team/sdk-key
+```
+
+The second call answers `{"has_key": true}` and nothing else. In PowerShell save `{"api_key":"PLACEHOLDER-KEY"}` as `body.json`,
+use `curl.exe -X PUT ... -d "@body.json"` as above, and delete the file afterwards. The key must be plain printable characters
+without spaces. `DELETE /api/team/sdk-key` removes it. **Deleting a provider never removes the SDK key**, and removing the SDK key
+never touches a provider's key.
 
 ## Cloud rules, in plain words
 
@@ -79,7 +98,12 @@ at tier T3** divided by all tokens, so it is 0 when everything ran on this PC, e
 - The **`agy` backend is not built yet**. It runs Google's `agy` program under your own login, so it needs your go-ahead after
   you have read Google's terms. Until then an `agy` target fails with "no backend registered".
 - The **SDK backend** (Google's Antigravity library, reached with a Gemini key) **ships with all tools switched off** (the model can only answer, never touch files or run commands) and an
-  **empty price table**, so SDK calls are recorded with cost 0 and **dollar budgets do not see SDK spend yet**.
+  **empty price table**, so SDK calls are recorded with cost 0.
+- **Dollar budgets (`budget_usd`) do not work for any brain yet.** The router can enforce a budget, but no backend reports a price:
+  gateway calls (OpenRouter and the like) and SDK calls are all recorded with cost 0, and local Ollama is free. A budget would
+  therefore never stop anything, so `PUT /api/team/profiles/{role}` **refuses** a `budget_usd` with an error until prices exist
+  (a price table is added to a backend). Use `max_tokens` to limit a role for now. A profile file that already holds a budget
+  still loads.
 
 ## Measured on this PC (2026-11-20, `tools/studio_team/brain_smoke.py`)
 

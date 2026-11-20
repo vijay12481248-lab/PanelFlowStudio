@@ -46,7 +46,9 @@ from engine.studio_team.schemas import (
 )
 from engine.studio_team.secret_store import SecretStore
 
-GEMINI_SECRET_REF = "provider:gemini"
+# Its own namespace: a gateway provider that happens to be called "gemini" owns "provider:gemini", and
+# deleting that provider must never take the SDK key with it.
+GEMINI_SECRET_REF = "sdk:gemini"
 _MILLION = Decimal(1_000_000)
 
 
