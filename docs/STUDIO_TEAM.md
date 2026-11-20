@@ -122,7 +122,8 @@ The catch is that `qwen3.5:9b` is a thinking model: for a 10-token answer it spe
 backend refuses an empty or cut-off answer instead of passing it on, so the token limit matters. Measured with `--max-tokens`:
 256 and 512 fail ("empty completion, finish_reason=length"); **1024, 2048 (the default), 4096 and 8192 all work**, same 556 tokens,
 about 8.4 s. The default of 2048 is therefore fine for tiny requests, but a real task that makes the model think longer needs
-more room, so expect to raise `max_tokens` on roles that do long work.
+more room, so expect to raise `max_tokens` on roles that do long work. A single request can now ask for more room than its profile
+(`BrainRequest.max_tokens`; empty means the profile's value), which the agent runtime uses for tool-loop steps.
 
 ## Not verified yet
 
@@ -160,5 +161,43 @@ How to use it:
 - API (read-only): `GET /api/team/atlas/ask?q=...&role=...&k=4` and `GET /api/team/atlas/status`. MCP: `panelflow_team_ask_atlas` (in the default profile, not in `creative` or `chronoflow`).
 - Search is plain keyword scoring (BM25) in Python: no model, no network, no cost. Entries owned by the asking role rank higher, guides rank first, retired models rank last.
 
-Limits of v1: nothing reads the Atlas automatically yet (agents are wired to it in Plan D); there are no playbooks (saved recipes that worked) yet;
+Limits of v1: nothing reads the Atlas automatically; an agent reads it only when it chooses to call its `atlas_ask` tool (Plan D, see "Collaboration core" below); there are no playbooks (saved recipes that worked) yet;
 the doc entries are verbatim chapters, so a long chapter can answer a question only roughly; it knows nothing that is not in the registry, the tools, the allow-listed docs or the guides.
+
+## Collaboration core (Plan D, 2026-11-20)
+
+Code only, no screen yet. Everything is in `engine/studio_team/`; tests are `tests/unit/studio_team/test_team_core_*.py`.
+
+- **Agents** (`agents.py`): the nine roles, each with a short system prompt, a tool allowlist, who it hands work to and whom it asks
+  when stuck. Today every role has the same three tools: `atlas_ask` (look up how PanelFlow does something), `send_message`
+  (talk to another role) and `read_inbox`; the Producer and Engineer also have `atlas_status`. The tools that actually make pictures,
+  audio and video are added by the next plans.
+- **Tool loop** (`runtime.py`, `AgentRuntime.run`): the model answers with one JSON object per step, either "use this tool with these
+  arguments" or "final answer". The runtime checks the tool is on that agent's list and the arguments fit, cuts long tool output,
+  and stops after 8 steps (or after two bad replies in a row). Every model call goes through the brain router, so the cloud rules,
+  the ledger and the rights rule still apply (material marked rights-gated never reaches a cloud brain). Limit: for a Gemini SDK or
+  `agy` brain the runtime still does one call per step; the SDK's own tool loop is not used.
+- **Message bus** (`bus.py`): typed notes between roles (task, result, question, handoff, escalation, alert), kept in the app
+  database, linked to a work order and stage. A role reads only its own inbox; the Producer can read everything. Logs never contain
+  the message text.
+- **Work orders** (`workorders.py`): a brief type has a fixed stage template; the Producer only fills in channel, length, style and
+  budget. One template exists, `short_stickman` (concept, narration, pictures, music, animation, assembly, review, packaging). The
+  stages run as one job in the existing job manager, so after a restart the job is rebuilt, stages already finished are not run
+  again, and a stage that was running or failed runs again. The stage handlers are fakes (`noop`) until Plan F.
+- **Escalation ladder** (`ladder.py`): when a stage fails: retry with a changed setting from the Atlas fix recipe, then the
+  alternative recipe, then ask a peer, then the Producer re-plans, then ONE consult of a stronger model, then an item for you. Every
+  rung is written to the bus with its reason. What each rung does is injected; the real recipes arrive with Plan F.
+- **Approvals** (`approvals.py`): the items that wait for you: `finished_video`, `model_download` (file, size and source required),
+  `code_fix`, `spend_over_budget`, `public_publish`, `made_for_kids`, `licence_question`, and `stuck_stage` (added: the ladder's last
+  step needs a kind). **A crew agent can never approve**: no agent has such a tool and none can be registered; a decision is only
+  accepted from the desktop app or an outside client (`mcp:<name>`), never from a role name; and it is refused while an agent's tool is
+  running. Publishing publicly (approving it) and the made-for-kids answer (approve or reject) are refused unless you give your own
+  words in `owner_statement`. Risky kinds are flagged `requires_human_prompt` so the outside client keeps asking you before each call.
+  There is no HTTP or MCP door for approvals yet (Plan G).
+
+Measured on this PC with `tools/studio_team/runtime_smoke.py` (real Ollama `qwen3.5:9b`, real `atlas_ask`, throwaway data folder):
+two tasks, both ended with a final answer, the JSON protocol held on every one of the 4 model calls (about 2 to 4 s each once the
+model is loaded; the first call after idle took 30 s). The Image Artist looked the image workflow up in the Atlas and answered
+correctly (HiDream default, Z-Image alternative); the Editor sent a real message to the Image Artist (in a first run it sent the same message twice; the tool result now says "delivered; do not send it again" and the second run sent it once, n=2 runs). Not verified: long tasks,
+more than 3 steps, the other seven roles, a cloud brain, the ladder or a work order with real handlers, a restart of a live engine.
+

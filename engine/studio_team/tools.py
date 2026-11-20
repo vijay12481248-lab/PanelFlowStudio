@@ -247,7 +247,7 @@ def build_default_registry(bus: MessageBus, *, bridge: Any = None, atlas_ask: Op
             work_order_id=ctx.work_order_id, stage_key=ctx.stage_key, subject=subject, body=body or None,
             in_reply_to=in_reply_to,
         )
-        return {"sent": True, "message_id": message_id}
+        return {"sent": True, "message_id": message_id, "note": "delivered; do not send it again"}
 
     registry.register(ToolSpec(
         "send_message",
