@@ -20,6 +20,8 @@ import asyncio
 import logging
 from typing import Callable, Dict, List, Optional, Union
 
+from sqlalchemy.exc import OperationalError
+
 from .backends.base import BrainBackend
 from .ledger import Ledger
 from .schemas import (
@@ -28,6 +30,7 @@ from .schemas import (
     BrainError,
     BrainRequest,
     BrainResult,
+    BrainStoreError,
     BrainTarget,
     BudgetExceeded,
     CloudNotAllowed,
@@ -35,7 +38,7 @@ from .schemas import (
     Tier,
     target_label,
 )
-from .stores import ProfileStore, ProviderStore, is_cloud
+from .stores import ProfileStore, ProviderStore, StoreCorrupt, is_cloud
 
 log = logging.getLogger("panelflow.studio_team.router")
 
@@ -75,7 +78,23 @@ class BrainRouter:
         except Exception as exc:  # noqa: BLE001 - class name only, never the message
             log.error("ledger record failed (%s)", type(exc).__name__)
 
+    async def _arecord(self, **kwargs) -> None:
+        """``_record`` off the event loop (SQLite and file IO are blocking)."""
+        await asyncio.to_thread(self._record, **kwargs)
+
     async def complete(self, req: BrainRequest, *, escalate_reason: Optional[str] = None) -> BrainResult:
+        """Same as ``_complete`` (see its docstring), except that a damaged profile/provider file or a database
+        error from the ledger surfaces as ``BrainStoreError`` (a ``BrainError``) with only the class name, never
+        as a raw ``StoreCorrupt`` / ``OperationalError`` that callers catching ``BrainError`` would miss."""
+        failure: Optional[str] = None
+        try:
+            return await self._complete(req, escalate_reason=escalate_reason)
+        except (StoreCorrupt, OperationalError) as exc:
+            failure = type(exc).__name__
+        # Raised outside the except block: no chained exception can carry a file path or SQL text.
+        raise BrainStoreError(f"brain configuration or ledger unavailable ({failure})")
+
+    async def _complete(self, req: BrainRequest, *, escalate_reason: Optional[str] = None) -> BrainResult:
         """Run one completion for ``req.agent_id`` under that agent's profile.
 
         Budget: enforced only when ``req.brief_id`` is present, as the spend of that brief (all agents)
@@ -98,7 +117,7 @@ class BrainRouter:
         if escalating and not escalate_reason.strip():  # type: ignore[union-attr]
             raise ValueError("escalate_reason must not be blank when escalation is requested")
 
-        profile = self._profiles.get(req.agent_id)
+        profile = await asyncio.to_thread(self._profiles.get, req.agent_id)
         targets: List[BrainTarget] = list(profile.escalation if escalating else profile.targets)
         if not targets:
             kind = "escalation targets" if escalating else "targets"
@@ -113,7 +132,7 @@ class BrainRouter:
 
         for target in targets:
             label = target_label(target)
-            cloud = is_cloud(target, self._providers)  # at dispatch time, every call
+            cloud = await asyncio.to_thread(is_cloud, target, self._providers)  # at dispatch time, every call
 
             skip: Optional[str] = None
             if cloud and not profile.allow_cloud:
@@ -127,7 +146,7 @@ class BrainRouter:
                 reasons.append(f"{label}: {skip}")
                 # The skip reason is a fixed vocabulary string. On an escalation call it goes in `error`
                 # so the row keeps the escalation reason.
-                self._record(
+                await self._arecord(
                     req=req, target=target, tier=tier, ok=False, result=None,
                     error=skip if escalating else f"skipped: {skip}", cloud=cloud,
                     reason=row_reason if escalating else skip, escalated=escalating,
@@ -137,7 +156,7 @@ class BrainRouter:
             if (
                 req.brief_id is not None
                 and profile.budget_usd is not None
-                and self._ledger.spend(brief_id=req.brief_id) >= profile.budget_usd
+                and await asyncio.to_thread(self._ledger.spend, brief_id=req.brief_id) >= profile.budget_usd
             ):
                 raise BudgetExceeded(
                     f"budget of {profile.budget_usd} USD for brief {req.brief_id!r} is used up "
@@ -168,7 +187,7 @@ class BrainRouter:
                 result = result.model_copy(
                     update={"fallback_from": first_passed_over, "escalated": escalating}
                 )
-                self._record(
+                await self._arecord(
                     req=req, target=target, tier=tier, ok=True, result=result,
                     error=None, cloud=cloud, reason=row_reason, escalated=escalating,
                 )
@@ -177,7 +196,7 @@ class BrainRouter:
             if first_passed_over is None:
                 first_passed_over = label
             reasons.append(f"{label}: {error_text}")
-            self._record(
+            await self._arecord(
                 req=req, target=target, tier=tier, ok=False, result=None,
                 error=error_text, cloud=cloud, reason=row_reason, escalated=escalating,
             )

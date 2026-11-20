@@ -137,7 +137,7 @@ class SdkBackend:
         try:
             # A fresh empty directory per call: the harness is never pointed at the repo or the cwd.
             workspace = tempfile.mkdtemp(prefix="panelflow-brain-")
-            config = _build_config(key, target.model, req.system or "", profile.max_tokens, workspace)
+            config = _build_config(key, target.model, req.system or "", req.max_tokens or profile.max_tokens, workspace)
             outcome = await asyncio.wait_for(self._run(config, req.prompt), timeout=timeout)
         except asyncio.TimeoutError:
             failure = f"request timed out after {req.timeout_seconds}s (TimeoutError)"

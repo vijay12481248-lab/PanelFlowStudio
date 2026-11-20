@@ -55,6 +55,8 @@ class BrainRequest(BaseModel):
     temperature: float = Field(default=0.2, ge=0, le=2)
     contains_rights_gated: bool = False
     timeout_seconds: int = Field(default=180, gt=0)
+    # None = the profile's max_tokens. A tool-loop step (a tiny JSON reply) still needs headroom for the model's thinking.
+    max_tokens: Optional[int] = Field(default=None, gt=0, le=1_000_000)
 
 
 class BrainResult(BaseModel):
@@ -94,6 +96,10 @@ class CloudNotAllowed(BrainError):
 
 class BrainSchemaError(BrainError):
     pass
+
+
+class BrainStoreError(BrainError):
+    """A profile/provider file or the ledger could not be read or written (damaged file, locked database)."""
 
 
 class BackendDisabled(BrainError):

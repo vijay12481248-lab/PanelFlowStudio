@@ -112,7 +112,7 @@ class OpenAICompatBackend:
             payload: dict = {
                 "model": target.model,
                 "messages": messages,
-                "max_tokens": profile.max_tokens,
+                "max_tokens": req.max_tokens or profile.max_tokens,
                 "temperature": req.temperature,
                 "stream": False,
             }
