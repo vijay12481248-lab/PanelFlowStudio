@@ -1,0 +1,122 @@
+"""Token and cost ledger: one row per attempt, never any prompt text."""
+from __future__ import annotations
+
+import hashlib
+import threading
+import time
+from decimal import Decimal
+
+import pytest
+from sqlalchemy import text
+
+from engine.database import session as db_session
+from engine.studio_team.db import StudioLedgerRecord, ensure_tables
+from engine.studio_team.ledger import Ledger
+from engine.studio_team.schemas import (
+    Backend,
+    BrainRequest,
+    BrainResult,
+    BrainTarget,
+    Tier,
+)
+
+TARGET = BrainTarget(backend=Backend.OLLAMA, model="qwen3.5:9b")
+CLOUD_TARGET = BrainTarget(backend=Backend.SDK, model="claude-x")
+
+
+@pytest.fixture()
+def ledger():
+    ensure_tables()
+    with db_session.engine.begin() as conn:
+        conn.execute(text("DELETE FROM studio_ledger"))
+    return Ledger()
+
+
+def _result(tokens_in=10, tokens_out=20, cost="0.5", backend=Backend.OLLAMA, model="qwen3.5:9b"):
+    return BrainResult(
+        text="x", data=None, backend=backend, model=model,
+        tokens_in=tokens_in, tokens_out=tokens_out, cost_usd=Decimal(cost), latency_ms=7,
+    )
+
+
+def _record(ledger, *, prompt="hello", brief_id=None, agent_id="writer", tier=Tier.T1,
+            tokens_in=10, tokens_out=20, cost="0.5", target=TARGET, ok=True, error=None):
+    req = BrainRequest(agent_id=agent_id, prompt=prompt, brief_id=brief_id)
+    res = _result(tokens_in, tokens_out, cost, target.backend, target.model) if ok else None
+    ledger.record(req=req, target=target, tier=tier, ok=ok, result=res, error=error, cloud=False)
+
+
+def test_record_stores_hash_not_prompt_text(ledger):
+    prompt = "SECRET-PROMPT-TEXT-12345 do the thing"
+    _record(ledger, prompt=prompt)
+    with db_session.engine.connect() as conn:
+        rows = conn.execute(text("SELECT * FROM studio_ledger")).mappings().all()
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["prompt_chars"] == len(prompt)
+    assert row["prompt_hash"] == hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+    for key, value in row.items():
+        assert "SECRET-PROMPT-TEXT" not in str(value), key
+    assert "prompt" not in {c.name for c in StudioLedgerRecord.__table__.columns}
+
+
+def test_failed_attempt_is_recorded_with_zero_cost_and_truncated_error(ledger):
+    _record(ledger, ok=False, error="boom " * 300)
+    with db_session.engine.connect() as conn:
+        row = conn.execute(text("SELECT ok, cost_usd, tokens_in, error FROM studio_ledger")).mappings().one()
+    assert not row["ok"]
+    assert Decimal(str(row["cost_usd"])) == 0
+    assert row["tokens_in"] == 0
+    assert len(row["error"]) == 500
+
+
+def test_spend_filters_by_brief(ledger):
+    _record(ledger, brief_id="b1", cost="1.25")
+    _record(ledger, brief_id="b1", cost="0.75", agent_id="critic")
+    _record(ledger, brief_id="b2", cost="4")
+    _record(ledger, brief_id="b1", ok=False, error="x")
+    assert ledger.spend(brief_id="b1") == Decimal("2.00")
+    assert ledger.spend(brief_id="b2") == Decimal("4")
+    assert ledger.spend(agent_id="critic") == Decimal("0.75")
+    assert ledger.spend() == Decimal("6.00")
+    assert ledger.spend(brief_id="nope") == Decimal("0")
+
+
+def test_summary_frontier_share(ledger):
+    _record(ledger, tier=Tier.T1, tokens_in=400, tokens_out=600)
+    _record(ledger, tier=Tier.T3, tokens_in=300, tokens_out=700, target=CLOUD_TARGET)
+    s = ledger.summary()
+    assert set(s) == {"calls", "tokens_in", "tokens_out", "cost_usd", "by_tier", "by_backend", "frontier_share"}
+    assert s["frontier_share"] == 0.5
+    assert s["calls"] == 2
+    assert s["tokens_in"] == 700 and s["tokens_out"] == 1300
+    assert s["by_tier"] == {"T1": 1000, "T3": 1000}
+    assert s["by_backend"] == {"ollama": 1000, "sdk": 1000}
+    assert isinstance(s["cost_usd"], str) and Decimal(s["cost_usd"]) == Decimal("1.0")
+
+
+def test_summary_empty_and_since(ledger):
+    s = ledger.summary()
+    assert s["calls"] == 0 and s["frontier_share"] == 0.0 and s["cost_usd"] == "0"
+    _record(ledger)
+    assert ledger.summary(since=time.time() + 60)["calls"] == 0
+    assert ledger.summary(since=time.time() - 60)["calls"] == 1
+
+
+def test_concurrent_records_lose_nothing(ledger):
+    errors: list[BaseException] = []
+
+    def work(n):
+        try:
+            for i in range(5):
+                _record(ledger, prompt=f"p{n}-{i}", brief_id="conc")
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=work, args=(n,)) for n in range(20)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    assert ledger.summary()["calls"] == 100
