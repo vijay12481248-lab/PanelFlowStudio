@@ -126,6 +126,10 @@ def parameterise(template: str, *, channel_id: str, length_s: int, style: str, b
     }
 
 
+# Only the owner's own or public-domain / CC material may go to a cloud brain; anything else is rights-gated.
+NOT_RIGHTS_GATED = frozenset({"USER_OWNED", "PUBLIC_DOMAIN", "CREATIVE_COMMONS"})
+
+
 # ----- stage handlers -----
 
 @dataclass
@@ -138,6 +142,7 @@ class StageContext:
     upstream: Dict[str, Any]  # results of finished stages this one depends on
     settings: dict = field(default_factory=dict)  # changed by the escalation ladder between attempts
     brief_id: Optional[str] = None  # = work order id: pass to the runtime/router so the budget sees the spend
+    rights_gated: bool = False  # third-party material: pass to the runtime/router so it never reaches a cloud brain
 
 
 StageHandler = Callable[[StageContext], Any]
@@ -297,6 +302,7 @@ async def run_work_order(
     handlers = handlers if handlers is not None else STAGE_HANDLERS
     wo = store.get(work_order_id)
     channel_id = wo["channel_id"]
+    rights_gated = TEMPLATES[wo["template"]].rights_status not in NOT_RIGHTS_GATED
     if wo["status"] == "done":
         stages = store.stages(work_order_id)
         return {"status": "done", "stages_done": len(stages), "stages_total": len(stages)}
@@ -328,6 +334,7 @@ async def run_work_order(
             ctx = StageContext(
                 work_order_id=work_order_id, channel_id=channel_id, stage_key=key, role=role, params=wo["params"],
                 upstream={d: results.get(d) for d in stage["depends_on"]}, brief_id=work_order_id,
+                rights_gated=rights_gated,
             )
 
             async def execute(settings: dict, _ctx=ctx, _handler=handler) -> Any:
@@ -337,6 +344,7 @@ async def run_work_order(
                 return await _call(_handler, _ctx)
 
             failure: Optional[str] = None
+            category = "generic"
             result: Any = None
             ok = False
             try:
@@ -346,8 +354,9 @@ async def run_work_order(
                 raise
             except Exception as exc:  # noqa: BLE001 - class name + short text of OUR handler's error
                 failure = f"{type(exc).__name__}: {str(exc)[:200]}"
+                category = getattr(exc, "category", "generic")
             if not ok and ladder is not None:
-                outcome = await ladder.run_stage(ctx, execute)
+                outcome = await ladder.run_stage(ctx, execute, error=failure or "", category=category)
                 if outcome.ok:
                     result, ok = outcome.result, True
                 else:
