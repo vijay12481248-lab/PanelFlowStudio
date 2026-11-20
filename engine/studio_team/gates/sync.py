@@ -215,7 +215,10 @@ def run_sync_gate(video_duration: float, *, srt: Path, script: Optional[str] = N
                 evidence["median_caption_offset_s"] = round(statistics.median(offsets), 2)
             if sim < OUR_MIN_ASR_SIMILARITY:
                 bad(f"captions match the spoken words only {sim:.0%}", "editor", "check the captions against the narration audio")
-            elif offsets and abs(statistics.median(offsets)) > OUR_MAX_CAPTION_OFFSET_S:
+            elif not offsets:
+                checks.append("not_verified")
+                unverified.append("caption timing against the speech: no caption words could be matched to recognised words")
+            elif abs(statistics.median(offsets)) > OUR_MAX_CAPTION_OFFSET_S:
                 m = statistics.median(offsets)
                 bad(f"captions are {abs(m):.1f}s {'early' if m < 0 else 'late'} against the speech", "editor", "re-time the captions to the speech")
             else:

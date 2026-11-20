@@ -86,8 +86,10 @@ def fetch_policy(items: Sequence[PolicyItem], *, fetcher: Callable[[str], str] =
     dirty = False
     for item in items:
         hit = cache.get(item.id)
-        if (isinstance(hit, dict) and hit.get("url") == item.url and isinstance(hit.get("fetched_ts"), (int, float))
-                and 0 <= now - hit["fetched_ts"] < ttl and hit.get("snippet")):
+        snip = hit.get("snippet") if isinstance(hit, dict) else None
+        if (isinstance(hit, dict) and hit.get("url") == item.url and hit.get("needle") == item.needle
+                and isinstance(hit.get("fetched_ts"), (int, float)) and 0 <= now - hit["fetched_ts"] < ttl
+                and isinstance(snip, str) and 0 < len(snip.split()) <= MAX_SNIPPET_WORDS and re.search(item.needle, snip, re.I)):
             out[item.id] = {"status": "cited", "url": item.url, "fetched_at": _date(hit["fetched_ts"]), "snippet": hit["snippet"], "from_cache": True}
             continue
         try:
@@ -98,7 +100,7 @@ def fetch_policy(items: Sequence[PolicyItem], *, fetcher: Callable[[str], str] =
         if snippet is None:
             out[item.id] = {"status": "not_verified", "url": item.url, "reason": "the policy phrase is no longer found on the live page (the page changed: re-read it)"}
             continue
-        cache[item.id] = {"url": item.url, "fetched_ts": now, "snippet": snippet}
+        cache[item.id] = {"url": item.url, "needle": item.needle, "fetched_ts": now, "snippet": snippet}
         dirty = True
         out[item.id] = {"status": "cited", "url": item.url, "fetched_at": _date(now), "snippet": snippet, "from_cache": False}
     if dirty:
@@ -117,26 +119,26 @@ def _judge(item_id: str, d: dict) -> tuple:
     """(status, declared value or note, redo or None) from the pipeline's declaration."""
     if item_id == "inauthentic_content":
         v = d.get("original_content_added")
-        if v is None:
+        if not isinstance(v, bool):
             return "not_verified", None, "original-content declaration (original narration/art added, not a re-upload) missing"
         return ("pass", v, None) if v else ("fail", v, Redo("producer", "the video must add original narration/art, not reuse others' content"))
     if item_id == "synthetic_disclosure":
         real, disc = d.get("realistic_synthetic_media"), d.get("synthetic_disclosure_set")
-        if real is None:
+        if not isinstance(real, bool):
             return "not_verified", None, "declaration whether the video shows realistic synthetic people/events is missing"
         if not real:
             return "pass", False, None
-        if disc is None:
+        if not isinstance(disc, bool):
             return "not_verified", True, "realistic synthetic media is declared but nobody recorded whether the disclosure was set"
         return ("pass", True, None) if disc else ("fail", True, Redo("compliance_publisher", "set the altered/synthetic content disclosure before upload"))
     if item_id == "music_rights":
         v = d.get("audio_sources_recorded")
-        if v is None:
+        if not isinstance(v, bool):
             return "not_verified", None, "declaration that every track and effect has a recorded source and licence is missing"
         return ("pass", v, None) if v else ("fail", v, Redo("voice_audio", "record source and licence for every track and effect (or replace it)"))
     if item_id == "made_for_kids":
         v = d.get("made_for_kids_declared")
-        if v is None:
+        if not isinstance(v, bool):
             return "not_verified", None, "the owner's made-for-kids declaration is missing (it has no default)"
         return "pass", bool(v), None
     return "not_verified", None, f"unknown checklist item {item_id}"
@@ -175,5 +177,5 @@ def run_policy_gate(declarations: dict, *, fetcher: Callable[[str], str] = http_
     status = derive_status(checks)
     summary = "; ".join(notes) if notes else ("every item cited from the live policy page and declared" if status == "pass" else f"{len(unverified)} item(s) not verified")
     return GateResult("youtube_policy", status, summary,
-                      {"items": ev, "note": "pages fetched live; the gate cites them and checks declared facts, it does not judge policy"},
+                      {"items": ev, "note": "pages fetched live; the gate cites them and checks declared facts, it does not judge policy. Declarations are what the pipeline SAYS, not measured."},
                       redo if status == "fail" else [], unverified)

@@ -137,12 +137,14 @@ def submit_for_approval(report: GateReport, *, store, channel_id: str, work_orde
     """File a `finished_video` card. `ready` is true only when every gate passed; the card is always pending (only the owner decides)."""
     cut = lambda t, n: t if len(t) <= n else t[: n - 1] + "…"
     payload = {
-        "video": cut(report.video, 400), "verdict": report.verdict, "ready": report.ready, "overrides": [],
+        "video": cut(Path(report.video).name, 200), "verdict": report.verdict, "ready": report.ready, "overrides": [],
         "gates": [{"gate_id": g.gate_id, "status": g.status, "summary": cut(g.summary, 300),
                    "redo": [r.to_dict() for r in g.redo][:5], "not_verified": [cut(x, 200) for x in g.not_verified][:6]} for g in report.gates],
+        "policy_citations": [{"item": k, "url": v.get("url"), "fetched_at": v.get("fetched_at"), "snippet": v.get("snippet")}
+                             for g in report.gates if g.gate_id == "youtube_policy" for k, v in g.evidence.get("items", {}).items() if v.get("snippet")],
     }
     if report_file is not None:
-        payload["report_file"] = str(report_file)
+        payload["report_file"] = Path(report_file).name
     title = cut(f"Finished video ({report.verdict}): {Path(report.video).name}", 200)
     return store.submit(kind="finished_video", channel_id=channel_id, title=title, payload=payload, requested_by=requested_by,
                         work_order_id=work_order_id)

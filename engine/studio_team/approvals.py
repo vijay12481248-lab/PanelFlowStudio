@@ -110,6 +110,15 @@ def _check_source(source: str) -> str:
     return source
 
 
+def gates_ready(payload: dict) -> bool:
+    """Computed from the gate list and the recorded overrides, never from a stored flag."""
+    gates = payload.get("gates")
+    if not isinstance(gates, list) or not gates:
+        return False
+    over = {o.get("gate_id") for o in payload.get("overrides", []) if isinstance(o, dict)}
+    return all(isinstance(g, dict) and (g.get("status") == "pass" or g.get("gate_id") in over) for g in gates)
+
+
 def _check_model_download(payload: dict) -> None:
     file = payload.get("file")
     size = payload.get("size_bytes")
@@ -153,6 +162,11 @@ class ApprovalStore:
             raise InvalidApproval("payload must be JSON serialisable") from None
         if kind == "model_download":
             _check_model_download(payload)
+        if kind == "finished_video" and "gates" in payload:
+            if payload.get("overrides"):
+                raise InvalidApproval("a new card carries no overrides: only the owner records them")
+            if payload.get("ready") is not gates_ready(payload):
+                raise InvalidApproval("the ready flag does not match the gate results")
 
         def write(session) -> int:
             row = StudioApprovalRecord(
@@ -219,7 +233,9 @@ class ApprovalStore:
             needs_words = (row.kind == "public_publish" and decision == "approved") or (
                 row.kind == "made_for_kids" and decision in ("approved", "rejected")
             )
-            if row.kind == "finished_video" and decision == "approved" and isinstance(row.payload, dict) and row.payload.get("ready") is False:
+            if row.kind == "finished_video" and decision == "approved" and isinstance(row.payload, dict) and (
+                ("gates" in row.payload and not gates_ready(row.payload)) or ("gates" not in row.payload and row.payload.get("ready") is False)
+            ):
                 raise NotReady("the quality gates did not all pass: record an override with a reason for each open gate first")
             if needs_words and len(statement) < MIN_STATEMENT_CHARS:
                 raise OwnerStatementRequired(
@@ -264,14 +280,15 @@ class ApprovalStore:
             if row.state != "pending":
                 raise AlreadyDecided(f"item {approval_id} is already {row.state}")
             payload = json.loads(json.dumps(row.payload))
-            open_ids = {g["gate_id"] for g in payload["gates"] if g.get("status") != "pass"}
+            open_ids = {g.get("gate_id") for g in payload["gates"] if isinstance(g, dict) and g.get("status") != "pass"}
             unknown = [g for g in gate_ids if g not in open_ids]
             if unknown:
                 raise InvalidApproval(f"not an open gate on this card: {', '.join(unknown)}")
             now = time.time()
+            done = {o.get("gate_id") for o in payload.get("overrides", []) if isinstance(o, dict)}
             payload.setdefault("overrides", []).extend(
-                {"gate_id": g, "reason": why, "source": source, "at": now} for g in dict.fromkeys(gate_ids))
-            payload["ready"] = open_ids <= {o["gate_id"] for o in payload["overrides"]}
+                {"gate_id": g, "reason": why, "source": source, "at": now} for g in dict.fromkeys(gate_ids) if g not in done)
+            payload["ready"] = gates_ready(payload)
             if len(json.dumps(payload)) > MAX_PAYLOAD_CHARS:
                 raise InvalidApproval("payload is too large")
             result = session.execute(

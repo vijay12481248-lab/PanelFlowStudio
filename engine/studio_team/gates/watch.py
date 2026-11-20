@@ -75,13 +75,14 @@ def probe(path: Path) -> dict:
             "audio_duration_s": dur(audio), "format_duration_s": fmt_dur}
 
 
-def _detect(path: Path, has_audio: bool) -> str:
+def _detect(path: Path, has_audio: bool) -> tuple:
     args = [FFMPEG, "-hide_banner", "-nostats", "-i", str(path), "-vf",
             f"blackdetect=d={OUR_MIN_BLACK_S}:pix_th=0.10,freezedetect=d={OUR_MIN_FROZEN_S}"]
     if has_audio:
         args += ["-af", f"silencedetect=n=-50dB:d={OUR_MIN_SILENCE_S}"]
     args += ["-f", "null", "-"]
-    return subprocess.run(args, capture_output=True, text=True, timeout=1800).stderr
+    done = subprocess.run(args, capture_output=True, text=True, timeout=1800)
+    return done.returncode, done.stderr
 
 
 def _intervals(text: str, total: float) -> dict:
@@ -189,13 +190,17 @@ def run_watch_gate(video: Path, *, profile: RenderProfile, frames: int = 6, work
                 bad(f"audio and video differ by {gap:.1f}s", "editor", "re-cut so audio and picture end together")
     if True:  # always scan: every defect is listed, not only the first
         try:
-            iv = _intervals(_detect(video, info["has_audio"]), total)
+            rc, log_text = _detect(video, info["has_audio"])
+            if rc != 0:
+                raise RuntimeError("scan failed")
+            iv = _intervals(log_text, total)
         except Exception as exc:
             iv = None
             checks.append("not_verified")
             unverified.append(f"black/frozen/silence scan failed ({type(exc).__name__})")
         if iv is not None:
             evidence.update(iv)
+            checks.append("pass")  # the scan ran to the end; each defect found below adds its own fail
             mid_black = [(a, b) for a, b in iv["black"]
                          if not ((a <= 0.1 or b >= total - 0.1) and (b - a) <= OUR_EDGE_BLACK_S)]
             if mid_black:
@@ -211,8 +216,10 @@ def run_watch_gate(video: Path, *, profile: RenderProfile, frames: int = 6, work
         evidence["frames"] = [{"file": str(f), "time_s": round(t, 2)} for f, t in sampled]
         checker = picture_check or default_picture_check(run_text_check=not burned_in_captions)
         verdicts = checker([f for f, _ in sampled]) if sampled else []
-        if not verdicts:
-            raise RuntimeError("no picture verdicts")
+        if len(sampled) != max(1, frames):
+            raise RuntimeError("not every frame could be extracted")
+        if not verdicts or {Path(v.frame).name for v in verdicts} != {f.name for f, _ in sampled}:
+            raise RuntimeError("picture verdicts do not cover every sampled frame")
         for v in verdicts:
             if v.status == "fail":
                 picture_problems.append(f"{Path(v.frame).name}: {v.detail}")

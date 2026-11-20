@@ -35,6 +35,8 @@ def _float(text: str) -> float:
 def _probe_audio(path: Path) -> dict:
     out = subprocess.run([FFPROBE, "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=channels,codec_name",
                           "-show_entries", "format=duration", "-of", "json", str(path)], capture_output=True, text=True, timeout=60)
+    if out.returncode != 0:
+        raise RuntimeError("ffprobe could not read the file")
     data = json.loads(out.stdout or "{}")
     streams = data.get("streams") or []
     dur = (data.get("format") or {}).get("duration")
@@ -43,11 +45,13 @@ def _probe_audio(path: Path) -> dict:
 
 
 def _clipped_runs(path: Path, channels: int) -> int:
-    proc = subprocess.Popen([FFMPEG, "-v", "error", "-i", str(path), "-vn", "-f", "f32le", "-acodec", "pcm_f32le", "-"],
+    proc = subprocess.Popen([FFMPEG, "-v", "error", "-i", str(path), "-vn", "-map", "0:a:0", "-f", "f32le", "-acodec", "pcm_f32le", "-"],
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     frame = 4 * channels
     chunk = frame * 48000 * 10
     runs, carry = 0, b""
+    tail_m = np.zeros((0, channels), bool)   # last two rows of the previous chunk: a run may straddle the chunk edge
+    prev_t = np.zeros((1, channels), bool)
     try:
         while True:
             buf = proc.stdout.read(chunk)
@@ -57,14 +61,18 @@ def _clipped_runs(path: Path, channels: int) -> int:
             use = len(buf) - len(buf) % frame
             carry = buf[use:]
             a = np.frombuffer(buf[:use], dtype="<f4").reshape(-1, channels)
-            m = np.abs(a) >= 0.999
+            m = np.vstack([tail_m, np.abs(a) >= 0.999])
             if len(m) >= 3:
                 t = m[:-2] & m[1:-1] & m[2:]
-                prev = np.vstack([np.zeros((1, channels), bool), t[:-1]])
-                runs += int(np.sum(t & ~prev))  # a run longer than 3 counts once (runs split by a chunk edge count twice: negligible)
+                prev = np.vstack([prev_t, t[:-1]])
+                runs += int(np.sum(t & ~prev))  # a run longer than 3 counts once, also across a chunk edge
+                prev_t = t[-1:]
+            tail_m = m[-2:]
     finally:
         proc.stdout.close()
-        proc.wait(timeout=60)
+        rc = proc.wait(timeout=60)
+    if rc != 0:
+        raise RuntimeError("ffmpeg could not decode the audio")
     return runs
 
 
@@ -76,8 +84,10 @@ def measure_audio(path: Path) -> dict:
     info = _probe_audio(path)
     if not info["has_audio"]:
         return {**info, "integrated_lufs": None, "lra": None, "true_peak_db": None, "clipped_runs": 0}
-    proc = subprocess.run([FFMPEG, "-hide_banner", "-nostats", "-i", str(path), "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"],
+    proc = subprocess.run([FFMPEG, "-hide_banner", "-nostats", "-i", str(path), "-vn", "-map", "0:a:0", "-af", "ebur128=peak=true", "-f", "null", "-"],
                           capture_output=True, text=True, timeout=600)
+    if proc.returncode != 0:
+        raise RuntimeError("ffmpeg ebur128 failed")
     text = proc.stderr
     summary = text[text.rfind("Summary:"):] if "Summary:" in text else ""
     i = re.search(r"\bI:\s+(-?[\d.]+|-?inf)\s+LUFS", summary)
