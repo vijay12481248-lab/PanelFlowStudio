@@ -241,7 +241,9 @@ from spec_ghost2 import GHOST2  # noqa: E402  (r14: the jokes rewrite of r13)
 
 from spec_ghost3 import GHOSTCAT  # noqa: E402  (r15: wordless anime comedy)
 
-REELS += [MOSQUITO, SAMOSA, GHOST, GHOST2, GHOSTCAT]
+from spec_coffee import COFFEE  # noqa: E402  (r16: two-voice dialogue reel, coffee shop)
+
+REELS += [MOSQUITO, SAMOSA, GHOST, GHOST2, GHOSTCAT, COFFEE]
 
 # Scenes drawn WITHOUT the scene-1 reference picture, because the setting changes (the reference otherwise drags the old room along).
 NO_REF = {"r06_exam_brain": {2, 3, 4, 5}, "r07_snooze_mafia": {4, 5}, "r09_group_project": {4, 5}, "r10_dad_love": {2, 3, 4, 5},
