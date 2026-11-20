@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from engine.studio_team.json_extract import extract_json
+from engine.studio_team.json_extract import extract_json, strip_think
 from engine.studio_team.schemas import (
     BrainError,
     BrainProfile,
@@ -27,7 +27,8 @@ from engine.studio_team.schemas import (
 OLLAMA_BASE_URL = "http://127.0.0.1:11434/v1"
 
 _BAD_URL_CHARS = re.compile(r"[\s\\\x00-\x1f\x7f]")
-_BAD_KEY_CHARS = re.compile(r"[\s\x00-\x1f\x7f]")
+_KEY_OK = re.compile(r"[\x21-\x7e]+")  # printable ASCII, no whitespace
+_FINISH_REASONS = frozenset({"stop", "length", "tool_calls", "content_filter"})
 
 
 def _validate_base_url(base_url: str) -> str:
@@ -69,16 +70,14 @@ class OpenAICompatBackend:
         base_url: str,
         api_key: Optional[str] = None,
         client: Optional[httpx.AsyncClient] = None,
-        extra_body: Optional[dict] = None,
     ):
         self._base_url = _validate_base_url(base_url)
-        if api_key is not None and (not isinstance(api_key, str) or _BAD_KEY_CHARS.search(api_key)):
-            raise ValueError("api_key contains whitespace or control characters")
+        if api_key is not None and (not isinstance(api_key, str) or not _KEY_OK.fullmatch(api_key or "x")):
+            raise ValueError("api_key must be printable ASCII without whitespace")
         self._api_key = api_key or None
         self._owns_client = client is None
         # Redirects are never followed (httpx default): a redirect would carry the bearer key elsewhere.
         self._client = client if client is not None else httpx.AsyncClient(timeout=None)
-        self._extra_body = dict(extra_body or {})
 
     def __repr__(self) -> str:  # never show the key
         return f"OpenAICompatBackend(base_url={self._base_url!r})"
@@ -88,30 +87,32 @@ class OpenAICompatBackend:
             await self._client.aclose()
 
     async def complete(self, target: BrainTarget, profile: BrainProfile, req: BrainRequest) -> BrainResult:
-        messages = []
-        if req.system:
-            messages.append({"role": "system", "content": req.system})
-        messages.append({"role": "user", "content": req.prompt})
-        payload: dict = {
-            "model": target.model,
-            "messages": messages,
-            "max_tokens": profile.max_tokens,
-            "temperature": req.temperature,
-            "stream": False,
-        }
-        payload.update(self._extra_body)
-        if req.output_schema is not None:
-            payload["response_format"] = {
-                "type": "json_schema",
-                "json_schema": {"name": "out", "schema": req.output_schema},
-            }
-        headers = {"Content-Type": "application/json"}
-        if self._api_key:
-            headers["Authorization"] = f"Bearer {self._api_key}"
-
+        # Every BrainError below is raised OUTSIDE any except block, so __cause__ and __context__ stay
+        # None: the httpx exceptions hold the request (and its Authorization header) and must not chain.
         timeout = float(req.timeout_seconds)
+        failure: Optional[str] = None
+        response: Optional[httpx.Response] = None
         started = time.monotonic()
         try:
+            messages = []
+            if req.system:
+                messages.append({"role": "system", "content": req.system})
+            messages.append({"role": "user", "content": req.prompt})
+            payload: dict = {
+                "model": target.model,
+                "messages": messages,
+                "max_tokens": profile.max_tokens,
+                "temperature": req.temperature,
+                "stream": False,
+            }
+            if req.output_schema is not None:
+                payload["response_format"] = {
+                    "type": "json_schema",
+                    "json_schema": {"name": "out", "schema": req.output_schema},
+                }
+            headers = {"Content-Type": "application/json"}
+            if self._api_key:
+                headers["Authorization"] = f"Bearer {self._api_key}"
             response = await asyncio.wait_for(
                 self._client.post(
                     f"{self._base_url}/chat/completions",
@@ -122,28 +123,41 @@ class OpenAICompatBackend:
                 timeout=timeout,
             )
         except asyncio.TimeoutError:
-            raise BrainError(f"request timed out after {req.timeout_seconds}s (TimeoutError)") from None
+            failure = f"request timed out after {req.timeout_seconds}s (TimeoutError)"
         except httpx.TimeoutException as exc:
-            raise BrainError(f"request timed out ({type(exc).__name__})") from None
+            failure = f"request timed out ({type(exc).__name__})"
         except httpx.TransportError as exc:
-            raise BrainError(f"backend unreachable ({type(exc).__name__})") from None
-        except httpx.HTTPError as exc:
-            raise BrainError(f"request failed ({type(exc).__name__})") from None
+            failure = f"backend unreachable ({type(exc).__name__})"
+        except Exception as exc:  # noqa: BLE001 - any other build/send failure, class name only
+            failure = f"request failed ({type(exc).__name__})"
+        if failure is not None or response is None:
+            raise BrainError(failure or "request failed")
         latency_ms = int((time.monotonic() - started) * 1000)
 
         if response.status_code != 200:
             raise _http_error(response.status_code)
 
+        parsed: Optional[tuple] = None
         try:
             body = response.json()
-            message = body["choices"][0]["message"]
-            content = message.get("content")
-            text = content.strip() if isinstance(content, str) else ""
+            choice = body["choices"][0]
+            content = choice["message"].get("content")
+            raw_text = content if isinstance(content, str) else ""
+            reason = choice.get("finish_reason")
+            finish = reason if reason in _FINISH_REASONS else ("other" if reason is not None else None)
             usage = body.get("usage") or {}
-            tokens_in = int(usage.get("prompt_tokens") or 0)
-            tokens_out = int(usage.get("completion_tokens") or 0)
+            parsed = (raw_text, finish, int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0))
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):
-            raise BrainError("malformed response from backend") from None
+            parsed = None
+        if parsed is None:
+            raise BrainError("malformed response from backend")
+        raw_text, finish, tokens_in, tokens_out = parsed
+
+        text = strip_think(raw_text)
+        if not text:
+            raise BrainError(f"empty completion (finish_reason={finish or 'other'})")
+        if finish == "length":
+            raise BrainError("completion truncated at max_tokens")
 
         data: Optional[dict] = None
         if req.output_schema is not None:

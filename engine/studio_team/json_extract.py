@@ -69,3 +69,15 @@ def extract_json(text: str) -> Optional[dict]:
     if cleaned.lstrip().startswith("["):
         return None
     return _first_object(cleaned)
+
+
+def strip_think(text: str) -> str:
+    """Remove closed and unclosed <think> blocks and surrounding whitespace.
+
+    An unclosed block means a truncated generation: its content is reasoning, not the answer.
+    """
+    if not text:
+        return ""
+    cleaned = _THINK.sub("", text)
+    cleaned = _THINK_OPEN.sub("", cleaned)
+    return cleaned.strip()

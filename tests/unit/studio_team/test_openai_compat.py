@@ -128,7 +128,7 @@ async def test_fenced_and_think_wrapped_json_is_parsed(content):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("content", ["not json at all", "[1, 2]", "", None, '<think>unclosed {"n": 1}'])
+@pytest.mark.parametrize("content", ["not json at all", "[1, 2]", "<think>x</think> still not json"])
 async def test_unparseable_json_raises_schema_error(content):
     with pytest.raises(BrainSchemaError) as ei:
         await _backend(lambda r: _reply(content)).complete(TARGET, PROFILE, _req(output_schema=SCHEMA))
@@ -235,6 +235,144 @@ async def test_malformed_response_is_brain_error(raw):
     with pytest.raises(BrainError) as ei:
         await _backend(lambda r: httpx.Response(200, text=raw)).complete(TARGET, PROFILE, _req())
     assert "malformed" in str(ei.value)
+
+
+
+def _reply_fr(content, finish_reason, usage=None):
+    body = {"choices": [{"message": {"role": "assistant", "content": content}, "finish_reason": finish_reason}]}
+    if usage is not None:
+        body["usage"] = usage
+    return httpx.Response(200, json=body)
+
+
+@pytest.mark.asyncio
+async def test_empty_plain_completion_with_length_is_error():
+    h = lambda r: _reply_fr("", "length", {"prompt_tokens": 5, "completion_tokens": 321})
+    with pytest.raises(BrainError) as ei:
+        await _backend(h).complete(TARGET, PROFILE, _req())
+    assert str(ei.value) == "empty completion (finish_reason=length)"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("content", ["<think>only thoughts</think>", '<think>unclosed {"n": 1}', None, "   "])
+async def test_think_only_or_blank_content_is_empty_completion(content):
+    with pytest.raises(BrainError) as ei:
+        await _backend(lambda r: _reply_fr(content, "stop")).complete(TARGET, PROFILE, _req())
+    assert str(ei.value) == "empty completion (finish_reason=stop)"
+    assert "thoughts" not in str(ei.value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("content", ["", "<think>hidden</think>"])
+async def test_empty_schema_request_is_brain_error_not_schema_error(content):
+    with pytest.raises(BrainError) as ei:
+        await _backend(lambda r: _reply_fr(content, "length")).complete(
+            TARGET, PROFILE, _req(output_schema=SCHEMA)
+        )
+    assert not isinstance(ei.value, BrainSchemaError)
+    assert str(ei.value) == "empty completion (finish_reason=length)"
+
+
+@pytest.mark.asyncio
+async def test_truncated_plain_completion_is_error():
+    with pytest.raises(BrainError) as ei:
+        await _backend(lambda r: _reply_fr("The story begins and then", "length")).complete(
+            TARGET, PROFILE, _req()
+        )
+    assert str(ei.value) == "completion truncated at max_tokens"
+    assert "story" not in str(ei.value)
+
+
+@pytest.mark.asyncio
+async def test_truncated_schema_completion_is_error():
+    with pytest.raises(BrainError) as ei:
+        await _backend(lambda r: _reply_fr('{"n": 1', "length")).complete(
+            TARGET, PROFILE, _req(output_schema=SCHEMA)
+        )
+    assert not isinstance(ei.value, BrainSchemaError)
+    assert str(ei.value) == "completion truncated at max_tokens"
+
+
+@pytest.mark.asyncio
+async def test_normal_stop_completion_unaffected():
+    res = await _backend(lambda r: _reply_fr("fine", "stop", {"prompt_tokens": 1, "completion_tokens": 1})).complete(
+        TARGET, PROFILE, _req()
+    )
+    assert res.text == "fine"
+    res = await _backend(lambda r: _reply_fr('{"n": 2}', "stop")).complete(TARGET, PROFILE, _req(output_schema=SCHEMA))
+    assert res.data == {"n": 2}
+
+
+@pytest.mark.asyncio
+async def test_missing_finish_reason_with_text_is_accepted():
+    res = await _backend(lambda r: _reply("fine")).complete(TARGET, PROFILE, _req())
+    assert res.text == "fine"
+
+
+@pytest.mark.asyncio
+async def test_unknown_finish_reason_is_whitelisted_in_error_text():
+    with pytest.raises(BrainError) as ei:
+        await _backend(lambda r: _reply_fr("", f"weird {KEY}")).complete(TARGET, PROFILE, _req())
+    assert str(ei.value) == "empty completion (finish_reason=other)"
+    assert KEY not in str(ei.value)
+
+
+@pytest.mark.asyncio
+async def test_think_block_then_answer_returns_answer_only():
+    res = await _backend(lambda r: _reply_fr("<think>reasoning here</think>\nThe answer.", "stop")).complete(
+        TARGET, PROFILE, _req()
+    )
+    assert res.text == "The answer."
+
+
+@pytest.mark.asyncio
+async def test_errors_carry_no_cause_or_context():
+    cases = {
+        "401": lambda r: httpx.Response(401, text=KEY),
+        "500": lambda r: httpx.Response(500, text=f"ECHO {r.content.decode()} {KEY}"),
+        "timeout": lambda r: (_ for _ in ()).throw(httpx.ReadTimeout("t", request=r)),
+        "refused": lambda r: (_ for _ in ()).throw(httpx.ConnectError("c", request=r)),
+        "malformed": lambda r: httpx.Response(200, text="<html>"),
+        "empty": lambda r: _reply_fr("", "length"),
+        "schema": lambda r: _reply_fr("nope", "stop"),
+    }
+    for name, handler in cases.items():
+        schema = SCHEMA if name == "schema" else None
+        with pytest.raises(BrainError) as ei:
+            await _backend(handler, api_key=KEY).complete(
+                TARGET, PROFILE, _req(system=SYSTEM, output_schema=schema)
+            )
+        assert ei.value.__cause__ is None, name
+        assert ei.value.__context__ is None, name
+        _assert_clean(ei.value)
+
+
+@pytest.mark.asyncio
+async def test_hang_error_carries_no_cause_or_context():
+    async def handler(request):
+        await asyncio.sleep(30)
+
+    with pytest.raises(BrainError) as ei:
+        await _backend(handler, api_key=KEY).complete(TARGET, PROFILE, _req(timeout_seconds=1))
+    assert ei.value.__cause__ is None and ei.value.__context__ is None
+
+
+@pytest.mark.asyncio
+async def test_unserialisable_schema_becomes_sanitized_brain_error():
+    bad = {"type": "object", "x": object()}
+    with pytest.raises(BrainError) as ei:
+        await _backend(lambda r: _reply("{}"), api_key=KEY).complete(
+            TARGET, PROFILE, _req(system=SYSTEM, output_schema=bad)
+        )
+    assert str(ei.value) == "request failed (TypeError)"
+    assert ei.value.__cause__ is None and ei.value.__context__ is None
+
+
+@pytest.mark.parametrize("key", ["kéy-secret", "key中", "tab	key", "sp ace"])
+def test_non_ascii_or_unprintable_api_key_rejected_without_echo(key):
+    with pytest.raises(ValueError) as ei:
+        OpenAICompatBackend("http://localhost/v1", key)
+    assert key not in str(ei.value)
 
 
 @pytest.mark.parametrize(
