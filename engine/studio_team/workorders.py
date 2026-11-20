@@ -448,6 +448,9 @@ def build_work_order_operation(project_id: str, payload: dict):
         from .approvals import ApprovalStore  # noqa: PLC0415 - ladder.py imports this module
         from .ladder import EscalationLadder  # noqa: PLC0415
 
+        from .shorts import register_shorts_handlers  # noqa: PLC0415 - the real stage handlers of the Shorts crew
+
+        register_shorts_handlers()
         bus = MessageBus()
         # No rung hooks yet (Plan F supplies the Atlas recipes, peer asks and re-plan): a failing stage still climbs
         # the ladder, which logs every rung as skipped and ends in an inbox item instead of a silent failure.

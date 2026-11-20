@@ -290,4 +290,6 @@ def build_default_registry(bus: MessageBus, *, bridge: Any = None, atlas_ask: Op
         name="atlas_status", description="Is the Atlas built, and does it drift from the code?",
         params={"type": "object", "properties": {}}, method="GET", path="/api/team/atlas/status", bridge=bridge,
     ))
+    from .shorts.tools import register_shorts_tools  # noqa: PLC0415 - the shorts package imports this module
+    register_shorts_tools(registry)
     return registry

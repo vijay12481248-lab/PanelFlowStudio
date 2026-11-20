@@ -31,6 +31,7 @@ class RenderProfile:
     min_s: float
     max_s: float
     pix_fmt: str = "yuv420p"
+    freeze_limit_s: float = OUR_MIN_FROZEN_S  # a stills-only video may need a longer limit (a render-profile setting, not a constant)
 
 
 PROFILES = {
@@ -75,9 +76,9 @@ def probe(path: Path) -> dict:
             "audio_duration_s": dur(audio), "format_duration_s": fmt_dur}
 
 
-def _detect(path: Path, has_audio: bool) -> tuple:
+def _detect(path: Path, has_audio: bool, freeze_s: float = OUR_MIN_FROZEN_S) -> tuple:
     args = [FFMPEG, "-hide_banner", "-nostats", "-i", str(path), "-vf",
-            f"blackdetect=d={OUR_MIN_BLACK_S}:pix_th=0.10,freezedetect=d={OUR_MIN_FROZEN_S}"]
+            f"blackdetect=d={OUR_MIN_BLACK_S}:pix_th=0.10,freezedetect=d={freeze_s}"]
     if has_audio:
         args += ["-af", f"silencedetect=n=-50dB:d={OUR_MIN_SILENCE_S}"]
     args += ["-f", "null", "-"]
@@ -122,8 +123,12 @@ def default_picture_check(run_text_check: bool = False) -> PictureCheck:
         verdicts = []
         for i, f in enumerate(frames):
             d = inspector.inspect(f)
+            vlm_ran = bool(getattr(getattr(inspector, "config", None), "enable_vlm", True)) and bool(getattr(inspector, "judges", True))
             if d.incomplete:
                 verdicts.append(PictureVerdict(str(f), float(i), "not_verified", "stages not run: " + ", ".join(d.incomplete)))
+            elif d.status == "PASS" and (not vlm_ran or (d.metadata or {}).get("skipped_rules")):
+                # A PASS from the CPU stages alone (audit 2026-11-20: 0 of 14 defects caught) or with rules skipped is not a verification.
+                verdicts.append(PictureVerdict(str(f), float(i), "not_verified", "CPU-only or partial inspector run: a PASS does not count"))
             elif d.status == "PASS":
                 verdicts.append(PictureVerdict(str(f), float(i), "pass", d.summary[:160]))
             else:
@@ -190,7 +195,7 @@ def run_watch_gate(video: Path, *, profile: RenderProfile, frames: int = 6, work
                 bad(f"audio and video differ by {gap:.1f}s", "editor", "re-cut so audio and picture end together")
     if True:  # always scan: every defect is listed, not only the first
         try:
-            rc, log_text = _detect(video, info["has_audio"])
+            rc, log_text = _detect(video, info["has_audio"], profile.freeze_limit_s)
             if rc != 0:
                 raise RuntimeError("scan failed")
             iv = _intervals(log_text, total)
