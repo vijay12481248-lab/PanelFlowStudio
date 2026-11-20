@@ -45,11 +45,16 @@ def _history_videos(history: dict[str, Any], prompt_id: str) -> list[dict[str, s
         for item in items:
             if isinstance(item, dict) and isinstance(item.get("filename"), str):
                 fn = item["filename"]
+                # LoadVideo reports the driving clip as type="input"; only generated files (type="output") can be
+                # fetched through ComfyUI's /view endpoint. Including input clips lets the driver win the first slot
+                # and makes download_output reject it with "folder_type must be output" (seen in Wan Animate 2).
+                if item.get("type", "output") != "output":
+                    continue
                 if fn.lower().endswith((".mp4", ".webm", ".mov", ".mkv")):
                     videos.append({
                         "filename": fn,
                         "subfolder": str(item.get("subfolder", "")),
-                        "type": str(item.get("type", "output")),
+                        "type": "output",
                     })
     return videos
 

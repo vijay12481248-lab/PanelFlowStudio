@@ -98,6 +98,7 @@ def _patch_workflow(
     mask_image: str | None = None,
     denoise: float | None = None,
     pose_image: str | None = None,
+    pose_prompt: str | None = None,
     depth_image: str | None = None,
     pose_weight: float | None = None,
     depth_weight: float | None = None,
@@ -138,6 +139,8 @@ def _patch_workflow(
         values["denoise"] = denoise
     if pose_image is not None:
         values["pose_image"] = pose_image
+    if pose_prompt is not None and "pose_prompt" in patch_slots:
+        values["pose_prompt"] = pose_prompt
     if depth_image is not None:
         values["depth_image"] = depth_image
     if pose_weight is not None and "pose_weight" in patch_slots:
@@ -164,6 +167,8 @@ def _patch_workflow(
         optional_unsupplied.add("denoise")
     if pose_image is None and "pose_image" in patch_slots:
         optional_unsupplied.add("pose_image")
+    if pose_prompt is None and "pose_prompt" in patch_slots:
+        optional_unsupplied.add("pose_prompt")
     if depth_image is None and "depth_image" in patch_slots:
         optional_unsupplied.add("depth_image")
     if pose_weight is None and "pose_weight" in patch_slots:

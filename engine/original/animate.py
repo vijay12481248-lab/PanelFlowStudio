@@ -24,12 +24,64 @@ from engine.original.shotspec import ShotSpec
 
 WAN21_I2V_ID = "wan21_14b_i2v"
 FAST_H3_ID = "fastvideo_h3_i2v"
+WAN_ANIMATE2_ID = "wan_animate_2"
 DEFAULT_WORKFLOW_ID = WAN21_I2V_ID
 STATIC_CAMERA = "nothing; it is a Static Shot, fixed on a tripod, with no zoom, no pan and no tilt"  # the default: a push-in is opt-in per panel (Panel.camera)
 DEFAULT_SECONDS = 3.6  # default duration in seconds; video.py ping-pongs clips to the narration
+ANIMATE2_FRAMES = 81  # Wan Animate 2's native segment: 81 frames at 24 fps = 3.375 s
+ANIMATE2_FPS = 24.0
+ANIMATE2_SECONDS = ANIMATE2_FRAMES / ANIMATE2_FPS
 BEATS_PER_CLIP = 4.5  # default: about one animated beat in 4-5
 DEFAULT_WIDTH = 832
 DEFAULT_HEIGHT = 480
+DRIVER_SUFFIXES = (".mp4", ".mov", ".webm", ".mkv")
+
+
+def animate2_looks_prompt(story: OriginalStory, panel: Panel) -> str:
+    """Wan Animate 2's main prompt: who the character is and what the world looks like. Looks only, no motion words:
+    the motion comes from the driving clip and is described in the separate pose prompt."""
+    chars = {c.id: c for c in story.bible.characters}
+    parts: list[str] = []
+    if panel.director:
+        spec = ShotSpec(**panel.director)
+        who = []
+        for cp in spec.characters:
+            c = chars.get(cp.id)
+            look = ", ".join(t.strip() for t in c.look.split(",")[:4]) if c and c.look else ""
+            who.append(f"{c.name} ({look})" if (c and look) else (c.name if c else cp.id))
+        if who:
+            parts.append("Character Description: " + "; ".join(who))
+        if spec.setting:
+            parts.append(f"Background description: {spec.setting}")
+        atmo = []
+        if spec.lighting:
+            atmo.append(f"{spec.lighting} lighting")
+        if spec.mood:
+            atmo.append(f"{spec.mood} atmosphere")
+        if atmo:
+            parts.append(", ".join(atmo))
+    else:
+        parts.append("Character Description: " + (panel.action or "the character"))
+    if not any(p.startswith("Background description") for p in parts):
+        parts.append(f"Background description: {panel.caption or 'the story setting'}")
+    return "\n".join(p.rstrip(".") for p in parts if p)
+
+
+def animate2_pose_prompt(story: OriginalStory, panel: Panel) -> str:
+    """Wan Animate 2's pose prompt: the motion happening in the driving clip, phrased generically (the model reads
+    the driving frames themselves; this only names the action so the pose branch and the text agree)."""
+    if panel.director:
+        spec = ShotSpec(**panel.director)
+        acts = []
+        for cp in spec.characters:
+            acts += [a for a in (cp.pose, cp.action) if a]
+        if acts:
+            return "a person " + ", ".join(acts).rstrip(".")
+    if panel.motion:
+        return panel.motion.strip().rstrip(".")
+    if panel.action:
+        return panel.action.strip().rstrip(".")
+    return "a person moving naturally"
 
 
 def wan_motion_prompt(story: OriginalStory, panel: Panel) -> str:
@@ -148,13 +200,27 @@ def release_ollama() -> None:
         pass
 
 
+def _driver_for(beat_id: str, driver: "Path | str | dict[str, Path | str] | None") -> Path | None:
+    """The driving clip for one beat: a single clip for every beat, or a per-beat mapping."""
+    if driver is None:
+        return None
+    if isinstance(driver, dict):
+        chosen = driver.get(beat_id) or driver.get("*")
+        return Path(chosen) if chosen else None
+    return Path(driver)
+
+
 def animate_beats(story: OriginalStory, ws: Path, beat_ids: list[str] | None = None, max_clips: int | None = None, *,
                   workflow_id: str = WAN21_I2V_ID, seconds: float = DEFAULT_SECONDS, width: int = DEFAULT_WIDTH,
                   height: int = DEFAULT_HEIGHT, negative_prompt: str | None = None, client: ComfyUIClient | None = None,
                   timeout: float = 1800.0, progress: Callable[[float, str], None] = lambda p, m: None,
-                  is_cancelled: Callable[[], bool] = lambda: False, free_llm_memory: bool = True) -> dict:
+                  is_cancelled: Callable[[], bool] = lambda: False, free_llm_memory: bool = True,
+                  driver: Path | str | dict[str, Path | str] | None = None) -> dict:
     """Make `clips/<beat>.mp4` for each chosen beat (explicit ids, else `pick_beats`). A clip newer than its picture is reused; a failed beat
-    is reported and the rest continue (a story with a missing clip just shows that picture still)."""
+    is reported and the rest continue (a story with a missing clip just shows that picture still).
+
+    With `workflow_id="wan_animate_2"` the beat is a motion transfer: the panel picture is the character and `driver` is the clip whose
+    performance is copied (one clip for every beat, or `{beat_id: path}` with "*" as the fallback)."""
     by_id = {p.id: p for p in story.panels}
     ids = beat_ids if beat_ids else pick_beats(story, max_clips)
     unknown = [i for i in ids if i not in by_id]
@@ -163,6 +229,14 @@ def animate_beats(story: OriginalStory, ws: Path, beat_ids: list[str] | None = N
     missing = [i for i in ids if not (ws / "panels" / f"{i}.png").exists()]
     if missing:
         raise ValueError(f"no picture yet for: {missing} (draw the art first)")
+    if workflow_id == WAN_ANIMATE2_ID:
+        if driver is None:
+            raise ValueError("Wan Animate 2 needs a driving clip: pass driver=<mp4 path> (or {beat_id: path}) whose motion is copied onto each picture")
+        absent = [str(p) for p in (_driver_for(i, driver) for i in ids) if p is not None and not p.is_file()]
+        if absent:
+            raise ValueError(f"driving clip not found: {absent}")
+        if any(_driver_for(i, driver) is None for i in ids):
+            raise ValueError(f"no driving clip for some beats: {[i for i in ids if _driver_for(i, driver) is None]}")
     client = client or ComfyUIClient()
     registry = ComfyWorkflowRegistry(client)
     pre = registry.preflight(workflow_id)
@@ -184,6 +258,7 @@ def animate_beats(story: OriginalStory, ws: Path, beat_ids: list[str] | None = N
         log = {}
     if free_llm_memory:
         release_ollama()
+    uploaded: dict[str, str] = {}
     done, skipped, failed = [], [], []
     for n, bid in enumerate(ids):
         if is_cancelled():
@@ -194,7 +269,17 @@ def animate_beats(story: OriginalStory, ws: Path, beat_ids: list[str] | None = N
             continue
         progress(n / len(ids), f"Animating {bid} ({n + 1}/{len(ids)})")
         seed = int(hashlib.sha256(f"{story.bible.premise.title}|{bid}".encode()).hexdigest()[:12], 16)
-        if workflow_id == WAN21_I2V_ID:
+        pose_text = None
+        driver_name = None
+        if workflow_id == WAN_ANIMATE2_ID:
+            text = animate2_looks_prompt(story, by_id[bid])
+            pose_text = animate2_pose_prompt(story, by_id[bid])
+            path = _driver_for(bid, driver)
+            key = str(path)
+            if key not in uploaded:
+                uploaded[key] = client.upload_video(path)
+            driver_name = uploaded[key]
+        elif workflow_id == WAN21_I2V_ID:
             text = wan_motion_prompt(story, by_id[bid])
         else:
             text = motion_prompt(story, by_id[bid], workflow_id=workflow_id)
@@ -211,6 +296,8 @@ def animate_beats(story: OriginalStory, ws: Path, beat_ids: list[str] | None = N
                 f"video/panelflow_{bid}",
                 reference_image=client.upload_image(picture),
                 duration=seconds,
+                pose_image=driver_name,
+                pose_prompt=pose_text,
             )
             raw, prompt_id, _ = engine.run(patched, timeout=timeout, is_cancelled=is_cancelled, collect=_history_videos)
         except Exception as exc:
@@ -222,8 +309,10 @@ def animate_beats(story: OriginalStory, ws: Path, beat_ids: list[str] | None = N
         log[bid] = {
             "clip": f"clips/{bid}.mp4",
             "seed": seed,
-            "seconds": seconds,
+            "seconds": ANIMATE2_SECONDS if workflow_id == WAN_ANIMATE2_ID else seconds,
             "prompt": text,
+            "pose_prompt": pose_text,
+            "driver": str(_driver_for(bid, driver)) if driver_name else None,
             "workflow": workflow_id,
             "workflow_sha256": sha,
             "prompt_id": prompt_id,

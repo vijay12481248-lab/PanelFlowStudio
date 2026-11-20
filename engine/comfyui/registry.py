@@ -16,7 +16,7 @@ _WORKFLOW_ID = re.compile(r"^[a-z][a-z0-9_-]{2,63}$")
 _REGISTRY_FILE = Path(__file__).with_name("workflow_registry.json")
 _MAX_WORKFLOW_BYTES = 4 * 1024 * 1024
 _REQUIRED_PATCH_SLOTS = frozenset({"prompt", "seed", "filename_prefix"})
-_OPTIONAL_PATCH_SLOTS = frozenset({"negative_prompt", "duration", "width", "height", "reference_image", "last_image", "reference_image_b", "reference_image_c", "reference_image_d", "reference_weight", "mask_image", "denoise", "voice_audio", "pose_image", "depth_image", "pose_weight", "depth_weight", "control_weight",
+_OPTIONAL_PATCH_SLOTS = frozenset({"negative_prompt", "duration", "width", "height", "reference_image", "last_image", "reference_image_b", "reference_image_c", "reference_image_d", "reference_weight", "mask_image", "denoise", "voice_audio", "pose_image", "pose_prompt", "depth_image", "pose_weight", "depth_weight", "control_weight",
                                    "latent_prefix", "clip_index", "latent_path", "latent_index", "first_clip", "last_clip"})  # the last six: H3 chain latents (engine/original/chain.py)
 _STITCH_PURPOSE = "latent_stitch"  # a finishing graph that decodes saved latents: no prompt or seed, only a filename prefix is required
 

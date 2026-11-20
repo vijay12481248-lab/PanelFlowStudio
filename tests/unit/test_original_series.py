@@ -235,8 +235,8 @@ def test_animate_route_validates_and_passes_the_choice_through(client, monkeypat
     assert c.post("/api/original/story/tale/animate?seconds=20").status_code == 422
     calls = []
 
-    def fake(story, w, ids, max_clips, seconds=3.6):
-        calls.append((story, ids, max_clips, seconds))
+    def fake(story, w, ids, max_clips, seconds=3.6, workflow_id=None, driver=None):
+        calls.append((story, ids, max_clips, seconds, workflow_id, driver))
         if ids == ["bad"]:
             raise ValueError("unknown beats: ['bad']")
         if ids == ["down"]:
@@ -246,10 +246,14 @@ def test_animate_route_validates_and_passes_the_choice_through(client, monkeypat
     from engine.original import animate as animate_mod
     monkeypatch.setattr(animate_mod, "animate_beats", fake)
     ok = c.post("/api/original/story/tale/animate?beats=p01_1,%20p03_1&max_clips=2&seconds=4")
-    assert ok.status_code == 200 and ok.json()["animated"] == ["p01_1", "p03_1"] and calls[-1] == ("STORY", ["p01_1", "p03_1"], 2, 4.0)
+    assert ok.status_code == 200 and ok.json()["animated"] == ["p01_1", "p03_1"] and calls[-1] == ("STORY", ["p01_1", "p03_1"], 2, 4.0, "wan21_14b_i2v", None)
     assert c.post("/api/original/story/tale/animate").json()["animated"] == ["auto"] and calls[-1][1] is None  # no list: the stage chooses
     assert c.post("/api/original/story/tale/animate?beats=bad").status_code == 422
     assert c.post("/api/original/story/tale/animate?beats=down").status_code == 503
+    assert c.post("/api/original/story/tale/animate?workflow=not_a_workflow").status_code == 422
+    ok = c.post("/api/original/story/tale/animate?workflow=wan_animate_2&driver=drive.mp4")
+    assert ok.status_code == 200 and calls[-1][4] == "wan_animate_2" and calls[-1][5] == ws / "drivers" / "drive.mp4"
+    assert c.post("/api/original/story/tale/animate?workflow=wan_animate_2&driver=bad.txt").status_code == 422
 
 
 def test_preview_reaches_the_episode_run_only_when_asked(client, monkeypatch):

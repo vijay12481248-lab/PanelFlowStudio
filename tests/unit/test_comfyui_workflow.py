@@ -1,4 +1,4 @@
-from engine.comfyui.service import _history_images, _patch_workflow, _validate_output_dimensions
+from engine.comfyui.service import _history_images, _history_videos, _patch_workflow, _validate_output_dimensions
 from engine.comfyui import service
 from engine.comfyui.registry import ComfyWorkflowRegistry, WorkflowRegistryError
 from engine.comfyui.client import ComfyUIClient
@@ -162,6 +162,19 @@ def test_mismatched_output_is_rejected_before_asset_file_or_database_persistence
 def test_history_images_extracts_save_image_outputs():
     history = {"prompt-1": {"outputs": {"13": {"images": [{"filename": "a.png", "subfolder": "", "type": "output"}]}}}}
     assert _history_images(history, "prompt-1") == [{"filename": "a.png", "subfolder": "", "type": "output"}]
+
+
+def test_history_videos_ignores_input_clips_and_returns_only_generated_output():
+    # Wan Animate 2's LoadVideo node reports the driving clip as type="input" (node "2" here). The collector must not
+    # hand it to download_output, which only serves type="output"; the generated video is node "24".
+    history = {"prompt-1": {"outputs": {
+        "2": {"images": [{"filename": "driving.mp4", "subfolder": "", "type": "input"}]},
+        "24": {"images": [{"filename": "generated.mp4", "subfolder": "video", "type": "output"}]},
+    }}}
+    assert _history_videos(history, "prompt-1") == [
+        {"filename": "generated.mp4", "subfolder": "video", "type": "output"}
+    ]
+
 
 def test_registry_rejects_symlinked_workflow_even_with_matching_checksum(tmp_path):
     root = tmp_path / "api"

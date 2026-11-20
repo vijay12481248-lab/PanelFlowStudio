@@ -730,20 +730,34 @@ async def scale_story_endpoint(slug: str, req: ScaleStoryRequest):
 
 
 @router.post("/story/{slug}/animate")
-async def animate_story(slug: str, beats: str | None = None, max_clips: int | None = None, seconds: float = 3.6):
-    """Animates beats with the fast H3 image-to-video workflow (about a minute each) into clips/<beat>.mp4; the video step then shows them.
-    `beats` is a comma list of beat ids; without it the most active beat of each scene is chosen (about one in five, or `max_clips`)."""
+async def animate_story(slug: str, beats: str | None = None, max_clips: int | None = None, seconds: float = 3.6,
+                        workflow: str = "wan21_14b_i2v", driver: str | None = None):
+    """Animates beats into clips/<beat>.mp4; the video step then shows them.
+    `beats` is a comma list of beat ids; without it the most active beat of each scene is chosen (about one in five, or `max_clips`).
+    `workflow`: wan21_14b_i2v (text-driven motion, default), fastvideo_h3_i2v, or wan_animate_2 (motion transfer: the picture takes
+    the performance of the `driver` clip — a path, or a name inside the story's drivers/ folder)."""
     from engine.original import animate as animate_mod
 
     if not 1.0 <= seconds <= 8.0:
         raise HTTPException(status_code=422, detail="seconds must be between 1 and 8")
+    if workflow not in (animate_mod.WAN21_I2V_ID, animate_mod.FAST_H3_ID, animate_mod.WAN_ANIMATE2_ID):
+        raise HTTPException(status_code=422, detail=f"workflow must be one of {animate_mod.WAN21_I2V_ID}, {animate_mod.FAST_H3_ID}, {animate_mod.WAN_ANIMATE2_ID}")
     ws = STORY_ROOT / Path(slug).name
     if not (ws / "story.json").exists():
         raise HTTPException(status_code=404, detail="story not found")
     story = media_story(ws)
     ids = [b.strip() for b in beats.split(",") if b.strip()] if beats else None
+    driver_path = None
+    if driver:
+        candidate = Path(driver)
+        if not candidate.is_absolute():
+            candidate = ws / "drivers" / candidate
+        if candidate.suffix.lower() not in animate_mod.DRIVER_SUFFIXES:
+            raise HTTPException(status_code=422, detail=f"driving clip must be one of {animate_mod.DRIVER_SUFFIXES}")
+        driver_path = candidate
     try:
-        return await asyncio.to_thread(animate_mod.animate_beats, story, ws, ids, max_clips, seconds=seconds)
+        return await asyncio.to_thread(animate_mod.animate_beats, story, ws, ids, max_clips, seconds=seconds,
+                                       workflow_id=workflow, driver=driver_path)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     except Exception as e:  # ComfyUI down, workflow or models missing
