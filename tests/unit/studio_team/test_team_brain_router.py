@@ -1,6 +1,7 @@
 """BrainRouter: cloud gate at dispatch time, rights gate, budget, escalation, fallback, ledger rows."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from decimal import Decimal
@@ -210,9 +211,11 @@ async def test_escalation_uses_escalation_targets_and_requires_reason(providers,
 
 @pytest.mark.asyncio
 async def test_no_targets_raises_no_brain_configured(providers, ledger):
-    router = _router(_profile([]), providers, ledger, {Backend.OLLAMA: FakeBackend()})
+    fake = FakeBackend()
+    router = _router(_profile([]), providers, ledger, {Backend.OLLAMA: fake})
     with pytest.raises(NoBrainConfigured):
         await router.complete(_req())
+    assert fake.calls == 0
     assert _rows() == []
 
 
@@ -362,11 +365,12 @@ async def test_fallback_from_is_the_first_failed_target(providers, ledger):
 
 
 @pytest.mark.asyncio
-async def test_cloud_rule_skip_is_not_a_failure_for_fallback_from(providers, ledger):
+async def test_cloud_rule_skip_counts_as_passed_over_first_choice_for_fallback_from(providers, ledger):
     router = _router(_profile([SDK_T, OLLAMA_A], allow_cloud=False), providers, ledger,
                      {Backend.SDK: FakeBackend(), Backend.OLLAMA: FakeBackend()})
     res = await router.complete(_req())
-    assert res.model == "qwen-a" and res.fallback_from is None
+    assert res.model == "qwen-a" and res.fallback_from == "sdk:claude-x"
+    assert _rows()[-1]["fallback_from"] == "sdk:claude-x"
     assert [(r["model"], r["ok"]) for r in _rows()] == [("claude-x", 0), ("qwen-a", 1)]
 
 
@@ -489,6 +493,10 @@ async def test_factory_that_raises_is_a_failure_of_that_target(providers, ledger
     with pytest.raises(AllBrainsFailed) as info:
         await router.complete(_req())
     assert "SECRET" not in str(info.value)
+    rows = _rows()
+    assert len(rows) == 2 and all(r["ok"] == 0 for r in rows)
+    assert all(r["error"] == "unexpected backend error (RuntimeError)" for r in rows)
+    assert all("SECRET" not in str(v) for r in rows for v in r.values())
 
 
 @pytest.mark.asyncio
@@ -512,3 +520,107 @@ async def test_non_result_from_backend_is_a_failure(providers, ledger):
     router = _router(_profile([OLLAMA_A]), providers, ledger, {Backend.OLLAMA: Bad()})
     with pytest.raises(AllBrainsFailed):
         await router.complete(_req())
+
+
+# -- fix round 1 ----------------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_cloud_target_in_escalation_list_blocked_when_not_allowed(providers, ledger):
+    base, esc = FakeBackend(), FakeBackend()
+    router = _router(_profile([OLLAMA_A], escalation=[SDK_T], allow_cloud=False), providers, ledger,
+                     {Backend.OLLAMA: base, Backend.SDK: esc})
+    with pytest.raises(CloudNotAllowed):
+        await router.complete(_req(), escalate_reason="needs frontier")
+    assert esc.calls == 0 and base.calls == 0
+    row = _rows()[0]
+    assert row["ok"] == 0 and row["cloud"] == 1
+
+
+@pytest.mark.asyncio
+async def test_escalation_rows_keep_escalation_reason_and_flag_on_skip_and_failure(providers, ledger):
+    router = _router(
+        _profile([OLLAMA_A], escalation=[SDK_T, OLLAMA_B], allow_cloud=False, tier=Tier.T1), providers, ledger,
+        {Backend.SDK: FakeBackend(), Backend.OLLAMA: FakeBackend(exc=BrainError("down"))},
+    )
+    with pytest.raises(AllBrainsFailed):
+        await router.complete(_req(), escalate_reason="hard problem")
+    skip_row, fail_row = _rows()
+    assert skip_row["reason"] == "hard problem" and skip_row["error"] == "cloud_not_allowed"
+    assert skip_row["escalated"] == 1 and skip_row["tier"] == int(Tier.T2)
+    assert fail_row["reason"] == "hard problem" and fail_row["error"] == "down" and fail_row["escalated"] == 1
+
+
+@pytest.mark.asyncio
+async def test_normal_skip_row_keeps_skip_reason_and_is_not_escalated(providers, ledger):
+    router = _router(_profile([SDK_T]), providers, ledger, {Backend.SDK: FakeBackend()})
+    with pytest.raises(CloudNotAllowed):
+        await router.complete(_req())
+    row = _rows()[0]
+    assert row["reason"] == "cloud_not_allowed" and row["escalated"] == 0
+
+
+class _Hanging:
+    def __init__(self):
+        self.started = asyncio.Event()
+
+    async def complete(self, target, profile, req):
+        self.started.set()
+        await asyncio.sleep(3600)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target,cloud_flag", [(SDK_T, 1), (OLLAMA_A, 0)])
+async def test_cancelled_attempt_is_recorded_and_cancellation_propagates(providers, ledger, target, cloud_flag):
+    hang = _Hanging()
+    router = _router(_profile([target], allow_cloud=True), providers, ledger, {target.backend: hang})
+    task = asyncio.ensure_future(router.complete(_req()))
+    await asyncio.wait_for(hang.started.wait(), 5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    rows = _rows()
+    assert len(rows) == 1
+    assert rows[0]["ok"] == 0 and rows[0]["error"] == "cancelled" and rows[0]["cloud"] == cloud_flag
+    assert rows[0]["tier"] == int(Tier.T1) and rows[0]["escalated"] == 0
+
+
+@pytest.mark.asyncio
+async def test_timeout_via_wait_for_is_recorded_as_cancelled(providers, ledger):
+    router = _router(_profile([SDK_T], allow_cloud=True), providers, ledger, {Backend.SDK: _Hanging()})
+    with pytest.raises(asyncio.TimeoutError):
+        await asyncio.wait_for(router.complete(_req()), 0.2)
+    rows = _rows()
+    assert len(rows) == 1 and rows[0]["error"] == "cancelled" and rows[0]["cloud"] == 1
+
+
+@pytest.mark.asyncio
+async def test_cancelled_escalation_row_carries_reason_and_flag(providers, ledger):
+    hang = _Hanging()
+    router = _router(_profile([OLLAMA_A], escalation=[SDK_T], allow_cloud=True, tier=Tier.T1), providers, ledger,
+                     {Backend.SDK: hang})
+    task = asyncio.ensure_future(router.complete(_req(), escalate_reason="hard"))
+    await asyncio.wait_for(hang.started.wait(), 5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    row = _rows()[0]
+    assert row["reason"] == "hard" and row["escalated"] == 1 and row["tier"] == int(Tier.T2)
+
+
+@pytest.mark.asyncio
+async def test_failing_ledger_does_not_mask_cancellation(providers, caplog):
+    class BrokenLedger:
+        def record(self, **kw):
+            raise OSError("SECRET-PATH")
+
+        def spend(self, **kw):
+            return Decimal("0")
+
+    hang = _Hanging()
+    router = BrainRouter(StubProfiles(_profile([OLLAMA_A])), providers, BrokenLedger(), {Backend.OLLAMA: hang})
+    task = asyncio.ensure_future(router.complete(_req()))
+    await asyncio.wait_for(hang.started.wait(), 5)
+    with caplog.at_level(logging.ERROR, logger="panelflow.studio_team.router"):
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert any("OSError" in r.getMessage() and "SECRET-PATH" not in r.getMessage() for r in caplog.records)

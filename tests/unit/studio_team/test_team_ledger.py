@@ -120,3 +120,23 @@ def test_concurrent_records_lose_nothing(ledger):
         t.join()
     assert errors == []
     assert ledger.summary()["calls"] == 100
+
+
+def test_escalated_flag_is_stored_on_failed_rows(ledger):
+    req = BrainRequest(agent_id="writer", prompt="p")
+    ledger.record(req=req, target=TARGET, tier=Tier.T2, ok=False, result=None, error="down", cloud=False,
+                  reason="hard", escalated=True)
+    with db_session.engine.connect() as conn:
+        row = conn.execute(text("SELECT escalated, reason FROM studio_ledger")).mappings().one()
+    assert row["escalated"] == 1 and row["reason"] == "hard"
+
+
+def test_escalated_defaults_to_false_and_still_follows_the_result(ledger):
+    req = BrainRequest(agent_id="writer", prompt="p")
+    ledger.record(req=req, target=TARGET, tier=Tier.T1, ok=False, result=None, error="x", cloud=False)
+    ledger.record(req=req, target=TARGET, tier=Tier.T1, ok=True,
+                  result=_result().model_copy(update={"escalated": True}), error=None, cloud=False)
+    ledger.record(req=req, target=TARGET, tier=Tier.T1, ok=True, result=_result(), error=None, cloud=False)
+    with db_session.engine.connect() as conn:
+        flags = [r[0] for r in conn.execute(text("SELECT escalated FROM studio_ledger ORDER BY id"))]
+    assert flags == [0, 1, 0]

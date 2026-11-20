@@ -37,6 +37,7 @@ class Ledger:
         error: Optional[str],
         cloud: bool,
         reason: Optional[str] = None,
+        escalated: bool = False,
     ) -> None:
         prompt_bytes = req.prompt.encode("utf-8", errors="replace")
         row = StudioLedgerRecord(
@@ -54,7 +55,7 @@ class Ledger:
             ok=bool(ok),
             error=error[:_ERROR_MAX_CHARS] if error else None,
             fallback_from=result.fallback_from if result else None,
-            escalated=bool(result.escalated) if result else False,
+            escalated=bool(escalated or (result.escalated if result else False)),
             reason=reason,
             prompt_hash=hashlib.sha256(prompt_bytes).hexdigest(),
             prompt_chars=len(req.prompt),

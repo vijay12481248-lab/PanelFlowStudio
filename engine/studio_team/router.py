@@ -16,6 +16,7 @@ one ledger row. Only sanitised error text is stored or raised: no prompt, system
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Callable, Dict, List, Optional, Union
 
@@ -86,8 +87,11 @@ class BrainRouter:
         ``profile.targets``. A blank reason raises ``ValueError``. Escalation rows are recorded one tier
         higher (capped at T3) so the ledger's frontier share counts them.
 
-        ``fallback_from`` on the result is the label of the first target that failed with an error (a target
-        skipped only by a cloud rule is not a failure). Raises ``NoBrainConfigured``, ``BudgetExceeded``,
+        ``fallback_from`` on the result is the label of the first target that was passed over, whether it
+        failed or was skipped by a cloud rule, so the owner can see the first choice was not used.
+
+        A cancelled call (job cancel, timeout) is recorded as a failed attempt with error ``cancelled`` and the
+        ``CancelledError`` is re-raised: private material may already have left the PC. Raises ``NoBrainConfigured``, ``BudgetExceeded``,
         ``CloudNotAllowed`` (every target skipped by cloud rules) or ``AllBrainsFailed``.
         """
         escalating = escalate_reason is not None
@@ -105,7 +109,7 @@ class BrainRouter:
 
         reasons: List[str] = []
         cloud_skips = 0
-        first_failed: Optional[str] = None
+        first_passed_over: Optional[str] = None
 
         for target in targets:
             label = target_label(target)
@@ -118,10 +122,15 @@ class BrainRouter:
                 skip = SKIP_RIGHTS_GATED
             if skip is not None:
                 cloud_skips += 1
+                if first_passed_over is None:
+                    first_passed_over = label
                 reasons.append(f"{label}: {skip}")
+                # The skip reason is a fixed vocabulary string. On an escalation call it goes in `error`
+                # so the row keeps the escalation reason.
                 self._record(
                     req=req, target=target, tier=tier, ok=False, result=None,
-                    error=f"skipped: {skip}", cloud=cloud, reason=skip,
+                    error=skip if escalating else f"skipped: {skip}", cloud=cloud,
+                    reason=row_reason if escalating else skip, escalated=escalating,
                 )
                 continue
 
@@ -143,6 +152,13 @@ class BrainRouter:
                 if not isinstance(result, BrainResult):
                     result = None
                     error_text = "backend returned an invalid result"
+            except asyncio.CancelledError:
+                # Never swallowed: record that the attempt started (it may have sent data / cost money).
+                self._record(
+                    req=req, target=target, tier=tier, ok=False, result=None,
+                    error="cancelled", cloud=cloud, reason=row_reason, escalated=escalating,
+                )
+                raise
             except BrainError as exc:
                 error_text = str(exc) or type(exc).__name__
             except Exception as exc:  # noqa: BLE001 - never store or raise the raw message
@@ -150,20 +166,20 @@ class BrainRouter:
 
             if result is not None:
                 result = result.model_copy(
-                    update={"fallback_from": first_failed, "escalated": escalating}
+                    update={"fallback_from": first_passed_over, "escalated": escalating}
                 )
                 self._record(
                     req=req, target=target, tier=tier, ok=True, result=result,
-                    error=None, cloud=cloud, reason=row_reason,
+                    error=None, cloud=cloud, reason=row_reason, escalated=escalating,
                 )
                 return result
 
-            if first_failed is None:
-                first_failed = label
+            if first_passed_over is None:
+                first_passed_over = label
             reasons.append(f"{label}: {error_text}")
             self._record(
                 req=req, target=target, tier=tier, ok=False, result=None,
-                error=error_text, cloud=cloud, reason=row_reason,
+                error=error_text, cloud=cloud, reason=row_reason, escalated=escalating,
             )
 
         # Raised here, outside every except block, so no cause/context can carry backend text.
