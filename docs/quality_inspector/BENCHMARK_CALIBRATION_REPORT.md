@@ -1,5 +1,10 @@
 # AI Visual Quality Inspector — Reliability & Calibration Benchmark Report
 
+> **WARNING - STALE NUMBERS.** The figures in this report (recall 2/4, FPR 19.6%, gate FAIL) were measured at 16:23:46 on 2026-11-20, **BEFORE the people-count fix**
+> (`topology.py` / `image_inspector.py` `count_known`, `tests/unit/test_inspector_people_count.py`), although that fix is in the same commit. They do **not** describe the
+> current inspector. The people-count fix is meant to remove the handshake/hug false positives that make up much of the 10 flagged clean pictures; its effect is
+> **unmeasured**. The benchmark is re-run on real pictures in the landing run (Task 3 of the studio-team plan A) and this report is regenerated then.
+
 - **Date**: 2026-11-20 16:23:46
 - **Dataset**: `tests/data/anatomy_labels.json` (65 labelled pictures: 14 with a labelled defect, 51 clean, 0 unverified), agent-labelled, small
 - **VLM enabled in this run**: `True`
