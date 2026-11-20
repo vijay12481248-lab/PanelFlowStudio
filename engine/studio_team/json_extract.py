@@ -6,6 +6,7 @@ import re
 from typing import Optional
 
 _THINK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_THINK_OPEN = re.compile(r"<think>.*", re.DOTALL | re.IGNORECASE)
 _FENCE = re.compile(r"```(?:json|JSON)?\s*(.*?)```", re.DOTALL)
 
 
@@ -55,9 +56,16 @@ def extract_json(text: str) -> Optional[dict]:
     if not text:
         return None
     cleaned = _THINK.sub("", text)
+    # An unclosed <think> means a truncated generation: its content is reasoning, not the answer.
+    cleaned = _THINK_OPEN.sub("", cleaned)
     fence = _FENCE.search(cleaned)
     if fence:
-        found = _first_object(fence.group(1))
+        body = fence.group(1)
+        if body.lstrip().startswith("["):
+            return None
+        found = _first_object(body)
         if found is not None:
             return found
+    if cleaned.lstrip().startswith("["):
+        return None
     return _first_object(cleaned)

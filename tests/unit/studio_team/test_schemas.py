@@ -61,3 +61,25 @@ def test_extract_json_garbage_returns_none():
     assert extract_json("no json here") is None
     assert extract_json("{broken") is None
     assert extract_json("") is None
+
+
+def test_extract_json_unclosed_think_returns_none():
+    assert extract_json('<think>I will answer {"x":2} maybe') is None
+    assert extract_json('<THINK>draft\n{"x":2}') is None
+
+
+def test_extract_json_closed_think_then_real_json():
+    assert extract_json('<think>draft {"x":2}</think>\n{"a":1}') == {"a": 1}
+
+
+def test_extract_json_top_level_array_returns_none():
+    assert extract_json('[{"a":1}]') is None
+    assert extract_json('  \n [{"a":1}]') is None
+
+
+def test_extract_json_fenced_array_returns_none():
+    assert extract_json('```json\n[{"a":1}]\n```') is None
+
+
+def test_extract_json_prose_then_object_with_inner_array():
+    assert extract_json('Here: {"items":[1,2]}') == {"items": [1, 2]}
