@@ -10,7 +10,7 @@ interfaces depend on code the earlier plans create (writing them now would be gu
 |---|---|---|---|
 | A. Inspector landing (`2026-11-20-studio-team-01-inspector-landing.md`) | The picture check is trustworthy: audit fixes verified and committed, inpainted pictures never auto-approved | nothing | written |
 | B. Brain foundation (`2026-11-20-studio-team-02-brain-foundation.md`) | Per-agent brain profiles, providers and keys (DPAPI-protected), token ledger, router with explicit fallback and escalation, backends (Ollama, OpenAI-compatible gateway, `agy`, Antigravity SDK), settings API | nothing (A is independent) | written |
-| C. Atlas v1 | Generated capability catalog + decision guides + `atlas.ask(question, role)` retrieval + drift check | B (ledger, router) | to write |
+| C. Atlas v1 | Generated capability catalog + decision guides + `atlas.ask(question, role)` retrieval + drift check | B (ledger, router) | done (Plan C, 2026-11-20) |
 | D. Collaboration core | Message bus, work orders as JobManager jobs, tool-loop runtime, agent registry, escalation ladder, approval store | B, C | to write |
 | E. Gates | Loudness/true-peak QA, sync + caption accuracy, sampled-frame final watch, YouTube policy checklist (fetched and cited), gate aggregator | A | to write |
 | F. Shorts crew | `tools/reels/make_reel.py` split into callable stages; Producer, Director, Image Artist, Animator, Voice & Audio, Editor, Quality Reviewer agents wired to them | B, C, D, E | to write |

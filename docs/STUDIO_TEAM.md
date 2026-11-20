@@ -132,3 +132,33 @@ more room, so expect to raise `max_tokens` on roles that do long work.
 - The engine on `:8765` was not exercised: the smoke script and tests build the services directly. The `curl` lines above
   follow the code but were not run against a live engine.
 - Escalation, budgets and the cloud gate are covered by unit tests only, not by real cloud calls.
+
+## The Atlas (what the agents know about PanelFlow)
+
+Code: `engine/studio_team/atlas/`. Spec: section 5.2. Plan: `docs/superpowers/plans/2026-11-20-studio-team-03-atlas.md`.
+
+The Atlas is a searchable catalog of what PanelFlow can do. An agent does not carry the manual in its prompt; it **asks** and gets back
+the three or four entries that matter (about 1,500-3,000 characters), each with its source file, so every claim can be checked.
+
+What is in it (477 entries on 2026-11-20): every workflow in `engine/comfyui/workflow_registry.json` (29), every MCP tool (153, with
+the API call behind it), the API routes of the watermark, inspector and YouTube routers (24), the chapters of the project docs and
+skills (265) and **six decision guides** written by hand in `engine/studio_team/atlas/guides/` (which image model, which video route,
+inpaint or redraw, music with ducking, watermark removal, YouTube upload). A guide may only state what a doc already measured: each line
+carries `[src: file | exact words]` and the build **refuses** a guide whose words are not found in that file. What nobody measured is
+written "Not measured". HiDream's text encoders and Z-Image are written as **not checked for monetised use**; the Atlas never calls them cleared.
+
+How to use it:
+
+```bash
+.venv\Scripts\python.exe tools/studio_team/atlas.py build
+.venv\Scripts\python.exe tools/studio_team/atlas.py ask "how do I remove a watermark" --role editor
+.venv\Scripts\python.exe tools/studio_team/atlas.py check
+```
+
+- `build` writes `<app data>/atlas/atlas.json` (nothing goes into the repo). Rebuild after the registry, the tools or the docs change.
+- `check` compares the built Atlas with the registry, the MCP tool list, the routers and the source files (exit code 1 = drift, with the list of what changed). A new commit alone is only a note, not drift.
+- API (read-only): `GET /api/team/atlas/ask?q=...&role=...&k=4` and `GET /api/team/atlas/status`. MCP: `panelflow_team_ask_atlas` (in the default profile, not in `creative` or `chronoflow`).
+- Search is plain keyword scoring (BM25) in Python: no model, no network, no cost. Entries owned by the asking role rank higher, guides rank first, retired models rank last.
+
+Limits of v1: nothing reads the Atlas automatically yet (agents are wired to it in Plan D); there are no playbooks (saved recipes that worked) yet;
+the doc entries are verbatim chapters, so a long chapter can answer a question only roughly; it knows nothing that is not in the registry, the tools, the allow-listed docs or the guides.
