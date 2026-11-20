@@ -35,6 +35,9 @@ def _source_files(root: Path, sources: Sources) -> List[str]:
         files += [p.relative_to(base).as_posix() for p in sorted(gdir.glob("*.md"))]
     for notes in sources.workflow_notes.values():  # files only cited by a note
         files += [n[2] for n in notes]
+    if gdir.is_dir():  # files only cited by a guide claim
+        for p in sorted(gdir.glob("*.md")):
+            files += [m[0] for m in gen._SRC.findall(p.read_text(encoding="utf-8", errors="replace"))]
     return sorted(set(files))
 
 
@@ -50,7 +53,9 @@ def current_manifest(root: Path, sources: Sources, *, registry_file: Optional[Pa
     tools: Dict[str, str] = {}
     if sources.tools:
         tools = {
-            r["name"]: hashlib.sha256((r["name"] + "\0" + r["description"]).encode("utf-8")).hexdigest()[:16]
+            r["name"]: hashlib.sha256(
+                (r["name"] + "\0" + r["description"] + "\0" + json.dumps(r["schema"], sort_keys=True, default=str)).encode("utf-8")
+            ).hexdigest()[:16]
             for r in gen.tool_rows()
         }
     routes = [e.id for e in gen.route_entries(root, sources)]
@@ -73,7 +78,7 @@ def compare(saved: dict, now: dict) -> dict:
     st, nt = saved.get("tools", {}), now.get("tools", {})
     items += [f"MCP tool added: {n}" for n in sorted(set(nt) - set(st))]
     items += [f"MCP tool removed: {n}" for n in sorted(set(st) - set(nt))]
-    items += [f"MCP tool description changed: {n}" for n in sorted(n for n in set(st) & set(nt) if st[n] != nt[n])]
+    items += [f"MCP tool description or inputs changed: {n}" for n in sorted(n for n in set(st) & set(nt) if st[n] != nt[n])]
     sr, nr = set(saved.get("routes", [])), set(now.get("routes", []))
     items += [f"API route added: {r}" for r in sorted(nr - sr)]
     items += [f"API route removed: {r}" for r in sorted(sr - nr)]

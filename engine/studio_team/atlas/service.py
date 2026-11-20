@@ -88,7 +88,10 @@ def load(out_dir: Optional[Path] = None) -> Loaded:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         entries = [AtlasEntry(**e) for e in data["entries"]]
-        loaded = Loaded(entries, data["manifest"], data.get("built_at", ""), Bm25Index(entries))
+        m = data["manifest"]
+        if not (isinstance(m.get("registry"), dict) and "ids" in m["registry"] and "sha256" in m["registry"] and "sources" in m):
+            raise KeyError("manifest")
+        loaded = Loaded(entries, m, data.get("built_at", ""), Bm25Index(entries))
     except (ValueError, KeyError, TypeError) as exc:
         raise AtlasBuildError(f"The built Atlas file is damaged ({type(exc).__name__}); rebuild it.") from exc
     with _LOCK:

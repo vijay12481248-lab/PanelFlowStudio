@@ -38,7 +38,7 @@ def test_retired_workflow_is_marked_retired():
 
 
 def test_unnoted_workflow_says_not_measured():
-    e = {x.id: x for x in gen.workflow_entries(ROOT, Sources())}["workflow:wan_animate_2"]
+    e = {x.id: x for x in gen.workflow_entries(ROOT, Sources())}["workflow:wan21_14b_i2v"]
     assert "not measured" in e.text.lower()
     assert "unchecked" in e.text.lower()
 
@@ -84,3 +84,8 @@ def test_stale_note_fails_the_build(tmp_path):
 def test_paths_cannot_escape_the_repository(tmp_path):
     with pytest.raises(AtlasBuildError, match="escapes"):
         gen.read_text(tmp_path, "../outside.txt")
+
+
+def test_inpaint_workflow_of_a_retired_model_is_retired():
+    e = {x.id: x for x in gen.workflow_entries(ROOT, Sources())}["workflow:qwen_image_21_inpaint"]
+    assert "retired" in e.tags and "RETIRED" in e.summary

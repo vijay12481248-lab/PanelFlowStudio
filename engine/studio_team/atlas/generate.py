@@ -93,7 +93,8 @@ def workflow_entries(root: Path, sources: Sources) -> List[AtlasEntry]:
         vram = row.get("gpu_vram_mb")
         models = row.get("model_files") or []
         slots = sorted((row.get("patch_slots") or {}).keys())
-        retired = purpose.startswith("retired_")
+        notes = sources.workflow_notes.get(wid, [])
+        retired = purpose.startswith("retired_") or any(n[0] == "status" and n[1].startswith("Retired") for n in notes)
         lines = [
             f"Workflow `{wid}` (purpose: {purpose}). GPU memory declared in the registry: {vram} MB. Model files: {', '.join(models) or 'none listed'}.",
             f"Inputs you can patch: {', '.join(slots) or 'none listed'}. Dimension policy: {json.dumps(row.get('dimension_policy'))}.",
@@ -101,7 +102,7 @@ def workflow_entries(root: Path, sources: Sources) -> List[AtlasEntry]:
         refs = [sources.registry]
         licence: Optional[str] = None
         have = {"when": [], "licence": [], "measured": [], "failure": [], "status": []}
-        for label, text, src, needle in sources.workflow_notes.get(wid, []):
+        for label, text, src, needle in notes:
             if not needle_in(root, src, needle):
                 raise AtlasBuildError(f"note for {wid} cannot be traced: {src} no longer contains {needle!r}")
             have[label].append(f"{text} [src: {src}]")
@@ -224,7 +225,10 @@ def _router_prefix(tree: ast.AST) -> str:
 
 
 def route_rows(root: Path, rel: str) -> List[dict]:
-    tree = ast.parse(read_text(root, rel))
+    try:
+        tree = ast.parse(read_text(root, rel))
+    except SyntaxError as exc:
+        raise AtlasBuildError(f"router file does not parse: {rel} (line {exc.lineno})") from exc
     prefix = _router_prefix(tree)
     rows = []
     for node in ast.walk(tree):
@@ -364,6 +368,8 @@ def doc_entries(root: Path, sources: Sources) -> List[AtlasEntry]:
 
 # -- guides (hand-written, every claim carries its own source) -------------------------------------
 _SRC = re.compile(r"\[src:\s*([^|\]]+?)\s*\|\s*([^\]]+?)\s*\]")
+MIN_NEEDLE_CHARS = 12
+_CLEARED = re.compile(r"\b(licen[cs]e[- ]cleared|cleared for|(?:is|are|was|were) cleared)\b", re.IGNORECASE)
 
 
 def parse_guide(root: Path, rel: str) -> AtlasEntry:
@@ -391,11 +397,17 @@ def parse_guide(root: Path, rel: str) -> AtlasEntry:
     refs: List[str] = []
     body_lines: List[str] = []
     for i, ln in enumerate(lines[end + 1 :], start=end + 2):
-        if ln.lstrip().startswith("- "):
+        if ln.strip() and not (ln.startswith("- ") or ln.startswith("Decision:")):
+            problems.append(f"{rel}:{i} body lines must be a '- ' bullet or the 'Decision:' line (no continuation lines)")
+        if _CLEARED.search(ln) and not re.search(r"\bnot\b", ln, re.IGNORECASE):
+            problems.append(f"{rel}:{i} claims a licence is cleared without saying it is not checked")
+        if ln.startswith("- "):
             srcs = _SRC.findall(ln)
-            if not srcs and "not measured" not in ln.lower():
-                problems.append(f"{rel}:{i} bullet has no [src: path | needle] and is not marked 'Not measured'")
+            if not srcs and not ln.startswith("- Not measured"):
+                problems.append(f"{rel}:{i} bullet has no [src: path | needle] and does not start with 'Not measured'")
             for path, needle in srcs:
+                if len(norm(needle)) < MIN_NEEDLE_CHARS:
+                    problems.append(f"{rel}:{i} needle is too short to prove anything ({needle!r}, need {MIN_NEEDLE_CHARS}+ characters)")
                 try:
                     if not needle_in(root, path, needle):
                         problems.append(f"{rel}:{i} needle not found in {path}: {needle!r}")

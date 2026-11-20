@@ -53,7 +53,7 @@ def test_retired_entry_ranks_below_live_one():
 def test_answer_is_small():
     big = _e("big", "Big", "\n".join(f"stickman line {i} with a lot of padding words to be long" for i in range(300)), kind="guide")
     r = search(Bm25Index([big]), "stickman", k=4)
-    assert len(r) == 1 and len(r[0]["snippet"]) <= 1100
+    assert len(r) == 1 and len(r[0]["snippet"]) <= 1500
     assert len(search(Bm25Index(ENTRIES * 1), "picture upload music watermark", k=2)) <= 2
 
 

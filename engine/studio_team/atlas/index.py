@@ -11,8 +11,9 @@ from engine.studio_team.defaults import ROLE_IDS
 from .models import AtlasEntry
 
 K1, B = 1.5, 0.75
-OWNER_BOOST, ROLE_BOOST, GUIDE_BOOST, RETIRED_PENALTY = 1.6, 1.25, 1.7, 0.5
-SNIPPET_CHARS, GUIDE_SNIPPET_CHARS, MIN_RELATIVE_SCORE = 600, 1100, 0.2
+OWNER_BOOST, ROLE_BOOST, GUIDE_BOOST, RETIRED_PENALTY = 1.6, 1.25, 1.5, 0.5
+SNIPPET_CHARS, GUIDE_SNIPPET_CHARS, MIN_RELATIVE_SCORE = 600, 1500, 0.2
+_PINNED = ("Decision:", "- Licence", "- Retired", "- Not measured")
 
 _TOKEN = re.compile(r"[a-z0-9]+")
 _STOP = frozenset(
@@ -94,9 +95,9 @@ def _snippet(e: AtlasEntry, qtokens: set, cap: int) -> str:
     if sum(len(x) + 1 for x in lines) <= cap:
         return "\n".join(lines)
     ranked = sorted(range(len(lines)), key=lambda i: (-len(qtokens & set(tokenize(lines[i]))), i))
-    if e.kind == "guide" and lines[0].startswith("Decision:"):
-        ranked.remove(0)
-        ranked.insert(0, 0)  # a guide always leads with its decision
+    if e.kind == "guide":  # a guide always leads with its decision and never drops its licence / not-measured caveats
+        pinned = [i for i, ln in enumerate(lines) if ln.startswith(_PINNED)]
+        ranked = pinned + [i for i in ranked if i not in pinned]
     chosen, used = [], 0
     for i in ranked:
         piece = lines[i] if len(lines[i]) <= cap else lines[i][: cap - 1].rsplit(" ", 1)[0] + " ..."

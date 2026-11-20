@@ -154,3 +154,45 @@ def test_real_questions_lead_with_their_guide(tmp_path_factory, question, role, 
         answer = service.ask(question, r, out_dir=out)
         assert answer["results"][0]["id"] == guide, (question, r, [x["id"] for x in answer["results"]])
         assert answer["chars"] < 4000
+
+
+def test_check_detects_change_in_a_file_cited_only_by_a_guide(tmp_path):
+    root, src = _repo(tmp_path)
+    (root / "extra.md").write_text("only the guide cites this: the default is private\n", encoding="utf-8")
+    (root / "guides/g.md").write_text(GUIDE + "- Default is private. [src: extra.md | the default is private]\n", encoding="utf-8")
+    service.build(root, tmp_path / "out", src)
+    saved = service.load(tmp_path / "out").manifest
+    assert drift.check(root, src, saved)["drift"] is False
+    (root / "extra.md").write_text("only the guide cites this: the default is public\n", encoding="utf-8")
+    assert "source file changed since the build: extra.md" in drift.check(root, src, saved)["items"]
+
+
+def test_damaged_manifest_is_rejected_not_a_keyerror(tmp_path):
+    from engine.studio_team.atlas.models import AtlasBuildError
+
+    root, src = _repo(tmp_path)
+    out = tmp_path / "out"
+    service.build(root, out, src)
+    data = json.loads((out / "atlas.json").read_text(encoding="utf-8"))
+    del data["manifest"]["registry"]
+    (out / "atlas.json").write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(AtlasBuildError, match="damaged"):
+        service.load(out)
+
+
+def test_guide_snippet_keeps_licence_and_not_measured_caveats(tmp_path_factory):
+    out = tmp_path_factory.getbasetemp() / "atlas_real"
+    if not (out / "atlas.json").is_file():
+        service.build(REAL_ROOT, out)
+    for q, role in [("which image model for a stickman scene", "image_artist"), ("which tool uploads to YouTube", "compliance_publisher")]:
+        top = service.ask(q, role, out_dir=out)["results"][0]
+        assert "NOT checked" in top["snippet"] or "not checked" in top["snippet"].lower(), q
+        assert top["snippet"].startswith("Decision:")
+
+
+def test_exact_workflow_id_query_still_finds_the_workflow(tmp_path_factory):
+    out = tmp_path_factory.getbasetemp() / "atlas_real"
+    if not (out / "atlas.json").is_file():
+        service.build(REAL_ROOT, out)
+    ids = [r["id"] for r in service.ask("hidream_i1_fast vram", "image_artist", out_dir=out)["results"]]
+    assert "workflow:hidream_i1_fast" in ids

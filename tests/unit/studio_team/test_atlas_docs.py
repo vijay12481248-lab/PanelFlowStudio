@@ -90,3 +90,27 @@ def test_real_doc_chunks_are_generated_for_every_source():
     assert "docs/H3_LONG_VIDEO.md" in sources and "docs/AUDIO_STUDIO.md" in sources
     assert any(s.endswith("references/prompting.md") for s in sources)
     assert all(e.roles and e.roles[0] in ROLE_IDS for e in entries)
+
+
+def test_guide_cannot_smuggle_unsourced_claims(tmp_path):
+    with pytest.raises(AtlasBuildError, match="does not start with 'Not measured'"):
+        _guide(tmp_path, "- Z-Image is great. Not measured: x")
+    with pytest.raises(AtlasBuildError, match="continuation"):
+        _guide(tmp_path, "- ok [src: src.md | 12 dB of ducking]\n  and Z-Image is great")
+    with pytest.raises(AtlasBuildError, match="cleared"):
+        _guide(tmp_path, "Decision: Z-Image is cleared for monetised use.")
+    with pytest.raises(AtlasBuildError, match="too short"):
+        _guide(tmp_path, "- x [src: src.md | dB]")
+    _guide(tmp_path, "Decision: Z-Image is NOT cleared.\n- Not measured: y")
+
+
+def test_no_entry_calls_a_licence_cleared():
+    import re
+
+    for e in gen.workflow_entries(ROOT, Sources()) + gen.guide_entries(ROOT, Sources()):
+        for line in e.text.splitlines():
+            if re.search(r"\bcleared\b", line, re.IGNORECASE):
+                assert re.search(r"\bnot\b", line, re.IGNORECASE), (e.id, line)
+    for wid in ("workflow:zimage_turbo", "workflow:hidream_i1_fast"):
+        assert "NOT checked" in {x.id: x for x in gen.workflow_entries(ROOT, Sources())}[wid].text
+    assert "NOT checked" in {g.id: g for g in gen.guide_entries(ROOT, Sources())}["guide-youtube-upload"].text
