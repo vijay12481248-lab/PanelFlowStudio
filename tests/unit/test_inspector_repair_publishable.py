@@ -119,3 +119,78 @@ def test_repair_job_operation_exposes_publishable(tmp_path):
         out = op({}, lambda *a, **k: None, lambda: False)
     assert out["owner_reviewed"] is False
     assert out["publishable"] is False
+
+
+# ---- the returned picture, decision and strategy label must describe the same candidate ----------------------------------
+
+from unittest.mock import MagicMock  # noqa: E402
+
+from engine.comfyui.art import ArtImage  # noqa: E402
+from engine.inspector.repair import ImageRepairEngine  # noqa: E402
+from engine.inspector.schema import DefectRecord  # noqa: E402
+from tests.unit.test_inspector_localisation import _mock_art, _png as _coloured_png  # noqa: E402
+
+_HANDS = dict(category="extra_hands", severity="severe", confidence=0.92, tile="lower", bbox=(0.0, 0.62, 1.0, 1.0), recommended_action="inpaint",
+              details={"bbox_source": "tile"})
+INPAINT_PNG = _coloured_png(colour="red")
+REDRAW_PNG = _coloured_png(colour="blue")
+
+
+def _orig() -> QualityDecision:
+    return QualityDecision(overall_score=72.4, status="RETRY", clean=False, defects=[DefectRecord(**_HANDS)])
+
+
+def _cand(status, score, defects=(), incomplete=()) -> QualityDecision:
+    return QualityDecision(overall_score=score, status=status, clean=(status == "PASS" and not defects and not incomplete), defects=list(defects),
+                           incomplete=list(incomplete))
+
+
+def _run(inpaint_decision, redraw_decision, tmp_path):
+    """Inpaint (red picture) is revalidated first, then redraw (blue picture); max_attempts=1 so each strategy runs once."""
+    art = _mock_art(INPAINT_PNG)
+    art.generate.return_value = ArtImage(png=REDRAW_PNG, width=768, height=1344, prompt_id="p", workflow_id="w", workflow_sha256="s", model_files=[],
+                                         source_output={}, seed=1)
+    inspector = MagicMock()
+    inspector.inspect.side_effect = [inpaint_decision, redraw_decision, redraw_decision]
+    res = ImageRepairEngine(art_engine=art, inspector=inspector).repair_image(
+        _coloured_png(), decision=_orig(), prompt="x", output_dir=tmp_path, max_attempts=1)
+    return res, inspector
+
+
+def test_a_resolving_redraw_wins_over_a_higher_scoring_unresolved_inpaint(tmp_path):
+    unresolved_inpaint = _cand("MANUAL_REVIEW", 100.0, incomplete=["vlm: no judge available"])
+    res, _ = _run(unresolved_inpaint, _cand("PASS", 90.0), tmp_path)
+    assert res.success is True
+    assert res.strategy_used == "redraw"
+    assert res.repaired_png == REDRAW_PNG
+    assert res.revalidated_decision.overall_score == 90.0 and res.revalidated_decision.status == "PASS"
+    assert res.final_score == 90.0
+    assert res.publishable is True
+    assert "attempt_unresolved" not in res.repaired_image_path.name and "_repaired_" in res.repaired_image_path.name
+    assert res.repaired_image_path.read_bytes() == REDRAW_PNG
+
+
+def test_a_resolving_inpaint_is_labelled_inpaint_and_is_not_publishable(tmp_path):
+    res, inspector = _run(_cand("PASS", 95.0), _cand("PASS", 99.0), tmp_path)
+    assert res.success is True
+    assert res.strategy_used == "inpaint"
+    assert res.repaired_png == INPAINT_PNG
+    assert res.publishable is False
+    assert inspector.inspect.call_count == 1  # redraw never ran
+
+
+def test_nothing_resolving_returns_the_best_candidate_labelled_with_its_own_strategy(tmp_path):
+    best_inpaint = _cand("RETRY", 85.0, [DefectRecord(**_HANDS)])
+    worse_redraw = _cand("RETRY", 70.0, [DefectRecord(**_HANDS)])  # redraw ran last but is not the returned candidate
+    res, _ = _run(best_inpaint, worse_redraw, tmp_path)
+    assert res.success is False
+    assert res.strategy_used == "inpaint"
+    assert res.repaired_png == INPAINT_PNG
+    assert res.final_score == 85.0
+    assert res.publishable is False
+    assert "attempt_unresolved" in res.repaired_image_path.name
+
+
+def test_nothing_resolving_and_redraw_is_best_is_labelled_redraw(tmp_path):
+    res, _ = _run(_cand("RETRY", 60.0, [DefectRecord(**_HANDS)]), _cand("RETRY", 81.0, [DefectRecord(**_HANDS)]), tmp_path)
+    assert res.success is False and res.strategy_used == "redraw" and res.repaired_png == REDRAW_PNG

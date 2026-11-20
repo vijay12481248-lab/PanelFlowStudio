@@ -211,12 +211,16 @@ class ImageRepairEngine:
         resolved = False
         best_png: Optional[bytes] = None
         best_decision: Optional[QualityDecision] = None
+        best_strategy = "none"
 
-        def consider(candidate_png: bytes, candidate_decision: QualityDecision) -> bool:
-            nonlocal best_png, best_decision
-            if best_decision is None or candidate_decision.overall_score > best_decision.overall_score:
-                best_png, best_decision = candidate_png, candidate_decision
-            return _is_resolved(blockers, candidate_decision)
+        def consider(candidate_png: bytes, candidate_decision: QualityDecision, strategy: str) -> bool:
+            """Keep the candidate to return. A resolving candidate always wins (with its own strategy label) over any higher-scoring unresolved one;
+            among unresolved candidates the best score is kept, so picture, decision and strategy always describe the same candidate."""
+            nonlocal best_png, best_decision, best_strategy
+            is_resolved = _is_resolved(blockers, candidate_decision)
+            if is_resolved or best_decision is None or candidate_decision.overall_score > best_decision.overall_score:
+                best_png, best_decision, best_strategy = candidate_png, candidate_decision, strategy
+            return is_resolved
 
         # Strategy 1: Localized Inpainting (if defects are localized and ArtEngine is available)
         if inpaintable_defects and self.art_engine is not None:
@@ -263,7 +267,7 @@ class ImageRepairEngine:
                             progress(0.7, f"Revalidating repaired candidate {attempt + 1}")
                         candidate_decision = self.inspector.inspect(candidate_png, prompt)
 
-                        if consider(candidate_png, candidate_decision):
+                        if consider(candidate_png, candidate_decision, "inpaint"):
                             resolved = True
                             break
                     except Exception as exc:
@@ -292,7 +296,7 @@ class ImageRepairEngine:
                         workflow_id=ART_WORKFLOW_ID,
                     )
                     candidate_decision = self.inspector.inspect(art.png, prompt)
-                    if consider(art.png, candidate_decision):
+                    if consider(art.png, candidate_decision, "redraw"):
                         resolved = True
                         break
                 except Exception as exc:
@@ -300,7 +304,7 @@ class ImageRepairEngine:
                     actions_taken.append(f"redraw_fallback_pass_{attempt + 1}_failed: {type(exc).__name__}: {exc}")
 
         if best_png is not None and best_decision is not None:
-            repaired_png, reval_decision = best_png, best_decision
+            repaired_png, reval_decision, strategy_used = best_png, best_decision, best_strategy
 
         # File persistence (non-destructive)
         saved_file_path: Optional[Path] = None
