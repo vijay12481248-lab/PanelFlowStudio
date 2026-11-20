@@ -30,7 +30,8 @@ class VideoSpec:
     profile: RenderProfile
     workdir: Path
     cache_path: Path
-    srt: Optional[Path] = None
+    srt: Optional[Path] = None  # .srt or .ass
+    caption_styles: Optional[Sequence[str]] = None  # .ass only: keep these styles (leave the on-screen hook title out)
     script: Optional[str] = None
     scenes: Optional[Sequence[Scene]] = None
     has_music: bool = False
@@ -106,7 +107,7 @@ def _sync(spec: VideoSpec, duration: Optional[float] = None) -> GateResult:
         from .sync import default_asr
 
         asr = default_asr(spec.video)
-    return run_sync_gate(duration, srt=spec.srt, script=spec.script, scenes=spec.scenes, asr=asr)
+    return run_sync_gate(duration, srt=spec.srt, script=spec.script, scenes=spec.scenes, asr=asr, styles=spec.caption_styles)
 
 
 def _policy(spec: VideoSpec) -> GateResult:

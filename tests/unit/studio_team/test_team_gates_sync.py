@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from engine.studio_team.gates.sync import Scene, Word, parse_srt, run_sync_gate
+from engine.studio_team.gates.sync import Scene, Word, parse_ass, parse_srt, run_sync_gate
 
 SRT = """1
 00:00:00,000 --> 00:00:02,000
@@ -91,3 +91,27 @@ def test_asr_unavailable_is_listed_not_guessed(tmp_path):
 def test_missing_srt_is_not_verified(tmp_path):
     r = run_sync_gate(5.0, srt=tmp_path / "none.srt", script=SCRIPT)
     assert r.status == "not_verified"
+
+
+ASS = """[Events]
+Dialogue: 1,0:00:00.00,0:00:02.60,Hook,,0,0,0,,POV: TITLE
+Dialogue: 0,0:00:00.12,0:00:02.00,Cap,,0,0,0,,{\an8}MOM HAS A RADAR
+Dialogue: 0,0:00:02.10,0:00:04.50,Cap,,0,0,0,,FOR LIES, comma kept
+"""
+
+
+def test_parse_ass_styles_and_tags():
+    assert [c.text for c in parse_ass(ASS, ("Cap",))] == ["MOM HAS A RADAR", "FOR LIES, comma kept"]
+    assert len(parse_ass(ASS)) == 3
+
+
+def test_srt_font_tags_are_stripped():
+    raw = '1\n00:00:00,000 --> 00:00:01,000\n<font size="9">{\an8}HELLO</font>\n'
+    assert parse_srt(raw)[0].text == "HELLO"
+
+
+def test_ass_file_goes_through_the_gate(tmp_path):
+    p = tmp_path / "c.ass"
+    p.write_text(ASS, encoding="utf-8")
+    r = run_sync_gate(5.0, srt=p, script="mom has a radar for lies comma kept", styles=("Cap",))
+    assert r.evidence["cues"] == 2 and r.evidence["script_similarity"] == pytest.approx(1.0)

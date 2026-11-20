@@ -35,7 +35,7 @@ CHECKLIST = (
     PolicyItem("synthetic_disclosure", "Disclosure of realistic synthetic media", "https://support.google.com/youtube/answer/14328491?hl=en",
                r"disclose AI-generated or altered content"),
     PolicyItem("music_rights", "Music and audio rights", "https://support.google.com/youtube/answer/2797466?hl=en", r"Creative Commons license"),
-    PolicyItem("made_for_kids", "Made for kids setting", "https://support.google.com/youtube/answer/9527654?hl=en", r"Made for kids"),
+    PolicyItem("made_for_kids", "Made for kids setting", "https://support.google.com/youtube/answer/9527654?hl=en", r"legally required to comply with the Children"),
 )
 
 

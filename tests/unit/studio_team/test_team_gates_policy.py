@@ -14,7 +14,7 @@ def page_for(item_id: str) -> str:
         "inauthentic_content": "Intro words. Inauthentic content includes content that is repetitive or mass-produced and more words after it.",
         "synthetic_disclosure": "Creators must disclose AI-generated or altered content that seems realistic when they upload.",
         "music_rights": "You can use a Creative Commons license track if you follow its terms and give credit to the creator.",
-        "made_for_kids": "You must set whether your video is Made for kids or not, as required by law.",
+        "made_for_kids": "Regardless of location, you are legally required to comply with the Children's Online Privacy Protection Act and other laws.",
     }[item_id]
 
 

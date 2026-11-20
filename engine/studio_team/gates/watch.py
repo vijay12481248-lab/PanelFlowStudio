@@ -179,10 +179,14 @@ def run_watch_gate(video: Path, *, profile: RenderProfile, frames: int = 6, work
     if not info["has_audio"]:
         bad("no audio stream", "editor", "render with the audio track")
     else:
-        gap = abs((info["audio_duration_s"] or total) - total)
-        evidence["av_gap_s"] = round(gap, 2)
-        if gap > OUR_MAX_AV_GAP_S:
-            bad(f"audio and video differ by {gap:.1f}s", "editor", "re-cut so audio and picture end together")
+        if info["audio_duration_s"] is None:  # e.g. Matroska does not report a stream length: say so, do not assume a gap of zero
+            checks.append("not_verified")
+            unverified.append("audio/video length gap: this container does not report the audio stream length")
+        else:
+            gap = abs(info["audio_duration_s"] - total)
+            evidence["av_gap_s"] = round(gap, 2)
+            if gap > OUR_MAX_AV_GAP_S:
+                bad(f"audio and video differ by {gap:.1f}s", "editor", "re-cut so audio and picture end together")
     if True:  # always scan: every defect is listed, not only the first
         try:
             iv = _intervals(_detect(video, info["has_audio"]), total)

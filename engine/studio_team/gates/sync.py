@@ -61,8 +61,37 @@ def parse_srt(text: str) -> List[Cue]:
     cues = []
     for g in _CUE.finditer(text.replace("\r\n", "\n").lstrip("﻿")):
         a, b = _secs(*g.groups()[0:4]), _secs(*g.groups()[4:8])
-        cues.append(Cue(a, b, " ".join(g.group(9).split())))
+        cues.append(Cue(a, b, _strip_tags(g.group(9))))
     return cues
+
+
+def _strip_tags(text: str) -> str:
+    cleaned = re.sub(r"<[^>]*>|\{[^}]*\}", "", text)
+    return " ".join(re.sub(r"\\[Nn]", " ", cleaned).split())  # ASS line breaks are the two characters backslash-N
+
+
+_ASS_T = re.compile(r"(\d+):(\d\d):(\d\d)[.](\d{1,3})")
+
+
+def parse_ass(text: str, styles: Optional[Sequence[str]] = None) -> List[Cue]:
+    """Dialogue lines of an .ass file (the reels' caption format). `styles` keeps only those styles (e.g. ("Cap",)): a title/hook overlay
+    that is not spoken must be left out by the caller, the parser cannot know."""
+    cues = []
+    for line in text.splitlines():
+        if not line.startswith("Dialogue:"):
+            continue
+        parts = line[len("Dialogue:"):].split(",", 9)
+        if len(parts) < 10 or (styles is not None and parts[3].strip() not in styles):
+            continue
+        a, b = _ASS_T.fullmatch(parts[1].strip()), _ASS_T.fullmatch(parts[2].strip())
+        if a and b:
+            cues.append(Cue(_secs(*a.groups()), _secs(*b.groups()), _strip_tags(parts[9])))
+    return sorted(cues, key=lambda c: c.start)
+
+
+def load_cues(path: Path, styles: Optional[Sequence[str]] = None) -> List[Cue]:
+    raw = Path(path).read_text(encoding="utf-8")
+    return parse_ass(raw, styles) if Path(path).suffix.lower() in (".ass", ".ssa") else parse_srt(raw)
 
 
 def _words(text: str) -> List[str]:
@@ -105,11 +134,11 @@ def _caption_offsets(cues: List[Cue], heard: List[Word]) -> List[float]:
 
 
 def run_sync_gate(video_duration: float, *, srt: Path, script: Optional[str] = None, scenes: Optional[Sequence[Scene]] = None,
-                  asr: Optional[Callable[[], List[Word]]] = None) -> GateResult:
+                  asr: Optional[Callable[[], List[Word]]] = None, styles: Optional[Sequence[str]] = None) -> GateResult:
     srt = Path(srt)
     evidence: dict = {"srt": str(srt), "video_duration_s": round(float(video_duration), 2)}
     try:
-        cues = parse_srt(srt.read_text(encoding="utf-8"))
+        cues = load_cues(srt, styles)
     except Exception as exc:
         return GateResult("sync_captions", "not_verified", f"could not read the captions ({type(exc).__name__})", evidence, [],
                           ["caption timing", "caption text", "picture-narration sync"])

@@ -126,3 +126,11 @@ def test_unreadable_file_is_not_verified(tmp_path):
 
 def test_profiles_exist():
     assert PROFILES["short_vertical"].width == 1080 and PROFILES["short_vertical"].height == 1920
+
+
+def test_container_without_audio_length_is_not_verified(tmp_path):
+    p = _make(tmp_path / "m.mp4", [("testsrc2", 6)])
+    mkv = tmp_path / "m.mkv"
+    subprocess.run([FFMPEG, "-v", "error", "-y", "-i", str(p), "-c:v", "copy", "-c:a", "pcm_s16le", str(mkv)], check=True)
+    r = run_watch_gate(mkv, profile=SMALL, frames=2, workdir=tmp_path / "w", picture_check=ok_checker)
+    assert r.status == "not_verified" and any("audio/video length gap" in x for x in r.not_verified)
