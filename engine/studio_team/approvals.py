@@ -66,6 +66,10 @@ class InvalidApproval(ApprovalError):
     pass
 
 
+class NotReady(ApprovalError):
+    """A finished_video card whose gates did not all pass cannot be approved until the owner records an override."""
+
+
 _ACTING_AGENT: ContextVar[Optional[str]] = ContextVar("studio_team_acting_agent", default=None)
 
 
@@ -215,6 +219,8 @@ class ApprovalStore:
             needs_words = (row.kind == "public_publish" and decision == "approved") or (
                 row.kind == "made_for_kids" and decision in ("approved", "rejected")
             )
+            if row.kind == "finished_video" and decision == "approved" and isinstance(row.payload, dict) and row.payload.get("ready") is False:
+                raise NotReady("the quality gates did not all pass: record an override with a reason for each open gate first")
             if needs_words and len(statement) < MIN_STATEMENT_CHARS:
                 raise OwnerStatementRequired(
                     f"{row.kind} needs the owner's own words (at least {MIN_STATEMENT_CHARS} characters) in owner_statement"
@@ -236,4 +242,49 @@ class ApprovalStore:
 
         out = run_in_session(write, write=True)
         log.info("approval %s decided %s via %s", approval_id, decision, source)
+        return out
+
+    def record_override(self, approval_id: int, gate_ids: List[str], reason: str, *, source: str) -> dict:
+        """The owner accepts open gates (fail or not_verified) on a pending finished_video card, with a recorded reason. Agents cannot."""
+        if acting_agent() is not None:
+            raise AgentCannotApprove("a crew agent cannot override a gate")
+        _check_source(source)
+        why = reason.strip() if isinstance(reason, str) else ""
+        if len(why) < MIN_STATEMENT_CHARS or len(why) > 1000:
+            raise InvalidApproval(f"an override needs a reason of {MIN_STATEMENT_CHARS}-1000 characters")
+        if not gate_ids or not all(isinstance(g, str) for g in gate_ids):
+            raise InvalidApproval("name the gates to override")
+
+        def write(session) -> dict:
+            row = session.get(StudioApprovalRecord, approval_id)
+            if row is None:
+                raise UnknownApproval(f"no approval item {approval_id}")
+            if row.kind != "finished_video" or not isinstance(row.payload, dict) or "gates" not in row.payload:
+                raise InvalidApproval("only a finished_video card with gate results can be overridden")
+            if row.state != "pending":
+                raise AlreadyDecided(f"item {approval_id} is already {row.state}")
+            payload = json.loads(json.dumps(row.payload))
+            open_ids = {g["gate_id"] for g in payload["gates"] if g.get("status") != "pass"}
+            unknown = [g for g in gate_ids if g not in open_ids]
+            if unknown:
+                raise InvalidApproval(f"not an open gate on this card: {', '.join(unknown)}")
+            now = time.time()
+            payload.setdefault("overrides", []).extend(
+                {"gate_id": g, "reason": why, "source": source, "at": now} for g in dict.fromkeys(gate_ids))
+            payload["ready"] = open_ids <= {o["gate_id"] for o in payload["overrides"]}
+            if len(json.dumps(payload)) > MAX_PAYLOAD_CHARS:
+                raise InvalidApproval("payload is too large")
+            result = session.execute(
+                update(StudioApprovalRecord)
+                .where(StudioApprovalRecord.id == approval_id, StudioApprovalRecord.state == "pending")
+                .values(payload=payload)
+            )
+            if result.rowcount != 1:
+                raise AlreadyDecided(f"item {approval_id} was decided by someone else")
+            session.flush()
+            session.expire(row)
+            return _to_dict(session.get(StudioApprovalRecord, approval_id))
+
+        out = run_in_session(write, write=True)
+        log.info("approval %s gates overridden via %s", approval_id, source)
         return out
