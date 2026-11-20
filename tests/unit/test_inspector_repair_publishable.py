@@ -194,3 +194,48 @@ def test_nothing_resolving_returns_the_best_candidate_labelled_with_its_own_stra
 def test_nothing_resolving_and_redraw_is_best_is_labelled_redraw(tmp_path):
     res, _ = _run(_cand("RETRY", 60.0, [DefectRecord(**_HANDS)]), _cand("RETRY", 81.0, [DefectRecord(**_HANDS)]), tmp_path)
     assert res.success is False and res.strategy_used == "redraw" and res.repaired_png == REDRAW_PNG
+
+
+# ---- a PASS picture carrying only minor 'suspected' flags is left alone -------------------------------------------------
+
+import io  # noqa: E402
+
+from PIL import Image  # noqa: E402
+
+_MINOR_LOWER = dict(category="stray_text", severity="minor", confidence=0.65, tile="lower", bbox=(0.0, 0.62, 1.0, 1.0), recommended_action="inpaint",
+                    details={"bbox_source": "tile"})
+_MINOR_UPPER = dict(category="duplicate_object", severity="minor", confidence=0.6, tile="upper", bbox=(0.0, 0.0, 1.0, 0.3), recommended_action="inpaint",
+                    details={"bbox_source": "tile"})
+
+
+def test_pass_with_only_minor_flags_is_not_repainted():
+    original = _coloured_png()
+    decision = QualityDecision(overall_score=94.8, status="PASS", clean=False, defects=[DefectRecord(**_MINOR_LOWER)])
+    art = _mock_art(INPAINT_PNG)
+    inspector = MagicMock()
+    res = ImageRepairEngine(art_engine=art, inspector=inspector).repair_image(original, decision=decision, prompt="x")
+    assert not art.run.called and not art.generate.called and not inspector.inspect.called
+    assert res.strategy_used == "none" and res.attempts == 0
+    assert res.repaired_png == original
+    # Choice: the original is already acceptable, so this is a success and publishable (same as a clean original with strategy "none").
+    assert res.success is True and res.publishable is True
+
+
+def test_pass_with_minor_flags_but_an_incomplete_inspection_is_still_not_a_noop_success():
+    decision = QualityDecision(overall_score=94.8, status="MANUAL_REVIEW", clean=False, defects=[DefectRecord(**_MINOR_LOWER)], incomplete=["vlm"])
+    art = _mock_art(INPAINT_PNG)
+    res = ImageRepairEngine(art_engine=art, inspector=MagicMock()).repair_image(_coloured_png(), decision=decision, prompt="x")
+    assert res.publishable is False
+
+
+def test_blocking_defect_with_a_minor_flag_alongside_repairs_without_masking_the_minor_box(tmp_path):
+    decision = QualityDecision(overall_score=72.4, status="RETRY", clean=False, defects=[DefectRecord(**_HANDS), DefectRecord(**_MINOR_UPPER)])
+    art = _mock_art(INPAINT_PNG)
+    inspector = MagicMock()
+    inspector.inspect.return_value = _cand("PASS", 100.0)
+    res = ImageRepairEngine(art_engine=art, inspector=inspector).repair_image(_coloured_png(), decision=decision, prompt="x", output_dir=tmp_path, max_attempts=1)
+    assert art.run.called and res.strategy_used == "inpaint" and res.success is True
+    mask = Image.open(io.BytesIO(res.mask_png)).convert("L")
+    w, h = mask.size
+    assert mask.crop((0, 0, w, int(h * 0.3))).getextrema()[1] == 0, "the minor flag's box (upper band) must not be repainted"
+    assert mask.crop((0, int(h * 0.7), w, h)).getextrema()[1] > 0, "the blocking defect's box (lower band) must be masked"

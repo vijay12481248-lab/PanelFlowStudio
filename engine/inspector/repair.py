@@ -192,10 +192,29 @@ class ImageRepairEngine:
                 seconds=round(time.monotonic() - t0, 2),
             )
 
-        # Inpaintable defects: direct bbox or known tile quadrant fallback
+        if not _blocking_categories(decision) and decision.status == "PASS" and not decision.incomplete:
+            # Only minor 'suspected' flags on a complete PASS: the picture is acceptable as it is. A suspected flag never triggers a repaint.
+            logger.info("Only minor suspected flags on a complete PASS; no repairs required.")
+            return RepairResult(
+                repaired_png=image_bytes,
+                revalidated_decision=decision,
+                attempts=0,
+                actions_taken=["none_only_suspected_flags"],
+                success=True,
+                repaired_image_path=orig_path,
+                original_image_path=orig_path,
+                strategy_used="none",
+                original_score=original_score,
+                final_score=original_score,
+                score_improvement=0.0,
+                seconds=round(time.monotonic() - t0, 2),
+            )
+
+        # Inpaintable defects: direct bbox or known tile quadrant fallback (minor 'suspected' flags are never repainted)
         inpaintable_defects = [
             d for d in decision.defects
-            if d.recommended_action == "inpaint"
+            if d.severity != "minor"
+            and d.recommended_action == "inpaint"
             and self.mask_generator.resolve_bbox(d, width, height) is not None
         ]
 
