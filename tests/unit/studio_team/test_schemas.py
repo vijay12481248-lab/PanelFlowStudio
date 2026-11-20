@@ -83,3 +83,44 @@ def test_extract_json_fenced_array_returns_none():
 
 def test_extract_json_prose_then_object_with_inner_array():
     assert extract_json('Here: {"items":[1,2]}') == {"items": [1, 2]}
+
+
+def _profile_kwargs(**over):
+    base = {"agent_id": "a", "tier": 1, "targets": [{"backend": "ollama", "model": "m"}]}
+    base.update(over)
+    return base
+
+
+@pytest.mark.parametrize("over", [
+    {"max_tokens": 0}, {"max_tokens": -1}, {"max_tokens": 1_000_001}, {"budget_usd": -5},
+])
+def test_profile_numeric_bounds_are_refused(over):
+    with pytest.raises(ValidationError):
+        BrainProfile(**_profile_kwargs(**over))
+
+
+def test_profile_numeric_bounds_accept_edges_and_defaults():
+    assert BrainProfile(**_profile_kwargs()).max_tokens == 2048
+    assert BrainProfile(**_profile_kwargs(max_tokens=1)).max_tokens == 1
+    assert BrainProfile(**_profile_kwargs(max_tokens=1_000_000)).max_tokens == 1_000_000
+    assert BrainProfile(**_profile_kwargs(budget_usd=0)).budget_usd == 0
+    assert BrainProfile(**_profile_kwargs(budget_usd=None)).budget_usd is None
+
+
+@pytest.mark.parametrize("over", [
+    {"timeout_seconds": 0}, {"timeout_seconds": -3}, {"temperature": 3}, {"temperature": -0.1},
+])
+def test_request_numeric_bounds_are_refused(over):
+    from engine.studio_team.schemas import BrainRequest
+
+    with pytest.raises(ValidationError):
+        BrainRequest(agent_id="a", prompt="p", **over)
+
+
+def test_request_numeric_bounds_accept_edges_and_defaults():
+    from engine.studio_team.schemas import BrainRequest
+
+    r = BrainRequest(agent_id="a", prompt="p")
+    assert r.temperature == 0.2 and r.timeout_seconds == 180
+    assert BrainRequest(agent_id="a", prompt="p", temperature=0).temperature == 0
+    assert BrainRequest(agent_id="a", prompt="p", temperature=2, timeout_seconds=1).temperature == 2

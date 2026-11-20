@@ -15,6 +15,7 @@ from engine.studio_team.db import StudioLedgerRecord, ensure_tables
 from engine.studio_team.schemas import BrainRequest, BrainResult, BrainTarget, Tier
 
 _ERROR_MAX_CHARS = 500
+_REASON_MAX_CHARS = 255
 _LOCK_RETRIES = 6
 _COST_QUANT = Decimal("0.000001")
 
@@ -57,7 +58,7 @@ class Ledger:
             error=error[:_ERROR_MAX_CHARS] if error else None,
             fallback_from=result.fallback_from if result else None,
             escalated=bool(escalated or (result.escalated if result else False)),
-            reason=reason,
+            reason=reason[:_REASON_MAX_CHARS] if reason is not None else None,
             prompt_hash=hashlib.sha256(prompt_bytes).hexdigest(),
             prompt_chars=len(req.prompt),
             cloud=bool(cloud),

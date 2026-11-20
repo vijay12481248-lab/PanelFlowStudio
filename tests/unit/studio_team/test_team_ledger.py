@@ -165,3 +165,14 @@ def test_escalated_defaults_to_false_and_still_follows_the_result(ledger):
     with db_session.engine.connect() as conn:
         flags = [r[0] for r in conn.execute(text("SELECT escalated FROM studio_ledger ORDER BY id"))]
     assert flags == [0, 1, 0]
+
+
+def test_escalation_reason_is_capped_at_255_and_none_stays_none(ledger):
+    req = BrainRequest(agent_id="writer", prompt="p")
+    ledger.record(req=req, target=TARGET, tier=Tier.T1, ok=True, result=_result(), error=None, cloud=False,
+                  reason="x" * 2000, escalated=True)
+    ledger.record(req=req, target=TARGET, tier=Tier.T1, ok=True, result=_result(), error=None, cloud=False)
+    with db_session.engine.begin() as conn:
+        rows = [r[0] for r in conn.execute(text("SELECT reason FROM studio_ledger ORDER BY id"))]
+    assert rows[0] == "x" * 255
+    assert rows[1] is None

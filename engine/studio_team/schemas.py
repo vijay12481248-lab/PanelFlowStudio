@@ -41,8 +41,8 @@ class BrainProfile(BaseModel):
     targets: List[BrainTarget]
     escalation: List[BrainTarget] = Field(default_factory=list)
     allow_cloud: bool = False
-    max_tokens: int = 2048
-    budget_usd: Optional[Decimal] = None
+    max_tokens: int = Field(default=2048, gt=0, le=1_000_000)
+    budget_usd: Optional[Decimal] = Field(default=None, ge=0)
 
 
 class BrainRequest(BaseModel):
@@ -52,9 +52,9 @@ class BrainRequest(BaseModel):
     output_schema: Optional[dict] = None
     brief_id: Optional[str] = None
     channel_id: Optional[str] = None
-    temperature: float = 0.2
+    temperature: float = Field(default=0.2, ge=0, le=2)
     contains_rights_gated: bool = False
-    timeout_seconds: int = 180
+    timeout_seconds: int = Field(default=180, gt=0)
 
 
 class BrainResult(BaseModel):
