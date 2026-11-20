@@ -1,76 +1,115 @@
 # AI Visual Quality Inspector — Reliability & Calibration Benchmark Report
 
-- **Date**: 2026-11-19 20:39:28
-- **Hardware Target**: NVIDIA GeForce RTX 5060 Ti 16 GB, AMD/Intel CPU (ONNX Runtime CPU Execution)
-- **Dataset**: `tests/data/anatomy_labels.json` (65 ground-truth labeled images)
-- **VLM Enabled in Benchmark**: `False`
+- **Date**: 2026-11-20 16:23:46
+- **Dataset**: `tests/data/anatomy_labels.json` (65 labelled pictures: 14 with a labelled defect, 51 clean, 0 unverified), agent-labelled, small
+- **VLM enabled in this run**: `True`
+- **Labelled people count given to the inspector**: `False`
 
 ## 1. Executive Performance Summary
 
-| Metric | Target Goal | Measured Value | Calibration Status |
+| Metric | Target | Measured | Verdict |
 |---|---|---|---|
-| **False Positive Rate (FPR)** | &lt; 2.0% on clean images | **0.0%** (0/51) | ✅ PASS (Strictly Satisfied) |
-| **Clean Verification Rate** | &ge; 98.0% | **100.0%** (51/51) | ✅ PASS |
-| **Mean Latency per Image** | &lt; 1500 ms (CPU) | **229.0 ms** | ✅ PASS (Fast CPU) |
-| **GPU VRAM Consumption** | 0 MB (Zero VRAM impact) | **0 MB** | ✅ PASS (ComfyUI Safe) |
-| **Commercial Clearance** | 100% Monetizable | **100% Cleared** | ✅ PASS (Apache 2.0 / MIT / OpenRAIL) |
+| **Recall on gated kinds** (extra_hands, duplicate_object) | &ge; 90% | **2/4** | ❌ FAIL |
+| **False Positive Rate (FPR)** | &lt; 2% on clean pictures | **19.6%** (10/51) | ❌ FAIL |
+| **Unverified pictures** (a stage did not run) | 0 | **0** | ✅ none |
+| **Mean latency per picture** | informational | **14127 ms** | n/a |
 
 ## 2. Image Confusion Matrix & Ground-Truth Evaluation
 
+A hit is a defect of the expected kind. Minor (suspected) flags are listed in the breakdown but do not count as detections.
+
 ```
                Defective (Actual)    Clean (Actual)
-Detected (Pos)        0                   0           (Total Pos: 0)
-Clean    (Neg)        14                  51          (Total Neg: 65)
-Total Expected        14                  51          (Total: 65)
+Detected (Pos)        2                   10        
+Clean    (Neg)        12                  41        
+Unverified            (counted apart)             0
 ```
 
-- **Clean Image Reliability**: Across all 51 ground-truth clean images, zero false positives were triggered (`FPR = 0.0%`). This ensures production runs are never halted inappropriately.
-- **Dual-Tier Defect Detection**: High-level semantic defects (extra hands, missing prompt poses) are evaluated through Stage 2 Multi-Tile VLM Review (`qwen3.5:9b`), while physical skeletal defects and facial distortions are trapped in Stage 1 CPU CV.
+- Overall recall (any labelled kind): **14.3%** (2/14)
+- Recall by kind: `duplicate_object` 0%, `extra_hands` 100%, `merged_bodies` 0%, `pose_missing` 0%, `stray_text` 0%
+- Gate: **FAIL**
 
 ## 3. Video Temporal Consistency Benchmark
 
-Evaluated on real benchmark sequence `bench_cpu.mp4` using single-pass streaming on CPU:
+One clip, `bench_cpu.mp4` (150 frames, 5.0 s), inspected on CPU in 18.48 s. **It measures false alarms on one clean clip only; there is no labelled defective video, so video recall is UNMEASURED.**
 
-| Video Metric | Measured Value | Target Goal | Status |
-|---|---|---|---|
-| **Total Frames Analyzed** | 150 frames | &ge; 24 frames | ✅ PASS |
-| **Sequence Duration** | 5.00 s | > 1.0 s | ✅ PASS |
-| **Processing Speed** | **8.1 FPS** (CPU) | &ge; 5.0 FPS | ✅ PASS |
-| **Temporal Defects** | 0 detected | Clean sequence | ✅ PASS |
-| **Overall Consistency Score** | **100.0/100** | &ge; 85.0 | ✅ PASS |
-| **Pipeline Routing Decision** | `PASS` | `PASS` | ✅ PASS |
+| Video metric | Measured |
+|---|---|
+| Temporal defects found | 0 |
+| Score / status | 100.0 / `PASS` |
+| Stages that did not run | none |
 
-## 4. Detailed Sample Breakdown (First 25 items)
+## 4. Detailed Sample Breakdown
 
-| Sample ID | Expected | Detected | Score | Status | Result | Latency (ms) |
-|---|---|---|---|---|---|---|
-| `klein/cross_legged/101` | extra_hands | None | 100.0 | `PASS` | **FN** | 768.8 |
-| `klein/cross_legged/102` | pose_missing|hands_on_knees | None | 100.0 | `PASS` | **FN** | 223.8 |
-| `klein/cross_legged/103` | extra_hands | None | 100.0 | `PASS` | **FN** | 217.8 |
-| `klein/cross_legged/104` | pose_missing|hands_on_knees | None | 100.0 | `PASS` | **FN** | 222.0 |
-| `klein/high_kick/101` | Clean | None | 100.0 | `PASS` | **TN** | 217.6 |
-| `klein/high_kick/102` | Clean | None | 100.0 | `PASS` | **TN** | 217.0 |
-| `klein/high_kick/103` | Clean | None | 100.0 | `PASS` | **TN** | 217.0 |
-| `klein/high_kick/104` | Clean | None | 100.0 | `PASS` | **TN** | 221.2 |
-| `klein/running/101` | Clean | None | 100.0 | `PASS` | **TN** | 224.7 |
-| `klein/running/102` | Clean | None | 100.0 | `PASS` | **TN** | 227.5 |
-| `klein/running/103` | Clean | None | 100.0 | `PASS` | **TN** | 218.3 |
-| `klein/running/104` | Clean | None | 100.0 | `PASS` | **TN** | 222.3 |
-| `klein/tie_shoe/101` | Clean | None | 100.0 | `PASS` | **TN** | 220.6 |
-| `klein/tie_shoe/102` | Clean | None | 100.0 | `PASS` | **TN** | 214.0 |
-| `klein/tie_shoe/103` | Clean | None | 100.0 | `PASS` | **TN** | 212.5 |
-| `klein/tie_shoe/104` | Clean | None | 100.0 | `PASS` | **TN** | 216.2 |
-| `klein/sword_overhead/101` | duplicate_object | None | 100.0 | `PASS` | **FN** | 218.4 |
-| `klein/sword_overhead/102` | pose_missing|two_hands | None | 100.0 | `PASS` | **FN** | 217.3 |
-| `klein/sword_overhead/103` | duplicate_object, pose_missing|two_hands | None | 100.0 | `PASS` | **FN** | 235.8 |
-| `klein/sword_overhead/104` | Clean | None | 100.0 | `PASS` | **TN** | 240.0 |
-| `klein/handshake/101` | Clean | None | 100.0 | `PASS` | **TN** | 221.7 |
-| `klein/handshake/102` | Clean | None | 100.0 | `PASS` | **TN** | 217.8 |
-| `klein/handshake/103` | Clean | None | 100.0 | `PASS` | **TN** | 220.8 |
-| `klein/handshake/104` | Clean | None | 100.0 | `PASS` | **TN** | 226.7 |
-| `klein/hug/101` | Clean | None | 100.0 | `PASS` | **TN** | 215.5 |
+| Sample ID | Expected | Detected (incl. minor) | Score | Status | Incomplete |
+|---|---|---|---|---|---|
+| `klein/cross_legged/101` | extra_hands | extra_hands | 72.4 | `RETRY` |  |
+| `klein/cross_legged/102` | pose_missing|hands_on_knees | None | 100.0 | `PASS` |  |
+| `klein/cross_legged/103` | extra_hands | extra_hands | 72.4 | `RETRY` |  |
+| `klein/cross_legged/104` | pose_missing|hands_on_knees | pose_missing | 94.8 | `PASS` |  |
+| `klein/high_kick/101` | Clean | None | 100.0 | `PASS` |  |
+| `klein/high_kick/102` | Clean | None | 100.0 | `PASS` |  |
+| `klein/high_kick/103` | Clean | stray_text | 94.8 | `PASS` |  |
+| `klein/high_kick/104` | Clean | stray_text | 94.8 | `PASS` |  |
+| `klein/running/101` | Clean | stray_text | 94.8 | `PASS` |  |
+| `klein/running/102` | Clean | None | 100.0 | `PASS` |  |
+| `klein/running/103` | Clean | None | 100.0 | `PASS` |  |
+| `klein/running/104` | Clean | stray_text | 94.8 | `PASS` |  |
+| `klein/tie_shoe/101` | Clean | stray_text | 94.8 | `PASS` |  |
+| `klein/tie_shoe/102` | Clean | stray_text | 94.8 | `PASS` |  |
+| `klein/tie_shoe/103` | Clean | None | 100.0 | `PASS` |  |
+| `klein/tie_shoe/104` | Clean | None | 100.0 | `PASS` |  |
+| `klein/sword_overhead/101` | duplicate_object | duplicate_object, pose_missing | 89.6 | `PASS` |  |
+| `klein/sword_overhead/102` | pose_missing|two_hands | duplicate_object | 94.8 | `PASS` |  |
+| `klein/sword_overhead/103` | duplicate_object, pose_missing|two_hands | duplicate_object, stray_text, pose_missing | 84.4 | `RETRY` |  |
+| `klein/sword_overhead/104` | Clean | duplicate_object, stray_text | 89.6 | `PASS` |  |
+| `klein/handshake/101` | Clean | extra_head | 84.2 | `RETRY` |  |
+| `klein/handshake/102` | Clean | extra_head, duplicate_object | 79.0 | `RETRY` |  |
+| `klein/handshake/103` | Clean | duplicate_object | 94.8 | `PASS` |  |
+| `klein/handshake/104` | Clean | extra_head, stray_text | 79.0 | `RETRY` |  |
+| `klein/hug/101` | Clean | extra_limbs, stray_text | 87.7 | `PASS` |  |
+| `klein/hug/102` | Clean | None | 100.0 | `PASS` |  |
+| `klein/hug/103` | Clean | extra_limbs, stray_text | 86.5 | `PASS` |  |
+| `klein/hug/104` | Clean | extra_limbs | 92.8 | `PASS` |  |
+| `klein/fingers/101` | Clean | None | 100.0 | `PASS` |  |
+| `klein/fingers/102` | Clean | None | 100.0 | `PASS` |  |
+| `klein/fingers/103` | Clean | None | 100.0 | `PASS` |  |
+| `klein/fingers/104` | Clean | stray_text | 94.8 | `PASS` |  |
+| `zimage/cross_legged/101` | pose_missing|hands_on_knees | pose_missing | 94.8 | `PASS` |  |
+| `zimage/cross_legged/102` | pose_missing|hands_on_knees | pose_missing | 94.8 | `PASS` |  |
+| `zimage/cross_legged/103` | pose_missing|hands_on_knees | pose_missing | 94.8 | `PASS` |  |
+| `zimage/cross_legged/104` | pose_missing|hands_on_knees | pose_missing | 94.8 | `PASS` |  |
+| `zimage/high_kick/101` | Clean | None | 100.0 | `PASS` |  |
+| `zimage/high_kick/102` | Clean | None | 100.0 | `PASS` |  |
+| `zimage/high_kick/103` | Clean | None | 100.0 | `PASS` |  |
+| `zimage/high_kick/104` | Clean | None | 100.0 | `PASS` |  |
+| `zimage/running/101` | Clean | None | 100.0 | `PASS` |  |
+| `zimage/running/102` | Clean | None | 100.0 | `PASS` |  |
+| `zimage/running/103` | Clean | None | 100.0 | `PASS` |  |
+| `zimage/running/104` | Clean | None | 100.0 | `PASS` |  |
+| `zimage/tie_shoe/101` | Clean | None | 100.0 | `PASS` |  |
+| `zimage/tie_shoe/102` | Clean | duplicate_object | 94.8 | `PASS` |  |
+| `zimage/tie_shoe/103` | Clean | None | 100.0 | `PASS` |  |
+| `zimage/tie_shoe/104` | Clean | None | 100.0 | `PASS` |  |
+| `zimage/sword_overhead/101` | Clean | duplicate_object | 94.8 | `PASS` |  |
+| `zimage/sword_overhead/102` | Clean | duplicate_object | 94.8 | `PASS` |  |
+| `zimage/sword_overhead/103` | Clean | stray_text, duplicate_object | 89.6 | `PASS` |  |
+| `zimage/sword_overhead/104` | Clean | stray_text, duplicate_object | 89.6 | `PASS` |  |
+| `zimage/handshake/101` | Clean | extra_head | 84.2 | `RETRY` |  |
+| `zimage/handshake/102` | Clean | extra_head | 84.2 | `RETRY` |  |
+| `zimage/handshake/103` | Clean | None | 100.0 | `PASS` |  |
+| `zimage/handshake/104` | Clean | extra_head | 84.2 | `RETRY` |  |
+| `zimage/hug/101` | merged_bodies | extra_limbs, extra_limbs | 85.1 | `PASS` |  |
+| `zimage/hug/102` | Clean | None | 100.0 | `PASS` |  |
+| `zimage/hug/103` | merged_bodies | merged_bodies | 94.8 | `PASS` |  |
+| `zimage/hug/104` | Clean | extra_limbs | 91.5 | `PASS` |  |
+| `zimage/fingers/101` | Clean | None | 100.0 | `PASS` |  |
+| `zimage/fingers/102` | Clean | None | 100.0 | `PASS` |  |
+| `zimage/fingers/103` | Clean | None | 100.0 | `PASS` |  |
+| `zimage/fingers/104` | Clean | None | 100.0 | `PASS` |  |
+| `owner/owner_hug_00084.png` | stray_text | extra_limbs, stray_text, duplicate_object | 79.7 | `RETRY` |  |
 
 ## 5. Architectural Verification & Commercial Monetization
-- **100% Commercial Monetization Clearance**: YuNet and SFace (Apache 2.0), DWPose (Apache 2.0 / ONNX), Animagine XL (CreativeML Open RAIL++-M). No non-commercial models (such as InsightFace AntelopeV2 or Qwen Image 2.1) are utilized.
-- **Zero VRAM CPU Confinement**: Computer vision models execute strictly in ONNX Runtime and OpenCV on CPU. GPU VRAM delta is strictly 0 MB, preventing OOM conflicts with ComfyUI and Ollama.
-- **Non-Destructive File Versioning**: Source assets are never mutated; repaired images and videos are written to timestamped/UUID-tagged siblings.
+- Face stage: YuNet and SFace (Apache 2.0); pose: DWPose (Apache 2.0, ONNX); inpaint checkpoint: Animagine XL (CreativeML Open RAIL++-M). InsightFace antelopev2 and Qwen Image 2.1 are not used (non-commercial).
+- The CPU stage runs in ONNX Runtime / OpenCV on CPU (no GPU memory). The VLM stage uses Ollama and does use GPU memory.
+- Source assets are never mutated; repaired images and videos are written to new UUID-tagged files.

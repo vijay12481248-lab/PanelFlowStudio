@@ -8,6 +8,7 @@ import numpy as np
 from PIL import Image
 
 from engine.inspector.schema import DefectRecord
+from engine.original.anatomy.tiles import tile_box
 
 
 class DefectMaskGenerator:
@@ -48,6 +49,16 @@ class DefectMaskGenerator:
         """Returns defect category-specific padding ratio."""
         return self.CATEGORY_PADDING.get(category, self.default_padding_ratio)
 
+    def resolve_bbox(self, defect: DefectRecord, width: int, height: int) -> Optional[Tuple[float, float, float, float]]:
+        """Normalised box to repair: the defect's own bbox, else the box of the zoomed view it was seen in (the VLM's real tile names, which depend on the
+        picture's shape), else a legacy zoom_* quadrant. None when the defect has no location (whole-picture only)."""
+        if defect.bbox is not None:
+            return defect.bbox
+        box = tile_box(defect.tile, width, height)
+        if box is not None:
+            return box
+        return self.TILE_BBOXES.get(defect.tile)
+
     def generate_mask_with_coverage(
         self,
         width: int,
@@ -61,12 +72,11 @@ class DefectMaskGenerator:
         mask = np.zeros((height, width), dtype=np.uint8)
 
         for d in defects:
-            pad_ratio = self.get_padding_ratio(d.category)
-
-            # Resolve bounding box: direct bbox or tile fallback
-            bbox = d.bbox
-            if bbox is None and d.tile in self.TILE_BBOXES:
-                bbox = self.TILE_BBOXES[d.tile]
+            # Resolve bounding box: direct bbox or the box of the view the defect was seen in
+            bbox = self.resolve_bbox(d, width, height)
+            # A box that came from a zoomed view is already a generous third of the picture: padding it again would push it over the overflow guard.
+            from_tile = d.bbox is None or d.details.get("bbox_source") == "tile"
+            pad_ratio = 0.0 if from_tile else self.get_padding_ratio(d.category)
 
             # 1. Bounding-box based mask
             if bbox:

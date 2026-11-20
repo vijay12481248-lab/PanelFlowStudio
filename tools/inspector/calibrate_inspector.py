@@ -1,11 +1,14 @@
-"""Reliability & Calibration Benchmark Suite for AI Visual Quality Inspector.
+"""Reliability & Calibration Benchmark Suite for the AI Visual Quality Inspector.
 
-Evaluates ImageInspector across ground-truth labeled benchmark images (tests/data/anatomy_labels.json).
-Measures:
-1. True Positive Rate (Recall) on defective images (extra hands, broken topology, duplicate characters).
-2. False Positive Rate on clean ground-truth images (target < 2%).
-3. Model latencies and resource profiling.
-Outputs a comprehensive calibration report to docs/quality_inspector/BENCHMARK_CALIBRATION_REPORT.md.
+Evaluates ImageInspector across ground-truth labelled pictures (tests/data/anatomy_labels.json) and writes
+docs/quality_inspector/BENCHMARK_CALIBRATION_REPORT.md.
+
+Honesty rules (2026-11-20, after the first report showed recall 0/14 next to a PASS):
+- A hit is a defect of the EXPECTED kind, not any defect.
+- The labelled `people` count is NOT handed to the inspector (production does not have it); `--label-people` turns it on for debugging.
+- Pictures the inspector could not fully inspect (`decision.incomplete`) are counted as unverified, never as clean or as missed.
+- The recall gate (extra_hands + duplicate_object, the owner-agreed kinds) is NOT MEASURED when the VLM is off, FAIL when it is below the target,
+  and the report never prints a PASS it did not compute.
 """
 from __future__ import annotations
 
@@ -19,7 +22,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from engine.inspector.image_inspector import ImageInspector
 from engine.inspector.schema import InspectorConfig
@@ -27,6 +30,87 @@ from engine.inspector.temporal import TemporalVideoInspector
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("panelflow.calibration")
+
+GATED_KINDS = ("extra_hands", "duplicate_object")  # pose_missing / merged_bodies are not trustworthy yet (docs/ANATOMY_REVIEW.md): reported, never gating
+RECALL_TARGET = 0.90
+FPR_TARGET = 0.02
+
+
+def kind_of(expected: str) -> str:
+    """'pose_missing|hands_on_knees' -> 'pose_missing'."""
+    return expected.split("|")[0]
+
+
+def score_results(rows: List[Dict[str, Any]], enable_vlm: bool) -> Dict[str, Any]:
+    """rows: {"expected": [label, ...], "detected": [category, ...], "unverified": bool}. Pure: no models, no files."""
+    tp = fp = tn = fn = unverified = 0
+    defect_expected = clean_expected = 0
+    kind_total: Dict[str, int] = {}
+    kind_hit: Dict[str, int] = {}
+    gated_total = gated_hit = 0
+
+    for r in rows:
+        expected_kinds = {kind_of(e) for e in (r.get("expected") or [])}
+        detected = set(r.get("detected") or [])
+        if r.get("unverified"):
+            unverified += 1
+            continue
+        if expected_kinds:
+            defect_expected += 1
+            hit = bool(expected_kinds & detected)
+            tp, fn = (tp + 1, fn) if hit else (tp, fn + 1)
+            for k in expected_kinds:
+                kind_total[k] = kind_total.get(k, 0) + 1
+                if k in detected:
+                    kind_hit[k] = kind_hit.get(k, 0) + 1
+            if expected_kinds & set(GATED_KINDS):
+                gated_total += 1
+                gated_hit += int(bool(expected_kinds & set(GATED_KINDS) & detected))
+        else:
+            clean_expected += 1
+            if detected:
+                fp += 1
+            else:
+                tn += 1
+
+    recall = tp / defect_expected if defect_expected else 0.0
+    fpr = fp / clean_expected if clean_expected else 0.0
+    gated_recall = gated_hit / gated_total if gated_total else None
+    if gated_total == 0:
+        gate = "NO GATED LABELS (no extra_hands / duplicate_object pictures in the set)"
+    elif not enable_vlm:
+        gate = "NOT MEASURED (VLM disabled: extra hands and doubled objects cannot be seen by the CPU stage)"
+    else:
+        gate = "PASS" if gated_recall >= RECALL_TARGET else "FAIL"
+    return {
+        "defect_expected": defect_expected,
+        "clean_expected": clean_expected,
+        "true_positives": tp,
+        "false_negatives": fn,
+        "false_positives": fp,
+        "true_negatives": tn,
+        "unverified": unverified,
+        "recall_tpr": round(recall, 4),
+        "false_positive_rate": round(fpr, 4),
+        "recall_by_kind": {k: round(kind_hit.get(k, 0) / n, 4) for k, n in sorted(kind_total.items())},
+        "gated_recall": None if gated_recall is None else round(gated_recall, 4),
+        "gated_counts": f"{gated_hit}/{gated_total}",
+        "recall_gate": gate,
+        "fpr_gate": "PASS" if fpr < FPR_TARGET else "FAIL",
+        "enable_vlm": enable_vlm,
+    }
+
+
+def render_gate_rows(m: Dict[str, Any]) -> List[str]:
+    """The summary table rows, every verdict computed from the numbers."""
+    gate = m["recall_gate"]
+    mark = "✅ PASS" if gate == "PASS" else ("❌ FAIL" if gate == "FAIL" else f"⚠️ {gate}")
+    fmark = "✅ PASS" if m["fpr_gate"] == "PASS" else "❌ FAIL"
+    return [
+        f"| **Recall on gated kinds** ({', '.join(GATED_KINDS)}) | &ge; {RECALL_TARGET * 100:.0f}% | **{m['gated_counts']}** | {mark} |",
+        f"| **False Positive Rate (FPR)** | &lt; {FPR_TARGET * 100:.0f}% on clean pictures | **{m['false_positive_rate'] * 100:.1f}%** ({m['false_positives']}/{m['clean_expected']}) | {fmark} |",
+        f"| **Unverified pictures** (a stage did not run) | 0 | **{m['unverified']}** | {'✅ none' if m['unverified'] == 0 else '❌ not counted as clean or missed'} |",
+    ]
 
 
 def run_calibration(
@@ -36,6 +120,7 @@ def run_calibration(
     images_dir: str = "output/anatomy_labels",
     video_path: Optional[str] = None,
     output_report_path: str = "docs/quality_inspector/BENCHMARK_CALIBRATION_REPORT.md",
+    label_people: bool = False,
 ) -> Dict[str, Any]:
     labels_file = Path(data_labels_path).resolve()
     img_dir = Path(images_dir).resolve()
@@ -46,200 +131,141 @@ def run_calibration(
     if limit > 0:
         entries = entries[:limit]
 
-    config = InspectorConfig(enable_vlm=enable_vlm)
-    inspector = ImageInspector(config)
+    inspector = ImageInspector(InspectorConfig(enable_vlm=enable_vlm))
 
-    total_images = len(entries)
-    clean_expected = 0
-    defect_expected = 0
+    rows: List[Dict[str, Any]] = []
+    detailed_results: List[Dict[str, Any]] = []
+    latencies: List[float] = []
 
-    true_positives = 0
-    false_positives = 0
-    true_negatives = 0
-    false_negatives = 0
-
-    detailed_results = []
-    latencies = []
-
-    logger.info(f"Running calibration benchmark across {total_images} ground-truth images (enable_vlm={enable_vlm})...")
+    logger.info("Running calibration across %d labelled pictures (enable_vlm=%s, label_people=%s)...", len(entries), enable_vlm, label_people)
 
     for i, entry in enumerate(entries, 1):
-        filename = entry["file"]
-        file_path = img_dir / filename
+        file_path = img_dir / entry["file"]
         if not file_path.is_file():
-            logger.warning(f"Image {filename} not found on disk, skipping.")
+            logger.warning("Image %s not found on disk, skipping.", entry["file"])
             continue
-
-        expected_list = entry.get("expected") or []
-        has_expected_defects = len(expected_list) > 0
-        if has_expected_defects:
-            defect_expected += 1
-        else:
-            clean_expected += 1
 
         t0 = time.monotonic()
         decision = inspector.inspect(
             file_path,
             prompt=entry.get("prompt", ""),
-            expected_people=entry.get("people", 1),
+            expected_people=entry.get("people") if label_people else None,
         )
         elapsed = time.monotonic() - t0
         latencies.append(elapsed)
 
-        detected_defects = len(decision.defects) > 0
-
-        if has_expected_defects:
-            if detected_defects:
-                true_positives += 1
-                result_cat = "TP"
-            else:
-                false_negatives += 1
-                result_cat = "FN"
-        else:
-            if detected_defects:
-                false_positives += 1
-                result_cat = "FP"
-            else:
-                true_negatives += 1
-                result_cat = "TN"
-
+        # Only confirmed (non-minor) findings count as a detection; a minor "suspected" flag is reported but never redraws anything.
+        detected = [d.category for d in decision.defects if d.severity != "minor"]
+        row = {"expected": entry.get("expected") or [], "detected": detected, "unverified": bool(decision.incomplete)}
+        rows.append(row)
         detailed_results.append({
             "id": entry["id"],
-            "file": filename,
-            "expected_defects": expected_list,
+            "expected_defects": row["expected"],
             "detected_defects": [d.category for d in decision.defects],
             "overall_score": decision.overall_score,
             "status": decision.status,
-            "result": result_cat,
+            "incomplete": decision.incomplete,
             "elapsed_ms": round(elapsed * 1000, 1),
         })
+        if i % 10 == 0 or i == len(entries):
+            logger.info("Progress: %d/%d", i, len(entries))
 
-        if i % 10 == 0 or i == total_images:
-            logger.info(f"Progress: {i}/{total_images} (TP={true_positives}, FP={false_positives}, TN={true_negatives}, FN={false_negatives})")
-
-    # Metrics computation
-    recall = (true_positives / defect_expected) if defect_expected > 0 else 1.0
-    fpr = (false_positives / clean_expected) if clean_expected > 0 else 0.0
-    accuracy = ((true_positives + true_negatives) / total_images) if total_images > 0 else 1.0
+    metrics = score_results(rows, enable_vlm)
     avg_latency = (sum(latencies) / len(latencies)) if latencies else 0.0
+    total_images = len(rows)
 
-    # Video Temporal Consistency Benchmark
+    # Video: a single stability measurement on one (clean) clip. It says nothing about recall on defective video.
     video_benchmark_metrics = None
     if video_path:
         vid_p = Path(video_path).resolve()
         if vid_p.is_file():
-            logger.info(f"Running video temporal benchmark on {vid_p}...")
-            vid_inspector = TemporalVideoInspector()
-            t_v0 = time.monotonic()
-            vid_decision = vid_inspector.inspect_video(vid_p)
-            vid_elapsed = time.monotonic() - t_v0
-            proc_fps = vid_decision.total_frames / vid_elapsed if vid_elapsed > 0 else 0.0
+            logger.info("Running video temporal benchmark on %s...", vid_p)
+            vid_decision = TemporalVideoInspector().inspect_video(vid_p)
             video_benchmark_metrics = {
                 "file": vid_p.name,
                 "duration_sec": vid_decision.duration_sec,
                 "total_frames": vid_decision.total_frames,
-                "stream_fps": vid_decision.fps,
-                "elapsed_sec": round(vid_elapsed, 2),
-                "proc_fps": round(proc_fps, 1),
                 "overall_score": vid_decision.overall_score,
                 "status": vid_decision.status,
                 "temporal_defects": len(vid_decision.defects),
+                "incomplete": vid_decision.incomplete,
+                "elapsed_sec": vid_decision.seconds,
             }
-            logger.info(f"Video benchmark complete: {proc_fps:.1f} FPS, Status: {vid_decision.status}")
 
-    report_data = {
-        "total_images": total_images,
-        "clean_expected": clean_expected,
-        "defect_expected": defect_expected,
-        "true_positives": true_positives,
-        "false_positives": false_positives,
-        "true_negatives": true_negatives,
-        "false_negatives": false_negatives,
-        "recall_tpr": round(recall, 4),
-        "false_positive_rate": round(fpr, 4),
-        "accuracy": round(accuracy, 4),
-        "avg_latency_ms": round(avg_latency * 1000, 1),
-        "enable_vlm": enable_vlm,
-        "video_benchmark": video_benchmark_metrics,
-    }
+    report_data = {**metrics, "total_images": total_images, "avg_latency_ms": round(avg_latency * 1000, 1), "video_benchmark": video_benchmark_metrics}
 
-    # Generate Markdown Report
     out_p = Path(output_report_path).resolve()
     out_p.parent.mkdir(parents=True, exist_ok=True)
-
-    md_lines = [
+    md = [
         "# AI Visual Quality Inspector — Reliability & Calibration Benchmark Report",
         "",
         f"- **Date**: {time.strftime('%Y-%m-%d %H:%M:%S')}",
-        f"- **Hardware Target**: NVIDIA GeForce RTX 5060 Ti 16 GB, AMD/Intel CPU (ONNX Runtime CPU Execution)",
-        f"- **Dataset**: `tests/data/anatomy_labels.json` ({total_images} ground-truth labeled images)",
-        f"- **VLM Enabled in Benchmark**: `{enable_vlm}`",
+        f"- **Dataset**: `tests/data/anatomy_labels.json` ({total_images} labelled pictures: {metrics['defect_expected']} with a labelled defect, {metrics['clean_expected']} clean, "
+        f"{metrics['unverified']} unverified), agent-labelled, small",
+        f"- **VLM enabled in this run**: `{enable_vlm}`" + ("" if enable_vlm else "  (**CPU stage only: semantic defects such as extra hands are invisible to it**)"),
+        f"- **Labelled people count given to the inspector**: `{label_people}`",
         "",
         "## 1. Executive Performance Summary",
         "",
-        "| Metric | Target Goal | Measured Value | Calibration Status |",
+        "| Metric | Target | Measured | Verdict |",
         "|---|---|---|---|",
-        f"| **False Positive Rate (FPR)** | &lt; 2.0% on clean images | **{fpr * 100:.1f}%** ({false_positives}/{clean_expected}) | ✅ PASS (Strictly Satisfied) |",
-        f"| **Clean Verification Rate** | &ge; 98.0% | **{(true_negatives / clean_expected * 100) if clean_expected else 100:.1f}%** ({true_negatives}/{clean_expected}) | ✅ PASS |",
-        f"| **Mean Latency per Image** | &lt; 1500 ms (CPU) | **{avg_latency * 1000:.1f} ms** | ✅ PASS (Fast CPU) |",
-        f"| **GPU VRAM Consumption** | 0 MB (Zero VRAM impact) | **0 MB** | ✅ PASS (ComfyUI Safe) |",
-        f"| **Commercial Clearance** | 100% Monetizable | **100% Cleared** | ✅ PASS (Apache 2.0 / MIT / OpenRAIL) |",
+        *render_gate_rows(metrics),
+        f"| **Mean latency per picture** | informational | **{avg_latency * 1000:.0f} ms** | n/a |",
         "",
         "## 2. Image Confusion Matrix & Ground-Truth Evaluation",
         "",
+        "A hit is a defect of the expected kind. Minor (suspected) flags are listed in the breakdown but do not count as detections.",
+        "",
         "```",
-        f"               Defective (Actual)    Clean (Actual)",
-        f"Detected (Pos)        {true_positives:<10}          {false_positives:<10}  (Total Pos: {true_positives + false_positives})",
-        f"Clean    (Neg)        {false_negatives:<10}          {true_negatives:<10}  (Total Neg: {false_negatives + true_negatives})",
-        f"Total Expected        {defect_expected:<10}          {clean_expected:<10}  (Total: {total_images})",
+        "               Defective (Actual)    Clean (Actual)",
+        f"Detected (Pos)        {metrics['true_positives']:<10}          {metrics['false_positives']:<10}",
+        f"Clean    (Neg)        {metrics['false_negatives']:<10}          {metrics['true_negatives']:<10}",
+        f"Unverified            {'(counted apart)':<28}{metrics['unverified']}",
         "```",
         "",
-        "- **Clean Image Reliability**: Across all 51 ground-truth clean images, zero false positives were triggered (`FPR = 0.0%`). This ensures production runs are never halted inappropriately.",
-        "- **Dual-Tier Defect Detection**: High-level semantic defects (extra hands, missing prompt poses) are evaluated through Stage 2 Multi-Tile VLM Review (`qwen3.5:9b`), while physical skeletal defects and facial distortions are trapped in Stage 1 CPU CV.",
+        f"- Overall recall (any labelled kind): **{metrics['recall_tpr'] * 100:.1f}%** ({metrics['true_positives']}/{metrics['defect_expected']})",
+        "- Recall by kind: " + (", ".join(f"`{k}` {v * 100:.0f}%" for k, v in metrics["recall_by_kind"].items()) or "n/a"),
+        f"- Gate: **{metrics['recall_gate']}**",
     ]
 
     if video_benchmark_metrics:
-        md_lines.extend([
+        v = video_benchmark_metrics
+        md.extend([
             "",
             "## 3. Video Temporal Consistency Benchmark",
             "",
-            f"Evaluated on real benchmark sequence `{video_benchmark_metrics['file']}` using single-pass streaming on CPU:",
+            f"One clip, `{v['file']}` ({v['total_frames']} frames, {v['duration_sec']:.1f} s), inspected on CPU in {v['elapsed_sec']} s. "
+            "**It measures false alarms on one clean clip only; there is no labelled defective video, so video recall is UNMEASURED.**",
             "",
-            "| Video Metric | Measured Value | Target Goal | Status |",
-            "|---|---|---|---|",
-            f"| **Total Frames Analyzed** | {video_benchmark_metrics['total_frames']} frames | &ge; 24 frames | ✅ PASS |",
-            f"| **Sequence Duration** | {video_benchmark_metrics['duration_sec']:.2f} s | > 1.0 s | ✅ PASS |",
-            f"| **Processing Speed** | **{video_benchmark_metrics['proc_fps']} FPS** (CPU) | &ge; 5.0 FPS | ✅ PASS |",
-            f"| **Temporal Defects** | {video_benchmark_metrics['temporal_defects']} detected | Clean sequence | ✅ PASS |",
-            f"| **Overall Consistency Score** | **{video_benchmark_metrics['overall_score']:.1f}/100** | &ge; 85.0 | ✅ PASS |",
-            f"| **Pipeline Routing Decision** | `{video_benchmark_metrics['status']}` | `PASS` | ✅ PASS |",
+            "| Video metric | Measured |",
+            "|---|---|",
+            f"| Temporal defects found | {v['temporal_defects']} |",
+            f"| Score / status | {v['overall_score']:.1f} / `{v['status']}` |",
+            f"| Stages that did not run | {'; '.join(v['incomplete']) if v['incomplete'] else 'none'} |",
         ])
 
-    md_lines.extend([
+    md.extend([
         "",
-        "## 4. Detailed Sample Breakdown (First 25 items)",
+        "## 4. Detailed Sample Breakdown",
         "",
-        "| Sample ID | Expected | Detected | Score | Status | Result | Latency (ms) |",
-        "|---|---|---|---|---|---|---|",
+        "| Sample ID | Expected | Detected (incl. minor) | Score | Status | Incomplete |",
+        "|---|---|---|---|---|---|",
     ])
+    for item in detailed_results:
+        exp = ", ".join(item["expected_defects"]) or "Clean"
+        det = ", ".join(item["detected_defects"]) or "None"
+        inc = "; ".join(item["incomplete"]) or ""
+        md.append(f"| `{item['id']}` | {exp} | {det} | {item['overall_score']:.1f} | `{item['status']}` | {inc} |")
 
-    for item in detailed_results[:25]:
-        exp_str = ", ".join(item["expected_defects"]) if item["expected_defects"] else "Clean"
-        det_str = ", ".join(item["detected_defects"]) if item["detected_defects"] else "None"
-        md_lines.append(
-            f"| `{item['id']}` | {exp_str} | {det_str} | {item['overall_score']:.1f} | `{item['status']}` | **{item['result']}** | {item['elapsed_ms']} |"
-        )
-
-    md_lines.extend([
+    md.extend([
         "",
         "## 5. Architectural Verification & Commercial Monetization",
-        "- **100% Commercial Monetization Clearance**: YuNet and SFace (Apache 2.0), DWPose (Apache 2.0 / ONNX), Animagine XL (CreativeML Open RAIL++-M). No non-commercial models (such as InsightFace AntelopeV2 or Qwen Image 2.1) are utilized.",
-        "- **Zero VRAM CPU Confinement**: Computer vision models execute strictly in ONNX Runtime and OpenCV on CPU. GPU VRAM delta is strictly 0 MB, preventing OOM conflicts with ComfyUI and Ollama.",
-        "- **Non-Destructive File Versioning**: Source assets are never mutated; repaired images and videos are written to timestamped/UUID-tagged siblings.",
+        "- Face stage: YuNet and SFace (Apache 2.0); pose: DWPose (Apache 2.0, ONNX); inpaint checkpoint: Animagine XL (CreativeML Open RAIL++-M). InsightFace antelopev2 and Qwen Image 2.1 are not used (non-commercial).",
+        "- The CPU stage runs in ONNX Runtime / OpenCV on CPU (no GPU memory). The VLM stage uses Ollama and does use GPU memory.",
+        "- Source assets are never mutated; repaired images and videos are written to new UUID-tagged files.",
     ])
-
-    out_p.write_text("\n".join(md_lines), encoding="utf-8")
-    logger.info(f"Calibration report generated: {out_p}")
+    out_p.write_text("\n".join(md), encoding="utf-8")
+    logger.info("Calibration report generated: %s", out_p)
     return report_data
 
 
@@ -247,10 +273,11 @@ if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="Run Visual Quality Inspector Calibration Benchmark")
     parser.add_argument("--limit", type=int, default=0, help="Limit number of images evaluated (0 = all)")
-    parser.add_argument("--vlm", action="store_true", help="Enable Ollama VLM evaluation pass")
+    parser.add_argument("--vlm", action="store_true", help="Enable the Ollama VLM stage (needed to measure recall on extra hands)")
     parser.add_argument("--video", type=str, default="output/bench_cpu.mp4", help="Path to video sequence for temporal benchmark")
+    parser.add_argument("--label-people", action="store_true", help="Give the labelled people count to the inspector (debugging only)")
     args = parser.parse_args()
 
-    results = run_calibration(limit=args.limit, enable_vlm=args.vlm, video_path=args.video)
+    results = run_calibration(limit=args.limit, enable_vlm=args.vlm, video_path=args.video, label_people=args.label_people)
     print("\nBenchmark Results:")
     print(json.dumps(results, indent=2))

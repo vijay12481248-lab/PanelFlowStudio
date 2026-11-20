@@ -33,10 +33,8 @@ def _band(length: int, i: int) -> tuple[int, int]:
     return start, end
 
 
-def make_tiles(image: bytes, people: int | None = None, target_side: int = 1280) -> list[Tile]:
-    with Image.open(io.BytesIO(image)) as opened:
-        img = opened.convert("RGB")
-    w, h = img.size
+def tile_specs(w: int, h: int, people: int | None = None) -> list[tuple[str, tuple[int, int, int, int]]]:
+    """The named boxes (in pixels) the judges are shown, for a picture of w x h. The single source of truth for both cutting the tiles and locating a defect."""
     tall = h >= w
     names = ["upper", "middle", "lower"] if tall else ["left_third", "middle", "right_third"]
     specs: list[tuple[str, tuple[int, int, int, int]]] = [("whole", (0, 0, w, h))]
@@ -46,4 +44,21 @@ def make_tiles(image: bytes, people: int | None = None, target_side: int = 1280)
     if people is not None and people >= 2:
         half = max(1, w // 2)
         specs += [("left", (0, 0, half, h)), ("right", (min(half, w - 1), 0, w, h))]
-    return [Tile(name, box, _png(img, box, target_side)) for name, box in specs]
+    return specs
+
+
+def tile_box(name: str, w: int, h: int) -> tuple[float, float, float, float] | None:
+    """Normalised (x1, y1, x2, y2) of a named tile of a w x h picture; None for the whole picture (no location) or a name that is not a tile."""
+    if name == "whole":
+        return None
+    for tile_name, (x1, y1, x2, y2) in tile_specs(w, h, people=2):
+        if tile_name == name:
+            return (x1 / w, y1 / h, x2 / w, y2 / h)
+    return None
+
+
+def make_tiles(image: bytes, people: int | None = None, target_side: int = 1280) -> list[Tile]:
+    with Image.open(io.BytesIO(image)) as opened:
+        img = opened.convert("RGB")
+    w, h = img.size
+    return [Tile(name, box, _png(img, box, target_side)) for name, box in tile_specs(w, h, people)]

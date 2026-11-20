@@ -80,6 +80,8 @@ async def review_picture(judges: list[Judge], image: bytes, prompt: str = "", *,
     suspected: list[Defect] = []
     for key, by_judge in reports.items():
         first = next(iter(by_judge.values()))[0]
+        seen = list(dict.fromkeys(d.tile for ds in by_judge.values() for d in ds))  # views, in the order they were asked
+        first = first.model_copy(update={"tiles": seen})
         two_judges = len(by_judge) >= 2
         two_views = key[0] in COUNT_KINDS and any(len({d.tile for d in ds}) >= 2 for ds in by_judge.values())
         (confirmed if two_judges or two_views else suspected).append(first)

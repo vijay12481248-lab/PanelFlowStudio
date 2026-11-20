@@ -1,5 +1,9 @@
 # AI Visual Quality Inspector & Auto-Correction Capability Matrix
 
+> **Read `AUDIT_2026-11-20.md` first.** "FULLY AVAILABLE" below means a component exists and loads, not that it was measured to work: on real pictures the CPU stage
+> caught 0 of 14 labelled defects, and local inpaint had never run on a real picture (it could not trigger). Face identity uses YuNet/SFace, not InsightFace antelopev2
+> (non-commercial licence).
+
 **Date of Audit**: 2026-11-19  
 **Evaluation Standard**: Verified against physical weights, runtime virtual environments, verified source code, and measured calibration benchmarks.
 

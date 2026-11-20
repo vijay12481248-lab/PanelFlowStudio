@@ -1,5 +1,8 @@
 # AI Visual Quality Inspector & Auto-Correction System: Executive Summary
 
+> **Superseded in part by `AUDIT_2026-11-20.md`**: the system was built (commit `bef75c4`) and then audited on real pictures; that file has the measured results,
+> the bugs found and fixed, and what is still open.
+
 **Date of Audit**: 2026-11-19  
 **Audit Team**: Principal AI Architect, Computer Vision Engineer, Generative AI Engineer, ComfyUI Workflow Specialist, Video AI Engineer, Python Backend Engineer, AI Model Research Engineer, QA and Automation Engineer  
 **Status**: Discovery and Environment Audit Complete. **STOPPED FOR OWNER APPROVAL.**

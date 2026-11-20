@@ -33,6 +33,7 @@ class Defect(BaseModel):
     tile: str
     detail: str
     pose: str | None = None
+    tiles: list[str] = []  # every view the defect was seen in (set by the review once it is confirmed or suspected); locates it for local repair
 
 
 def pose_asks(prompt: str) -> tuple[list[tuple[str, str]], list[str]]:

@@ -26,6 +26,17 @@ INPAINT_WORKFLOW_ID = "anime_sdxl_inpaint"
 SEED_STEP = 7919
 
 
+def _blocking_categories(decision: QualityDecision) -> set[str]:
+    """Defect kinds a repair must remove: everything except minor 'suspected' flags."""
+    return {d.category for d in decision.defects if d.severity != "minor"}
+
+
+def _is_resolved(blockers: set[str], candidate: QualityDecision) -> bool:
+    """True only when the candidate no longer shows any blocking kind of the original, was fully inspected, and passes."""
+    remaining = blockers & {d.category for d in candidate.defects if d.severity != "minor"}
+    return candidate.status == "PASS" and not candidate.incomplete and not remaining
+
+
 @dataclass
 class RepairResult:
     """Artifacts, file paths, and revalidation outcome for an auto-correction pass."""
@@ -133,6 +144,24 @@ class ImageRepairEngine:
         original_score = decision.overall_score
         actions_taken: List[str] = []
 
+        if not decision.defects and decision.incomplete:
+            # Nothing was found, but a stage did not run: the picture is unverified, not clean. Never report it as handled.
+            logger.warning("Inspection incomplete (%s); nothing to repair, picture NOT verified.", "; ".join(decision.incomplete))
+            return RepairResult(
+                repaired_png=image_bytes,
+                revalidated_decision=decision,
+                attempts=0,
+                actions_taken=["inspection_incomplete"],
+                success=False,
+                repaired_image_path=orig_path,
+                original_image_path=orig_path,
+                strategy_used="none",
+                original_score=original_score,
+                final_score=original_score,
+                score_improvement=0.0,
+                seconds=round(time.monotonic() - t0, 2),
+            )
+
         if decision.clean or not decision.defects:
             logger.info("Image is clean; no repairs required.")
             return RepairResult(
@@ -154,7 +183,7 @@ class ImageRepairEngine:
         inpaintable_defects = [
             d for d in decision.defects
             if d.recommended_action == "inpaint"
-            and (d.bbox is not None or (d.tile and d.tile in self.mask_generator.TILE_BBOXES))
+            and self.mask_generator.resolve_bbox(d, width, height) is not None
         ]
 
         repaired_png = image_bytes
@@ -162,6 +191,19 @@ class ImageRepairEngine:
         strategy_used = "none"
         attempts_executed = 0
         mask_png: Optional[bytes] = None
+
+        # A candidate is only accepted when the defects this repair was asked to fix are gone AND its revalidation is a complete PASS (never because a score
+        # merely rose). The best unresolved candidate is still kept, for the owner to look at, but is never reported as a fix.
+        blockers = _blocking_categories(decision)
+        resolved = False
+        best_png: Optional[bytes] = None
+        best_decision: Optional[QualityDecision] = None
+
+        def consider(candidate_png: bytes, candidate_decision: QualityDecision) -> bool:
+            nonlocal best_png, best_decision
+            if best_decision is None or candidate_decision.overall_score > best_decision.overall_score:
+                best_png, best_decision = candidate_png, candidate_decision
+            return _is_resolved(blockers, candidate_decision)
 
         # Strategy 1: Localized Inpainting (if defects are localized and ArtEngine is available)
         if inpaintable_defects and self.art_engine is not None:
@@ -208,15 +250,15 @@ class ImageRepairEngine:
                             progress(0.7, f"Revalidating repaired candidate {attempt + 1}")
                         candidate_decision = self.inspector.inspect(candidate_png, prompt)
 
-                        if candidate_decision.status == "PASS" or candidate_decision.overall_score > original_score:
-                            repaired_png = candidate_png
-                            reval_decision = candidate_decision
+                        if consider(candidate_png, candidate_decision):
+                            resolved = True
                             break
                     except Exception as exc:
                         logger.warning("Inpaint pass failed: %s", exc)
+                        actions_taken.append(f"inpaint_pass_{attempt + 1}_failed: {type(exc).__name__}: {exc}")
 
-        # Strategy 2: Global Seed-Stepped Redraw Fallback
-        if (reval_decision.status != "PASS" and reval_decision.overall_score <= original_score) and self.art_engine is not None:
+        # Strategy 2: Global Seed-Stepped Redraw Fallback (only while nothing has resolved the defect)
+        if not resolved and self.art_engine is not None:
             if progress:
                 progress(0.5, "Falling back to seed-stepped generation with prompt rules")
 
@@ -237,12 +279,15 @@ class ImageRepairEngine:
                         workflow_id=ART_WORKFLOW_ID,
                     )
                     candidate_decision = self.inspector.inspect(art.png, prompt)
-                    if candidate_decision.status == "PASS" or candidate_decision.overall_score > original_score:
-                        repaired_png = art.png
-                        reval_decision = candidate_decision
+                    if consider(art.png, candidate_decision):
+                        resolved = True
                         break
                 except Exception as exc:
                     logger.warning("Redraw attempt failed: %s", exc)
+                    actions_taken.append(f"redraw_fallback_pass_{attempt + 1}_failed: {type(exc).__name__}: {exc}")
+
+        if best_png is not None and best_decision is not None:
+            repaired_png, reval_decision = best_png, best_decision
 
         # File persistence (non-destructive)
         saved_file_path: Optional[Path] = None
@@ -250,12 +295,13 @@ class ImageRepairEngine:
             dest_dir = Path(output_dir).resolve() if output_dir else (orig_path.parent / "repaired" if orig_path else Path("output/repaired"))
             dest_dir.mkdir(parents=True, exist_ok=True)
             stem = orig_path.stem if orig_path else "image"
-            saved_file_path = dest_dir / f"{stem}_repaired_{uuid.uuid4().hex[:6]}.png"
+            label = "repaired" if resolved else "attempt_unresolved"
+            saved_file_path = dest_dir / f"{stem}_{label}_{uuid.uuid4().hex[:6]}.png"
             saved_file_path.write_bytes(repaired_png)
             logger.info("Saved repaired image to: %s", saved_file_path)
 
         score_improvement = round(reval_decision.overall_score - original_score, 1)
-        success = (reval_decision.status == "PASS") or (score_improvement > 0.0)
+        success = resolved
 
         return RepairResult(
             repaired_png=repaired_png,

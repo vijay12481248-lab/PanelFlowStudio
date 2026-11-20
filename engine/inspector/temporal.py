@@ -150,6 +150,15 @@ class TemporalVideoInspector:
         total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
         duration_sec = total_frames / fps if fps > 0 else 0.0
 
+        # Enabled stages that cannot run (or fail on a frame) are recorded, never swallowed: the decision cannot be PASS.
+        incomplete: List[str] = []
+        pose_ok = self.config.enable_cv_topology and self.dwpose.is_ready()
+        faces_ok = self.config.enable_face_check and self.face_engine.is_ready()
+        if self.config.enable_cv_topology and not pose_ok:
+            incomplete.append("cv_topology: DWPose model weights missing")
+        if self.config.enable_face_check and not faces_ok:
+            incomplete.append("face_check: model weights missing")
+
         # 1. Single-Pass Streaming Video Extraction & Live Scene Gating
         sampled_data: List[_SampledFrameData] = []
         prev_hist: Optional[np.ndarray] = None
@@ -180,20 +189,24 @@ class TemporalVideoInspector:
 
                 # DWPose Extraction (CPU)
                 pose_data: Optional[FramePoseData] = None
-                if self.config.enable_cv_topology and self.dwpose.is_ready():
+                if pose_ok:
                     try:
                         frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
                         pose_data = self.dwpose.extract_frame_pose(frame_rgb, curr_frame, ts)
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        msg = f"cv_topology: {type(exc).__name__}: {exc} (first seen at frame {curr_frame})"
+                        if not any(s.startswith("cv_topology") for s in incomplete):
+                            incomplete.append(msg)
 
                 # Face Detection & SFace Embedding (CPU)
                 faces: List[FaceDetectionResult] = []
-                if self.config.enable_face_check and self.face_engine.is_ready():
+                if faces_ok:
                     try:
                         faces = self.face_engine.detect_and_embed(frame_bgr)
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        msg = f"face_check: {type(exc).__name__}: {exc} (first seen at frame {curr_frame})"
+                        if not any(s.startswith("face_check") for s in incomplete):
+                            incomplete.append(msg)
 
                 sampled_data.append(
                     _SampledFrameData(
@@ -269,8 +282,16 @@ class TemporalVideoInspector:
         else:
             status = "MANUAL_REVIEW"
 
-        clean = len(all_defects) == 0 and status == "PASS"
-        if clean:
+        if incomplete and status == "PASS":
+            status = "MANUAL_REVIEW"
+
+        clean = len(all_defects) == 0 and status == "PASS" and not incomplete
+        if incomplete:
+            summary = (
+                f"{status} ({overall_score:.0f}/100): Inspection incomplete, not verified clean [{'; '.join(incomplete)}]; "
+                f"{len(all_defects)} temporal defect(s) found by the stages that ran."
+            )
+        elif clean:
             summary = f"PASS ({overall_score:.0f}/100): Video temporally stable, 0 motion artifacts across {shots_detected} shot(s)."
         else:
             cats = list({d.category for d in all_defects})
@@ -288,6 +309,7 @@ class TemporalVideoInspector:
             total_frames=total_frames,
             fps=round(fps, 2),
             shots_detected=shots_detected,
+            incomplete=incomplete,
             summary=summary,
             seconds=round(time.monotonic() - t0, 2),
         )

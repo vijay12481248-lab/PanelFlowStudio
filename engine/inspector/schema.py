@@ -92,6 +92,8 @@ class QualityDecision(BaseModel):
     people_detected: Optional[int] = None
     faces_detected: int = 0
     hands_detected: Optional[int] = None
+    # Enabled stages that produced no result (model missing, judge down, exception). A non-empty list can never be a PASS.
+    incomplete: List[str] = Field(default_factory=list)
     summary: str = ""
     seconds: float = 0.0
     timestamp: float = Field(default_factory=time.time)
@@ -115,6 +117,7 @@ class VideoQualityDecision(BaseModel):
     total_frames: int = 0
     fps: float = 24.0
     shots_detected: int = 1
+    incomplete: List[str] = Field(default_factory=list)  # see QualityDecision.incomplete
     summary: str = ""
     seconds: float = 0.0
     timestamp: float = Field(default_factory=time.time)

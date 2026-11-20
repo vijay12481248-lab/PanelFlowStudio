@@ -22,10 +22,13 @@ class QualityDecisionEngine:
         faces_count: int = 0,
         hands_count: Optional[int] = None,
         seconds: float = 0.0,
+        incomplete: Optional[List[str]] = None,
     ) -> QualityDecision:
         """
         Fuses all defect records, calculates composite score, and outputs decision.
+        `incomplete` lists enabled stages that gave no result: such a picture is never a PASS (a stage that did not run proves nothing).
         """
+        incomplete = list(incomplete or [])
         score = 100.0
         penalties = {
             "severe": 30.0,
@@ -58,10 +61,18 @@ class QualityDecisionEngine:
         else:
             status = "RETRY"
 
-        clean = len(unique_defects) == 0 and status == "PASS"
+        if incomplete and status == "PASS":
+            status = "MANUAL_REVIEW"
+
+        clean = len(unique_defects) == 0 and status == "PASS" and not incomplete
 
         # Construct concise summary
-        if clean:
+        if incomplete:
+            summary = (
+                f"{status} ({overall_score:.0f}/100): Inspection incomplete, not verified clean "
+                f"[{'; '.join(incomplete)}]; {len(unique_defects)} defect(s) found by the stages that ran."
+            )
+        elif clean:
             summary = f"PASS ({overall_score:.0f}/100): Image clean, anatomy verified, 0 defects detected."
         else:
             categories = list({d.category for d in unique_defects})
@@ -78,6 +89,7 @@ class QualityDecisionEngine:
             people_detected=people_count,
             faces_detected=faces_count,
             hands_detected=hands_count,
+            incomplete=incomplete,
             summary=summary,
             seconds=round(seconds, 2),
         )

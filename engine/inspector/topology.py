@@ -23,10 +23,12 @@ class SkeletonTopologyValidator:
     def __init__(self, min_conf: float = 0.35):
         self.min_conf = min_conf
 
-    def validate_pose(self, pose: FramePoseData, people_count: Optional[int] = 1) -> List[DefectRecord]:
+    def validate_pose(self, pose: FramePoseData, people_count: Optional[int] = 1, count_known: bool = True) -> List[DefectRecord]:
         """
         Inspects OpenPose-18 body skeleton + 42 hand keypoints.
         Returns list of confirmed or suspected anatomical DefectRecords.
+        `count_known=False` means nobody has said how many people are in the picture: the floating-wrist rule (a hidden elbow is normal when another body is in
+        front) is then not judged, instead of assuming one person.
         """
         defects: List[DefectRecord] = []
         body = pose.body
@@ -54,7 +56,7 @@ class SkeletonTopologyValidator:
         # 1. Check for Floating / Disconnected Hands
         # A wrist is confident, but neither elbow nor shoulder is detected.
         # Only evaluate on single-person frames; multi-person interactions (hugs, handshakes) have natural occlusion.
-        if people_count is None or people_count <= 1:
+        if count_known and (people_count is None or people_count <= 1):
             if r_wrist and not r_elbow and not r_shoulder:
                 defects.append(
                     DefectRecord(
