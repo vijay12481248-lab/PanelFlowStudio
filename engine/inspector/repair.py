@@ -53,6 +53,19 @@ class RepairResult:
     final_score: float = 0.0
     score_improvement: float = 0.0
     seconds: float = 0.0
+    # An inpainted patch is never auto-approved: it counts as publishable only after the owner has looked at it.
+    owner_reviewed: bool = False
+
+    @property
+    def publishable(self) -> bool:
+        """True only for a successful repair whose revalidation is a complete PASS; an inpainted one also needs owner_reviewed."""
+        decision = self.revalidated_decision
+        return bool(
+            self.success
+            and decision.status == "PASS"
+            and not decision.incomplete
+            and (self.strategy_used != "inpaint" or self.owner_reviewed)
+        )
 
     @property
     def decision(self) -> QualityDecision:

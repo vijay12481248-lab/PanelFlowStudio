@@ -199,6 +199,9 @@ def repair_image_endpoint(req: ImageRepairRequest) -> Dict[str, Any]:
             "attempts": result.attempts,
             "actions_taken": result.actions_taken,
             "success": result.success,
+            "strategy_used": result.strategy_used,
+            "owner_reviewed": result.owner_reviewed,
+            "publishable": result.publishable,
             "score_improvement": result.score_improvement,
         }
     except Exception as exc:
@@ -279,6 +282,9 @@ def _visual_repair_operation(project_id: str, job_input: dict):
                 "decision": res.decision.model_dump(),
                 "attempts": res.attempts,
                 "success": res.success,
+                "strategy_used": res.strategy_used,
+                "owner_reviewed": res.owner_reviewed,
+                "publishable": res.publishable,
             }
 
     return operation
