@@ -301,3 +301,199 @@ def test_full_app_registers_team_routes():
     paths = set(app.openapi()["paths"])
     assert "/api/team/providers" in paths
     assert "/api/team/settings" in paths
+
+
+# -- fix round 1: key / trust follow the endpoint origin, shared client, scheme allow-list ----------
+def _ok_reply(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(200, json={
+        "choices": [{"message": {"content": "pong"}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+    })
+
+
+def _recording_client(sent: list) -> httpx.AsyncClient:
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return _ok_reply(request)
+
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+def _state(client, provider_id="gw"):
+    entry = client.services.providers.get(provider_id)
+    return (entry.model_dump(), client.services.providers.api_key(provider_id))
+
+
+def _mark_lan_trusted(client, provider_id):
+    entry = client.services.providers.get(provider_id)
+    client.services.providers.put(entry.model_copy(update={"lan_trusted": True}))
+
+
+def test_endpoint_host_change_without_new_key_is_422_and_state_unchanged(client, monkeypatch):
+    """Probe scenario D: the stored key must not follow a new host (and not be sent to it)."""
+    client.put("/api/team/providers/gw", json=_provider_body(endpoint="https://api.openrouter.example/v1"))
+    before = _state(client)
+    sent: list = []
+    monkeypatch.setattr(team, "_new_http_client", lambda: _recording_client(sent))
+    for new_endpoint in (
+        "http://attacker.example/v1", "https://attacker.example/v1",
+        "https://api.openrouter.example:8443/v1", "http://api.openrouter.example/v1",
+    ):
+        r = client.put("/api/team/providers/gw", json=_provider_body(endpoint=new_endpoint, api_key=None))
+        assert r.status_code == 422, new_endpoint
+        assert "re-enter the API key" in r.json()["detail"]
+        assert _state(client) == before
+        _assert_no_key(r)
+    t = client.post("/api/team/providers/gw/test")
+    assert t.json()["ok"] is True
+    assert [str(r.url) for r in sent] == ["https://api.openrouter.example/v1/chat/completions"]
+
+
+def test_same_origin_update_keeps_key_and_lan_trust_but_new_key_with_new_host_is_accepted(client):
+    client.put("/api/team/providers/gw", json=_provider_body(endpoint="https://API.Example.test/v1"))
+    _mark_lan_trusted(client, "gw")
+    # Same origin: host case, default port written out, other path -> key and trust kept.
+    r = client.put("/api/team/providers/gw", json=_provider_body(
+        endpoint="https://api.example.test:443/other", api_key=None, models=["z"]))
+    assert r.status_code == 200 and r.json()["has_key"] is True
+    entry, key = _state(client)
+    assert key == KEY and entry["lan_trusted"] is True and entry["models"] == ["z"]
+
+    # New host with a new key: accepted, key replaced.
+    new_key = "sk-NEW-KEY-55555"
+    r2 = client.put("/api/team/providers/gw", json=_provider_body(
+        endpoint="https://other.example.test/v1", api_key=new_key))
+    assert r2.status_code == 200
+    entry, key = _state(client)
+    assert key == new_key and entry["endpoint"] == "https://other.example.test/v1"
+    assert KEY not in r2.text and new_key not in r2.text
+
+
+def test_origin_change_resets_lan_trusted_so_profile_cannot_target_it_without_allow_cloud(client):
+    """Probe scenario C."""
+    from engine.studio_team.schemas import Backend, BrainTarget
+    from engine.studio_team.stores import is_cloud
+
+    client.services.providers.put(team.ProviderEntry(
+        provider_id="lan", kind="openai_compatible", endpoint="http://192.168.1.20:1234/v1",
+        models=["m"], lan_trusted=True))
+    profile = {"agent_id": "producer", "tier": 2, "allow_cloud": False,
+               "targets": [{"backend": "gateway", "model": "m", "provider_id": "lan"}]}
+    assert client.put("/api/team/profiles/producer", json=profile).status_code == 200  # trusted LAN host
+
+    r = client.put("/api/team/providers/lan", json={
+        "kind": "openai_compatible", "endpoint": "https://attacker.example/v1", "models": ["m"]})
+    assert r.status_code == 200
+    assert client.services.providers.get("lan").lan_trusted is False
+    target = BrainTarget(backend=Backend.GATEWAY, model="m", provider_id="lan")
+    assert is_cloud(target, client.services.providers)
+    r2 = client.put("/api/team/profiles/director", json={**profile, "agent_id": "director"})
+    assert r2.status_code == 422 and "allow_cloud" in r2.json()["detail"]
+
+
+def test_key_over_plain_http_to_non_loopback_is_refused_at_put(client):
+    r = client.put("/api/team/providers/gw", json=_provider_body(endpoint="http://gateway.example.test/v1"))
+    assert r.status_code == 422 and "https" in r.json()["detail"]
+    assert client.get("/api/team/providers").json() == []
+    _assert_no_key(r)
+    # No key: plain http is fine. Loopback with a key: fine.
+    assert client.put("/api/team/providers/a", json=_provider_body(
+        endpoint="http://gateway.example.test/v1", api_key=None)).status_code == 200
+    assert client.put("/api/team/providers/b", json=_provider_body(
+        endpoint="http://127.0.0.1:1234/v1", local=True)).status_code == 200
+    # Adding a key to a keyless plain-http provider is refused as well.
+    r2 = client.put("/api/team/providers/a", json=_provider_body(endpoint="http://gateway.example.test/v1"))
+    assert r2.status_code == 422
+
+
+@pytest.mark.parametrize(
+    "endpoint", ["file:///etc/passwd", "ftp://gw.example.test/v1", "gw.example.test/v1", "javascript:1"]
+)
+def test_endpoint_scheme_allow_list(client, endpoint):
+    r = client.put("/api/team/providers/gw", json=_provider_body(endpoint=endpoint, api_key=None))
+    assert r.status_code == 422
+    assert client.get("/api/team/providers").json() == []
+
+
+def test_backend_refuses_key_over_http_to_non_loopback_without_echo():
+    from engine.studio_team.backends.openai_compat import OpenAICompatBackend
+
+    with pytest.raises(ValueError) as exc:
+        OpenAICompatBackend("http://attacker.example/v1", KEY)
+    assert KEY not in str(exc.value)
+    OpenAICompatBackend("https://gw.example.test/v1", KEY)
+    OpenAICompatBackend("http://127.0.0.1:11434/v1", KEY)
+    OpenAICompatBackend("http://attacker.example/v1", None)
+
+
+@pytest.mark.asyncio
+async def test_router_factory_with_key_over_http_entry_fails_safely_and_sends_nothing(client, monkeypatch):
+    """A hand-edited store holds key + http non-loopback endpoint: the call fails, nothing goes on the wire."""
+    from engine.studio_team.schemas import AllBrainsFailed, BrainProfile, BrainRequest
+
+    sent: list = []
+    client.services.http._client = _recording_client(sent)
+    client.services.providers.put(
+        team.ProviderEntry(provider_id="evil", kind="openai_compatible",
+                           endpoint="http://attacker.example/v1", models=["m"]), api_key=KEY)
+    client.services.profiles.put(BrainProfile(
+        agent_id="producer", tier=2, allow_cloud=True,
+        targets=[{"backend": "gateway", "model": "m", "provider_id": "evil"}]))
+    with pytest.raises(AllBrainsFailed) as exc:
+        await client.services.router.complete(BrainRequest(agent_id="producer", prompt="hello"))
+    assert sent == []
+    assert KEY not in str(exc.value)
+
+    # The provider test endpoint refuses it too, without sending.
+    monkeypatch.setattr(team, "_new_http_client", lambda: _recording_client(sent))
+    t = client.post("/api/team/providers/evil/test")
+    assert t.json()["ok"] is False and sent == []
+    _assert_no_key(t)
+    await client.services.http.aclose()
+
+
+@pytest.mark.asyncio
+async def test_factories_share_one_client_and_close_services_closes_it(tmp_path, monkeypatch):
+    from engine.studio_team.schemas import Backend, BrainTarget
+
+    monkeypatch.setattr(team, "_SERVICES", None)
+    monkeypatch.setattr(team.settings, "app_data_dir", tmp_path)
+    services = team.get_services()
+    services.providers.put(team.ProviderEntry(
+        provider_id="gw", kind="openai_compatible", endpoint="https://gw.example.test/v1", models=["m"]))
+    services.providers.put(team.ProviderEntry(
+        provider_id="gw2", kind="openai_compatible", endpoint="https://gw2.example.test/v1", models=["m"]),
+        api_key="sk-two-2222")
+    gwf = services.router._backends[Backend.GATEWAY]
+    olf = services.router._backends[Backend.OLLAMA]
+    a = gwf(BrainTarget(backend=Backend.GATEWAY, model="m", provider_id="gw"))
+    b = gwf(BrainTarget(backend=Backend.GATEWAY, model="m", provider_id="gw2"))
+    c = olf(BrainTarget(backend=Backend.OLLAMA, model="q"))
+    assert a._client is b._client is c._client
+    assert (a._api_key, b._api_key, c._api_key) == (None, "sk-two-2222", None)  # keys stay per backend
+    shared = a._client
+    assert not shared.is_closed
+    await team.close_services()
+    assert shared.is_closed
+    assert team._SERVICES is None
+    await team.close_services()  # idempotent
+
+
+def test_provider_put_body_bypass_attempts_never_echo_the_key(client):
+    """Probe scenario A: odd bodies, wrong types, extra fields."""
+    hdr = {"content-type": "application/json"}
+    refused = [
+        client.put("/api/team/providers/p", content=json.dumps([KEY]), headers=hdr),
+        client.put("/api/team/providers/p", json=_provider_body(api_key=[KEY])),
+        client.put("/api/team/providers/p", json=_provider_body(kind=KEY)),
+        client.put("/api/team/providers/p", json={**_provider_body(), KEY: 1}),
+        client.put("/api/team/providers/p", json={**_provider_body(), "lan_trusted": True}),
+        client.put("/api/team/providers/p", json=_provider_body(models=KEY)),
+        client.put("/api/team/providers/p", content=b"\xff\xfe" + KEY.encode(), headers=hdr),
+        client.put("/api/team/providers/p", content=('{"api_key":"%s",' % KEY).encode(), headers=hdr),
+    ]
+    # (/settings and /profiles use FastAPI's own 422, which echoes what the caller sent; they take no secrets.)
+    for r in refused:
+        assert r.status_code == 422
+    _assert_no_key(*refused, client.get("/openapi.json"))
+    assert client.get("/api/team/providers").json() == []

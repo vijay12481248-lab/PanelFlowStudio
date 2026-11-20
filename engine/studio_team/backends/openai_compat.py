@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 import httpx
 
 from engine.studio_team.json_extract import extract_json, strip_think
+from engine.studio_team.stores import _is_loopback_endpoint
 from engine.studio_team.schemas import (
     BrainError,
     BrainProfile,
@@ -75,6 +76,9 @@ class OpenAICompatBackend:
         if api_key is not None and (not isinstance(api_key, str) or not _KEY_OK.fullmatch(api_key or "x")):
             raise ValueError("api_key must be printable ASCII without whitespace")
         self._api_key = api_key or None
+        # A bearer key must not travel in clear text to another machine.
+        if self._api_key and urlparse(self._base_url).scheme != "https" and not _is_loopback_endpoint(self._base_url):
+            raise ValueError("an API key is only sent over https (or to this computer)")
         self._owns_client = client is None
         # Redirects are never followed (httpx default): a redirect would carry the bearer key elsewhere.
         self._client = client if client is not None else httpx.AsyncClient(timeout=None)
