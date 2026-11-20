@@ -1,10 +1,12 @@
 """Google Antigravity SDK backend (Gemini through ``google.antigravity``, v0.1.24, alpha).
 
 Discovery (Task 7 step 1, read from the installed package, no live call made):
-  * ``LocalAgentConfig`` is keyword-only. The relevant parameters are ``system_instructions: str``,
-    ``tools: list``, ``capabilities: CapabilitiesConfig``, ``model: str | ModelTarget``,
-    ``api_key: str`` (Gemini API key; otherwise the SDK falls back to the GEMINI_API_KEY environment
-    variable, which this backend never relies on), ``budget_config: BudgetConfig`` (``max_output_tokens``).
+  * ``LocalAgentConfig`` takes keyword arguments (and also swallows unknown ones in ``**kwargs``).
+    Used here: ``system_instructions``, ``tools``, ``capabilities``, ``policies``, ``mcp_servers``,
+    ``workspaces``, ``model``, ``api_key`` (Gemini API key; the SDK would otherwise read GEMINI_API_KEY),
+    ``vertex``, ``budget_config``. ``CapabilitiesConfig`` fields used: ``enabled_tools``, ``enable_subagents``.
+    NOTE: ``CapabilitiesConfig`` silently ignores unknown kwargs (file_reads, file_writes, command_execution,
+    subagents, mcp are NOT fields in 0.1.24); a test compares every kwarg to the declared model fields.
   * ``async with ag.Agent(config) as agent`` starts the compiled Go harness; ``await agent.chat(prompt)``
     returns a ``ChatResponse``; ``await response.text()`` drains the stream into the text.
   * Token usage: ``response.usage_metadata`` is ``UsageMetadata | None`` with ``prompt_token_count``,
@@ -13,6 +15,13 @@ Discovery (Task 7 step 1, read from the installed package, no live call made):
   * ``response.stop_reason`` is a ``StopReason``; MAX_OUTPUT_TOKENS_EXCEEDED means the reply was cut off.
   * Not verified: a real call (no Gemini key exists yet). The live test is skipped without the secret.
 
+A brain call must never touch the machine. Exactly what is configured (see ``_build_config``):
+  * ``CapabilitiesConfig(enabled_tools=[], enable_subagents=False)``: no builtin tool is exposed to the model;
+  * ``policies=[policy.deny_all()]``: every tool call would be denied anyway (defence in depth);
+  * ``mcp_servers=[]``, ``tools=[]``, and no subagents, hooks or triggers;
+  * ``workspaces=[<fresh empty temp dir>]`` created per call and removed afterwards (never the cwd);
+  * ``vertex=False``: GOOGLE_GENAI_USE_VERTEXAI / GOOGLE_GENAI_USE_ENTERPRISE cannot flip the backend.
+
 Error messages raised from here are sanitized by construction: only an exception class name, never the
 key, prompt, system text or response. Every BrainError is raised OUTSIDE any except block so ``__cause__``
 and ``__context__`` stay None.
@@ -20,6 +29,8 @@ and ``__context__`` stay None.
 from __future__ import annotations
 
 import asyncio
+import shutil
+import tempfile
 import time
 from decimal import Decimal
 from typing import Any, AsyncContextManager, Callable, Optional
@@ -45,24 +56,35 @@ def _default_agent_factory(config: Any) -> AsyncContextManager:
     return ag.Agent(config)
 
 
-def _build_config(api_key: str, model: str, system: str, max_tokens: int) -> Any:
+def _config_kwargs(
+    api_key: str, model: str, system: str, max_tokens: int, workspace: str
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Keyword arguments for ``CapabilitiesConfig`` and ``LocalAgentConfig``. Tests check every name against the
+    declared model fields, because the SDK ignores unknown ones silently."""
+    import google.antigravity as ag
+    from google.antigravity.hooks import policy
+
+    caps_kwargs: dict[str, Any] = {"enabled_tools": [], "enable_subagents": False}
+    config_kwargs: dict[str, Any] = {
+        "system_instructions": system,
+        "capabilities": ag.types.CapabilitiesConfig(**caps_kwargs),
+        "tools": [],
+        "policies": [policy.deny_all()],
+        "mcp_servers": [],
+        "workspaces": [workspace],
+        "model": model,
+        "api_key": api_key,
+        "vertex": False,
+        "budget_config": ag.types.BudgetConfig(max_output_tokens=max_tokens),
+    }
+    return caps_kwargs, config_kwargs
+
+
+def _build_config(api_key: str, model: str, system: str, max_tokens: int, workspace: str) -> Any:
     import google.antigravity as ag
 
-    return ag.LocalAgentConfig(
-        system_instructions=system,
-        tools=[],
-        # A brain call is pure text: no files, no commands, no sub-agents, no MCP.
-        capabilities=ag.types.CapabilitiesConfig(
-            file_reads=False,
-            file_writes=False,
-            command_execution=False,
-            subagents=False,
-            mcp=False,
-        ),
-        model=model,
-        api_key=api_key,
-        budget_config=ag.types.BudgetConfig(max_output_tokens=max_tokens),
-    )
+    _, config_kwargs = _config_kwargs(api_key, model, system, max_tokens, workspace)
+    return ag.LocalAgentConfig(**config_kwargs)
 
 
 class SdkBackend:
@@ -109,13 +131,19 @@ class SdkBackend:
         timeout = float(req.timeout_seconds)
         started = time.monotonic()
         outcome: Optional[tuple[str, Any, Any]] = None
+        workspace: Optional[str] = None
         try:
-            config = _build_config(key, target.model, req.system or "", profile.max_tokens)
+            # A fresh empty directory per call: the harness is never pointed at the repo or the cwd.
+            workspace = tempfile.mkdtemp(prefix="panelflow-brain-")
+            config = _build_config(key, target.model, req.system or "", profile.max_tokens, workspace)
             outcome = await asyncio.wait_for(self._run(config, req.prompt), timeout=timeout)
         except asyncio.TimeoutError:
             failure = f"request timed out after {req.timeout_seconds}s (TimeoutError)"
         except Exception as exc:  # noqa: BLE001 - class name only, the SDK may echo prompt or key
             failure = f"SDK call failed ({type(exc).__name__})"
+        finally:
+            if workspace is not None:
+                shutil.rmtree(workspace, ignore_errors=True)
         if failure is not None or outcome is None:
             raise BrainError(failure or "SDK call failed")
         latency_ms = int((time.monotonic() - started) * 1000)

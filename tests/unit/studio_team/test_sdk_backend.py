@@ -141,6 +141,7 @@ async def test_returns_text_and_marks_backend_sdk():
     assert config.api_key == KEY
     assert config.system_instructions == SYSTEM
     assert config.tools == []
+    assert config.budget_config.max_output_tokens == 321
     assert any(m.name == "gemini-test-model" for m in config.models)
 
 
@@ -226,6 +227,114 @@ async def test_timeout_bounds_a_hang():
 
 def test_repr_hides_secrets():
     assert KEY not in repr(_backend(FakeAgent(FakeResponse("x"))))
+
+
+# --- the config that reaches the SDK: a brain call must never be able to touch the machine -------------------
+
+def _real_config(tmp_path, **kw):
+    from engine.studio_team.backends.sdk import _build_config
+
+    args = dict(api_key="fake-key", model="gemini-test-model", system=SYSTEM, max_tokens=321, workspace=str(tmp_path))
+    args.update(kw)
+    return _build_config(args["api_key"], args["model"], args["system"], args["max_tokens"], args["workspace"])
+
+
+def test_real_config_exposes_no_tools(tmp_path):
+    from google.antigravity.connections.connection import resolve_active_tools
+
+    config = _real_config(tmp_path)
+    assert resolve_active_tools(config.capabilities) == set()
+    assert config.capabilities.enable_subagents is False
+    assert config.tools == []
+
+
+def test_real_config_has_no_mcp_subagents_hooks_triggers_and_denies_all(tmp_path):
+    config = _real_config(tmp_path)
+    assert not config.mcp_servers
+    assert not config.subagents
+    assert not config.hooks
+    assert not config.triggers
+    assert [(p.tool, p.decision.name, p.name) for p in config.policies] == [("*", "DENY", "deny_all")]
+
+
+def test_real_config_workspace_is_the_given_empty_dir_never_cwd(tmp_path):
+    config = _real_config(tmp_path)
+    assert [os.path.realpath(w) for w in config.workspaces] == [os.path.realpath(tmp_path)]
+    assert os.path.realpath(config.workspaces[0]) != os.path.realpath(os.getcwd())
+    assert os.listdir(config.workspaces[0]) == []
+
+
+def test_real_config_budget_key_prompt_model(tmp_path):
+    config = _real_config(tmp_path, max_tokens=777)
+    assert config.budget_config.max_output_tokens == 777
+    assert config.api_key == "fake-key"
+    assert config.system_instructions == SYSTEM
+    assert any(m.name == "gemini-test-model" for m in config.models)
+    assert config.vertex is False
+
+
+@pytest.mark.parametrize("flag", ["GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_ENTERPRISE"])
+def test_environment_cannot_flip_to_vertex(tmp_path, monkeypatch, flag):
+    monkeypatch.setenv(flag, "true")
+    assert _real_config(tmp_path).vertex is False
+
+
+def test_every_kwarg_is_a_declared_field(tmp_path):
+    """The SDK silently ignores unknown kwargs; a typo must fail here instead of becoming a no-op."""
+    import inspect
+
+    import google.antigravity as ag
+    from engine.studio_team.backends.sdk import _config_kwargs
+
+    caps_kwargs, config_kwargs = _config_kwargs("fake-key", "m", "s", 5, str(tmp_path))
+    assert caps_kwargs and config_kwargs
+    assert not set(caps_kwargs) - set(ag.types.CapabilitiesConfig.model_fields)
+    declared = set(ag.LocalAgentConfig.model_fields)
+    explicit = {
+        n for n, p in inspect.signature(ag.LocalAgentConfig).parameters.items() if p.kind is not p.VAR_KEYWORD
+    }
+    assert not set(config_kwargs) - declared
+    assert not set(config_kwargs) - explicit
+    # and the guard itself works: a made-up name is caught
+    assert "file_reads" not in ag.types.CapabilitiesConfig.model_fields
+
+
+def test_agent_construction_starts_nothing(tmp_path):
+    """Agent.__init__ (read in agent.py) only deep-copies the config and creates an AsyncExitStack: no process,
+    no network. Constructing it without entering it must work and leave it unstarted."""
+    import google.antigravity as ag
+
+    agent = ag.Agent(_real_config(tmp_path))
+    assert agent._strategy is None and agent._conversation is None
+
+
+@pytest.mark.asyncio
+async def test_complete_uses_a_fresh_empty_workspace_and_removes_it():
+    seen = {}
+
+    def make(config):
+        ws = config.workspaces[0]
+        seen["ws"] = ws
+        seen["empty"] = os.path.isdir(ws) and os.listdir(ws) == []
+        seen["cwd"] = os.path.realpath(ws) == os.path.realpath(os.getcwd())
+        return FakeAgent(FakeResponse("ok"))
+
+    await SdkBackend(FakeSecrets({"provider:gemini": KEY}), agent_factory=make).complete(TARGET, PROFILE, _req())
+    assert seen["empty"] is True and seen["cwd"] is False
+    assert not os.path.exists(seen["ws"])
+
+
+@pytest.mark.asyncio
+async def test_workspace_removed_after_failure_too():
+    seen = {}
+
+    def make(config):
+        seen["ws"] = config.workspaces[0]
+        return FakeAgent(chat_error=ValueError("x"))
+
+    with pytest.raises(BrainError):
+        await SdkBackend(FakeSecrets({"provider:gemini": KEY}), agent_factory=make).complete(TARGET, PROFILE, _req())
+    assert not os.path.exists(seen["ws"])
 
 
 def _live_store():
