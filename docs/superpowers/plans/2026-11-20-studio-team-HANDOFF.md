@@ -8,7 +8,7 @@ Roadmap: `2026-11-20-studio-team-00-roadmap.md`. Owner guide for the brain layer
 - Plan B (brain layer) tasks 1-5, 7-10 plus the final-review fix wave: `engine/studio_team/` (profiles, providers, DPAPI key store, ledger, router, Ollama/gateway and SDK backends), `/api/team/*` settings API, `tools/studio_team/brain_smoke.py` (9/9 roles OK on real Ollama, isolated by default). 270 tests pass, 1 skipped (live Gemini).
 
 ## Parked / waiting on the owner
-- Plan B Task 6 (`agy` backend): needs the owner's go-ahead (one tiny real prompt through the Antigravity subscription; Google's terms for wrapping `agy` are disputed). Must check `TeamSettings.agy_enabled`, pass the prompt as one argv element, refuse prompts over 20,000 chars, never read login tokens.
+- Plan B Task 6 (`agy` backend): DONE 2026-11-20 after the owner's go-ahead (commit 3f60386). Ships OFF (`agy_enabled`); each call runs in an empty temp folder, plan mode, sandbox. Measured on agy 1.5.10: about 16,000 input tokens of subscription quota per tiny call, 13-42 s; a real call through the backend returned the schema answer. The owner must still read Google's terms before turning it on (`PUT /api/team/settings`).
 - `google-antigravity` is not declared in pyproject/uv.lock: pin `==0.1.24` (needs a lock update) before the first real SDK use.
 - Gemini API key for the SDK backend (owner creates it; set it with `PUT /api/team/sdk-key`).
 - Merge of `studio-team` into main is the owner's call.
