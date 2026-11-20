@@ -115,8 +115,8 @@ def workflow_entries(root: Path, sources: Sources) -> List[AtlasEntry]:
         if not have["licence"]:
             lines.append("Licence: not recorded in the repo; treat as unchecked for monetised use.")
         licence = " ".join(have["licence"]) or "not recorded (unchecked)"
-        calls = [f"ArtEngine.run(workflow_id='{wid}')  [engine/comfyui/art.py]"] if purpose in IMAGE_PURPOSES else [
-            f"workflow_id='{wid}' through the workflow registry (film.make_clips / animate.animate_beats use ArtEngine.run)"
+        calls = [f"workflow id '{wid}' from the registry, patched and submitted by ArtEngine.run(workflow)  [engine/comfyui/art.py]"] if purpose in IMAGE_PURPOSES else [
+            f"workflow id '{wid}' from the registry (film.make_clips / animate.animate_beats submit it through ArtEngine.run)"
         ]
         out.append(
             AtlasEntry(

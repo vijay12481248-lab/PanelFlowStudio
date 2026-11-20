@@ -1,0 +1,25 @@
+---
+id: guide-video-route
+title: Which video route - animate a still, talking shot, action, long continuity
+roles: animator, director
+tags: video animate still picture image-to-video i2va fl2va h3 fastvideo clip chain long continuity talking dialogue voice walking camera static wan
+verified: 2026-11-20
+calls: workflow id fastvideo_h3_film_free (still, no speech); workflow id fastvideo_h3_film_voice (spoken shot); workflow id fastvideo_h3_film_fl2va (between two pictures); workflow ids herrgott_h3_chain_start / herrgott_h3_chain_continue / herrgott_h3_chain_stitch (long take); engine.original.clip_eval.evaluate (judge a clip)
+---
+Decision: a single still that should move -> I2VA (first frame plus text), one clip = one shot, one action, 3-5 s, Static Shot camera. A spoken shot -> I2VA with the anchored voice. Walking, counting or several shots -> the storyboard route (FL2VA between checked pictures). One take longer than one clip -> the Herrgott chain, with pictures of the same shot size. Wan 2.1 and Wan Animate 2 are registered but nothing is measured for them.
+
+- I2VA (first frame plus text) works locally with `fastvideo_h3_i2v`, `fastvideo_h3_film_free` and `fastvideo_h3_film_voice`; FL2VA and L2VA (last frame) work too, and the last frame is landed (gray diff about 3 of 255). [src: .claude/skills/minimax-h3-video-production/SKILL.md | `fastvideo_h3_film_fl2va` / `_l2va`] [src: .claude/skills/minimax-h3-video-production/SKILL.md | the last frame is landed (gray diff ~3 of 255)]
+- Plan one shot per clip: one action, 3-5 s, a first frame that already shows the look. [src: .claude/skills/minimax-h3-video-production/SKILL.md | one clip = one shot, one action, 3-5 s]
+- Camera sentence defaults to Static Shot. The push-in sentence causes the zoom: 6 of 6 shots went from +6% to +164% zoom to between -1.3% and +2.5% once it was removed. [src: .claude/skills/minimax-h3-video-production/SKILL.md | Camera sentence defaults to **Static Shot**] [src: docs/H3_CLIP_EVAL.md | The push-in sentence causes the zoom.]
+- Walking, counts or several shots: `python tools/produce_video.py "<brief>" <slug> --storyboard`: pictures are drawn and checked first, then FL2VA animates between them. [src: .claude/skills/minimax-h3-video-production/SKILL.md | pictures are drawn and checked first, then FL2VA animates between them]
+- Spoken shot: the anchored voice (Kokoro voice per character) is the default for spoken shots; native voice works but the voice varies by shot. [src: .claude/skills/minimax-h3-video-production/references/audio-and-dialogue.md | (default for spoken shots)] [src: .claude/skills/minimax-h3-video-production/references/audio-and-dialogue.md | voice varies by shot]
+- Long continuity: a longer take is a chain of clips whose joins carry motion and sound (`engine/original/chain.py`, `chain.run_chain`). [src: docs/H3_LONG_VIDEO.md | A longer take is a chain of clips whose joins carry motion and sound]
+- Chain measured on Dawn Gate (RTX 5060 Ti, one seed each): 466 s for 2 clips + stitch (about 210 s per clip, model load included), the stitched file 7.3 s with audio. [src: docs/H3_LONG_VIDEO.md | 466 s for 2 clips + stitch]
+- Chain limit: a change of shot size between neighbouring pictures produces a cut or morph inside the clip, so choose pictures with the same framing. [src: docs/H3_LONG_VIDEO.md | A change of shot size between neighbouring pictures produces a cut or morph inside the clip]
+- Chain gaps: not wired into JobManager, the MCP tools or the desktop UI yet (call `run_chain` from Python), and there is no resume. [src: docs/H3_LONG_VIDEO.md | Not wired into `JobManager`, the MCP tools or the desktop UI yet]
+- Context Loop (ethanfel) is installed but not used: without a picture to land on it drifted. [src: docs/H3_LONG_VIDEO.md | Context Loop (ethanfel) is installed but not used: without a picture to land on it drifted.]
+- Never call a clip good or fixed from the prompt or from a VLM alone: run `engine.original.clip_eval.evaluate`, look at the contact sheet. [src: .claude/skills/minimax-h3-video-production/SKILL.md | Never call a clip good or fixed from the prompt or from a VLM alone.]
+- One lever per retry: the same frame, prompt, seed and workflow gives a bit-identical clip. [src: .claude/skills/minimax-h3-video-production/SKILL.md | Same frame + prompt + seed + workflow gives a bit-identical clip]
+- Measured fix: `simplify_action` removed colour drift on one clip (drift 0.60 -> 0.13), but another clip's colour/outfit drift was NOT fixed by a retry. [src: docs/H3_CLIP_EVAL.md | `simplify_action` kept (drift 0.60 -> 0.13)] [src: docs/H3_CLIP_EVAL.md | colour/outfit drift NOT fixed]
+- GPU: ComfyUI plus Ollama use about 13-15 GB of the 16 GB; check the ComfyUI queue is empty first. [src: .claude/skills/minimax-h3-video-production/SKILL.md | ComfyUI + Ollama use ~13-15 GB of 16 GB]
+- Wan 2.1 (`wan21_14b_i2v`) and Wan Animate 2 (`wan_animate_2`) are in the workflow registry. Not measured: no clip, timing or quality result for either is written in the repo docs, and their licences are not recorded. [src: engine/comfyui/workflow_registry.json | "id": "wan_animate_2"]
