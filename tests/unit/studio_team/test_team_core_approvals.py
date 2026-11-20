@@ -163,3 +163,26 @@ def test_two_concurrent_deciders_only_one_wins(store):
     [t.join() for t in threads]
     assert sorted(results).count("lost") == 1
     assert store.get(aid)["state"] in ("approved", "rejected")
+
+
+@pytest.mark.parametrize("client", ["Producer", "DIRECTOR", "image-artist", "Image.Artist", "compliance-publisher",
+                                    "engineer2", "quality_reviewer_x", "Voice_Audio", "mcp-crew", "agent7"])
+def test_agent_looking_client_names_in_any_spelling_are_refused(store, client):
+    aid = _submit(store)
+    with pytest.raises(AgentCannotApprove):
+        store.decide(aid, "approved", source=f"mcp:{client}")
+    assert store.get(aid)["state"] == "pending"
+
+
+def test_real_client_names_still_work(store):
+    for client in ("claude-code", "antigravity", "claude.desktop"):
+        aid = _submit(store)
+        assert store.decide(aid, "approved", source=f"mcp:{client}")["decision_source"] == f"mcp:{client}"
+
+
+def test_owner_statement_needs_real_words(store):
+    pub = _submit(store, "public_publish")
+    for bad in (".", "ok", "yes", "123456789"):
+        with pytest.raises(OwnerStatementRequired):
+            store.decide(pub, "approved", source="desktop", owner_statement=bad)
+    assert store.decide(pub, "approved", source="desktop", owner_statement="Yes, go ahead")["state"] == "approved"

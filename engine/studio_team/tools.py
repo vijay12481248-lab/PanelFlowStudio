@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import re
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, List, Optional
@@ -17,7 +18,12 @@ from .bus import MessageBus
 from .defaults import ROLE_IDS
 
 NAME_RE = re.compile(r"[a-z][a-z0-9_]{1,40}")
-FORBIDDEN_NAME_PARTS = ("approve", "decide", "reject", "approval", "grant", "authorize", "authorise")
+FORBIDDEN_NAME_PARTS = (
+    "approve", "decide", "reject", "approval", "grant", "authorize", "authorise", "confirm", "accept",
+    "signoff", "sign_off", "resolve", "set_state", "sanction", "override",
+)
+# An engine tool may never point at an approval / inbox route, whatever the tool is called.
+FORBIDDEN_PATH_RE = re.compile(r"approv|decid|reject|inbox|sign_?off|sanction", re.IGNORECASE)
 MAX_STRING_CHARS = 4000
 MAX_DEPTH = 4
 
@@ -50,6 +56,7 @@ class ToolSpec:
     func: Callable[..., Any]  # func(ctx: ToolContext, **args); sync or async
     rights_gated_output: bool = False  # output may hold rights-gated material: later model calls are rights-gated
     max_result_chars: int = 3000
+    endpoint: Optional[str] = None  # set by engine_tool: the one engine path this tool calls
 
 
 # ----- argument validation (small on purpose: no extra dependency) -----
@@ -69,8 +76,8 @@ def _check(value: Any, schema: dict, path: str, depth: int) -> None:
         if not isinstance(value, int) or isinstance(value, bool):
             raise ToolArgError(f"{path}: must be an integer")
     elif kind == "number":
-        if not isinstance(value, (int, float)) or isinstance(value, bool):
-            raise ToolArgError(f"{path}: must be a number")
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value):
+            raise ToolArgError(f"{path}: must be a finite number")
     elif kind == "boolean":
         if not isinstance(value, bool):
             raise ToolArgError(f"{path}: must be true or false")
@@ -117,10 +124,11 @@ def validate_args(schema: dict, args: Any) -> dict:
 
 def cap_result(value: Any, max_chars: int) -> str:
     """JSON text of a tool result, cut to ``max_chars`` with a marker so the model knows it was cut."""
+    # Always JSON text (strings are quoted and newlines escaped), so a tool result cannot fake lines of the transcript.
     try:
-        text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+        text = json.dumps(value, ensure_ascii=False, default=str)
     except (TypeError, ValueError):
-        text = str(value)
+        text = json.dumps(str(value), ensure_ascii=False)
     if len(text) <= max_chars:
         return text
     marker = f"...[cut, {len(text) - max_chars} more characters]"
@@ -141,6 +149,8 @@ class ToolRegistry:
             raise ValueError(f"tool name {spec.name!r} must be lowercase ASCII letters, digits and underscores")
         if spec.name in self._tools:
             raise ValueError(f"tool {spec.name!r} is already registered")
+        if spec.endpoint is not None and FORBIDDEN_PATH_RE.search(spec.endpoint):
+            raise ForbiddenTool(f"tool {spec.name!r}: approval or inbox endpoints may not be given to agents")
         if spec.params.get("type") != "object":
             raise ValueError("tool params must be an object schema")
         self._tools[spec.name] = spec
@@ -189,6 +199,8 @@ def engine_tool(
         raise ValueError("engine tools support GET and POST only")
     if not path.startswith("/api/"):
         raise ValueError("engine tool paths must start with /api/")
+    if FORBIDDEN_PATH_RE.search(path):
+        raise ForbiddenTool(f"tool {name!r}: approval or inbox endpoints may not be given to agents")
     holes = re.findall(r"\{(\w+)\}", path)
 
     async def call(ctx: ToolContext, **args: Any) -> Any:
@@ -205,7 +217,7 @@ def engine_tool(
             return await client.get(endpoint)
         return await client.post(endpoint, rest)
 
-    return ToolSpec(name, description, params, call, rights_gated_output, max_result_chars)
+    return ToolSpec(name, description, params, call, rights_gated_output, max_result_chars, endpoint=path)
 
 
 # ----- default tools -----

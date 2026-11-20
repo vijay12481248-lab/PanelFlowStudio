@@ -25,7 +25,7 @@ from .approvals import ApprovalStore
 from .bus import MessageBus
 from .schemas import BrainRequest
 from .tools import cap_result
-from .workorders import StageContext
+from .workorders import CATEGORIES, StageContext, StageError, WorkOrderStore, safe_error  # noqa: F401 (StageError re-exported)
 
 log = logging.getLogger("panelflow.studio_team.ladder")
 
@@ -48,14 +48,6 @@ INBOX_KIND_BY_CATEGORY = {
     "budget": "spend_over_budget",
     "generic": "stuck_stage",
 }
-
-
-class StageError(Exception):
-    """A stage handler may raise this to say what kind of failure it is (``category`` picks the inbox item kind)."""
-
-    def __init__(self, message: str, category: str = "generic"):
-        super().__init__(message)
-        self.category = category if category in INBOX_KIND_BY_CATEGORY else "generic"
 
 
 @dataclass
@@ -89,13 +81,15 @@ Execute = Callable[[dict], Awaitable[Any]]
 
 
 class EscalationLadder:
-    def __init__(self, hooks: Dict[Rung, Hook], bus: MessageBus, approvals: ApprovalStore) -> None:
+    def __init__(self, hooks: Dict[Rung, Hook], bus: MessageBus, approvals: ApprovalStore,
+                 store: Optional[WorkOrderStore] = None) -> None:
         for rung in hooks:
             if rung not in HOOK_RUNGS:
                 raise ValueError(f"{rung!r} is not a rung with a hook")
         self._hooks = dict(hooks)
         self._bus = bus
         self._approvals = approvals
+        self._store = store or WorkOrderStore()
         self._t3_used: Set[Tuple[str, str]] = set()  # (work order, stage): one consult only
 
     def _note(self, ctx: StageContext, rung: Rung, action: str, reason: str, ok: Optional[bool], attempt: int) -> None:
@@ -132,10 +126,11 @@ class EscalationLadder:
                 continue
             if rung == Rung.T3_CONSULT:
                 token = (ctx.work_order_id, ctx.stage_key)
-                if token in self._t3_used:
+                if token in self._t3_used or self._store.t3_used(*token):
                     self._note(ctx, rung, "skipped", "the one frontier consult for this stage was already used", None, attempts)
                     continue
                 self._t3_used.add(token)
+                self._store.mark_t3(*token)  # survives a re-run or a restart
             try:
                 offer = hook(failure, ctx)
                 if inspect.isawaitable(offer):
@@ -155,7 +150,7 @@ class EscalationLadder:
             try:
                 result = await execute(settings)
             except Exception as exc:  # noqa: BLE001 - a failed retry is the normal case, not an error here
-                failure.error = f"{type(exc).__name__}: {str(exc)[:200]}"
+                failure.error = safe_error(exc)
                 failure.settings = settings
                 self._note(ctx, rung, "retry failed", failure.error, False, attempts)
                 continue
@@ -163,6 +158,12 @@ class EscalationLadder:
             return LadderOutcome(ok=True, result=result, rung=rung.value, attempts=attempts)
 
         kind = INBOX_KIND_BY_CATEGORY[failure.category]
+        existing = [i for i in self._approvals.list(state="pending", kind=kind, channel_id=ctx.channel_id)
+                    if i["work_order_id"] == ctx.work_order_id and (i["payload"] or {}).get("stage") == ctx.stage_key]
+        if existing:  # a re-run of a stuck order must not file a second card for the same stage
+            approval_id = existing[0]["id"]
+            self._note(ctx, Rung.INBOX, "inbox item reused", f"approval item {approval_id} ({kind}) is still pending", None, attempts)
+            return LadderOutcome(ok=False, rung=Rung.INBOX.value, attempts=attempts, approval_id=approval_id)
         approval_id = self._approvals.submit(
             kind=kind, channel_id=ctx.channel_id, work_order_id=ctx.work_order_id, requested_by="producer",
             title=f"Stage {ctx.stage_key} is stuck",

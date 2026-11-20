@@ -34,6 +34,32 @@ log = logging.getLogger("panelflow.studio_team.workorders")
 JOB_TYPE = "STUDIO_WORK_ORDER"
 
 
+CATEGORIES = ("generic", "engine_defect", "licence", "budget")
+
+
+class StageError(Exception):
+    """A stage handler may raise this to say what kind of failure it is. Its message is written on purpose by the
+    handler and is the ONLY handler error text that is stored, shown on an inbox card or sent to a model."""
+
+    def __init__(self, message: str, category: str = "generic"):
+        super().__init__(message)
+        self.category = category if category in CATEGORIES else "generic"
+
+
+def safe_error(exc: BaseException) -> str:
+    """Error text that may be stored: the class name, plus the message only for a deliberate ``StageError``.
+    Any other exception's text can hold SQL, parameters, paths, prompts or tool output."""
+    if isinstance(exc, StageError):
+        return f"StageError: {str(exc)[:200]}"
+    return type(exc).__name__
+
+
+class WorkOrderStopped(RuntimeError):
+    """The work order did not finish (failed, or waiting for the manager). Not retried automatically."""
+
+    retryable = False  # the job manager then shows "Job stopped for review" instead of a success
+
+
 class UnknownTemplate(ValueError):
     pass
 
@@ -258,6 +284,23 @@ class WorkOrderStore:
 
         run_in_session(write, write=True)
 
+    def t3_used(self, wo_id: str, key: str) -> bool:
+        def read(session) -> bool:
+            row = session.execute(select(StudioStageRecord).where(
+                StudioStageRecord.work_order_id == wo_id, StudioStageRecord.stage_key == key)).scalar_one_or_none()
+            return bool(row and row.t3_consulted)
+
+        return run_in_session(read)
+
+    def mark_t3(self, wo_id: str, key: str) -> None:
+        def write(session) -> None:
+            row = session.execute(select(StudioStageRecord).where(
+                StudioStageRecord.work_order_id == wo_id, StudioStageRecord.stage_key == key)).scalar_one_or_none()
+            if row is not None:
+                row.t3_consulted = True
+
+        run_in_session(write, write=True)
+
     def reset_unfinished(self, wo_id: str) -> int:
         """A crash can leave a stage 'running', and a re-run (job retry, manager's redo) retries a 'failed' one:
         both go back to 'pending'. Stages already 'done' are never touched."""
@@ -353,7 +396,7 @@ async def run_work_order(
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - class name + short text of OUR handler's error
-                failure = f"{type(exc).__name__}: {str(exc)[:200]}"
+                failure = safe_error(exc)
                 category = getattr(exc, "category", "generic")
             if not ok and ladder is not None:
                 outcome = await ladder.run_stage(ctx, execute, error=failure or "", category=category)
@@ -388,9 +431,19 @@ def build_work_order_operation(project_id: str, payload: dict):
         raise ValueError("Persisted work order job input is missing work_order_id")
 
     def operation(db, progress, is_cancelled):
-        return asyncio.run(run_work_order(
-            work_order_id, handlers=STAGE_HANDLERS, bus=MessageBus(), is_cancelled=is_cancelled, progress=progress,
+        from .approvals import ApprovalStore  # noqa: PLC0415 - ladder.py imports this module
+        from .ladder import EscalationLadder  # noqa: PLC0415
+
+        bus = MessageBus()
+        # No rung hooks yet (Plan F supplies the Atlas recipes, peer asks and re-plan): a failing stage still climbs
+        # the ladder, which logs every rung as skipped and ends in an inbox item instead of a silent failure.
+        ladder = EscalationLadder({}, bus, ApprovalStore())
+        out = asyncio.run(run_work_order(
+            work_order_id, handlers=STAGE_HANDLERS, ladder=ladder, bus=bus, is_cancelled=is_cancelled, progress=progress,
         ))
+        if out["status"] != "done":
+            raise WorkOrderStopped(f"work order {work_order_id} is {out['status']}; see the inbox")
+        return out
 
     return operation
 
@@ -402,6 +455,8 @@ def enqueue_work_order(db, work_order_id: str, *, enqueue: Optional[Callable] = 
 
     store = WorkOrderStore()
     wo = store.get(work_order_id)
+    if wo["status"] == "running" or (wo["status"] == "planned" and wo["job_id"]):
+        raise ValueError(f"work order {work_order_id} is already queued or running")
     tpl = TEMPLATES[wo["template"]]
     project = project_service.create_project(
         db, f"Studio Team {wo['template']} {work_order_id}", "LOCAL_FOLDER", tpl.rights_status,

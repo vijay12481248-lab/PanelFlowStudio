@@ -39,6 +39,7 @@ _SOURCE = re.compile(r"(desktop|mcp:([A-Za-z0-9._-]{1,40}))")
 _AGENT_LOOKING = re.compile(r"(agent|crew|runtime|system|bot)", re.IGNORECASE)
 MAX_PAYLOAD_CHARS = 20000
 MAX_STATEMENT_CHARS = 2000
+MIN_STATEMENT_CHARS = 10  # "." is not the owner's words; a real limit is that the deciding client writes the text
 
 
 class ApprovalError(Exception):
@@ -97,8 +98,10 @@ def _check_source(source: str) -> str:
     if match is None:
         raise AgentCannotApprove("a decision must come from the desktop app or from an outside MCP client (mcp:<client>)")
     client = match.group(2)
-    if client is not None and (client in ROLE_IDS or _AGENT_LOOKING.search(client)):
-        raise AgentCannotApprove("that MCP client name looks like a crew agent")
+    if client is not None:
+        norm = client.lower().replace("-", "_").replace(".", "_")
+        if _AGENT_LOOKING.search(norm) or any(norm == r or norm.startswith(r) for r in ROLE_IDS):
+            raise AgentCannotApprove("that MCP client name looks like a crew agent")
     return source
 
 
@@ -211,9 +214,9 @@ class ApprovalStore:
             needs_words = (row.kind == "public_publish" and decision == "approved") or (
                 row.kind == "made_for_kids" and decision in ("approved", "rejected")
             )
-            if needs_words and not statement:
+            if needs_words and len(statement) < MIN_STATEMENT_CHARS:
                 raise OwnerStatementRequired(
-                    f"{row.kind} needs the owner's own words in owner_statement for this decision"
+                    f"{row.kind} needs the owner's own words (at least {MIN_STATEMENT_CHARS} characters) in owner_statement"
                 )
             # Atomic: only a still-pending row changes (two clients deciding at once: one wins).
             result = session.execute(

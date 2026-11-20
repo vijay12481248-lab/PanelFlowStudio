@@ -277,3 +277,44 @@ def test_work_order_stage_context_is_rights_gated_for_third_party_templates(env,
     asyncio.run(run_work_order(wo2, handlers={"noop": handler}, store=store))
     assert set(seen) == {True}
     assert "UNKNOWN" not in workorders.NOT_RIGHTS_GATED
+
+
+def test_t3_consult_is_remembered_across_ladder_instances_and_restarts(env):
+    bus, approvals = env
+    store = WorkOrderStore()
+    wo = store.create(_plan())
+    calls = []
+    hooks = {Rung.T3_CONSULT: lambda f, c: calls.append(1) or Offer({"x": 1}, "t3")}
+    ctx = _ctx(work_order_id=wo, stage_key="pictures")
+    run(EscalationLadder(hooks, bus, approvals), ctx, Exec(ok_when=lambda s: False))
+    run(EscalationLadder(hooks, bus, approvals), ctx, Exec(ok_when=lambda s: False))  # a fresh ladder = a restart
+    assert len(calls) == 1 and store.t3_used(wo, "pictures")
+
+
+def test_rerun_of_a_stuck_stage_reuses_the_pending_inbox_item(env):
+    bus, approvals = env
+    ladder = EscalationLadder({}, bus, approvals)
+    first = run(ladder, _ctx(), Exec())
+    second = run(ladder, _ctx(), Exec())
+    assert first.approval_id == second.approval_id and len(approvals.list(state="pending")) == 1
+    other = run(ladder, _ctx(stage_key="music"), Exec())
+    assert other.approval_id != first.approval_id
+    approvals.decide(first.approval_id, "redo", source="desktop")
+    third = run(ladder, _ctx(), Exec())  # the manager answered: a new stuck card is allowed
+    assert third.approval_id != first.approval_id
+
+
+def test_stage_error_text_is_stored_only_when_the_handler_wrote_it(env):
+    bus, approvals = env
+    store = WorkOrderStore()
+    wo = store.create(_plan())
+
+    def handler(ctx):
+        if ctx.stage_key == "concept":
+            raise RuntimeError("SELECT secret FROM prompts WHERE text=PROMPT-TEXT")
+        return {}
+
+    asyncio.run(run_work_order(wo, handlers={"noop": handler}, ladder=EscalationLadder({}, bus, approvals), bus=bus, store=store))
+    everything = str(bus.read_all("system")) + str(approvals.list()) + str(store.stages(wo))
+    assert "PROMPT-TEXT" not in everything and "secret" not in everything
+    assert {s["key"]: s for s in store.stages(wo)}["concept"]["error"] == "RuntimeError"

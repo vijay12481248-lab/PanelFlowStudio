@@ -63,7 +63,9 @@ def test_nested_depth_is_limited():
 def test_cap_result_truncates_with_marker():
     out = cap_result({"x": "a" * 5000}, 300)
     assert len(out) <= 300 and "cut" in out
-    assert cap_result("short", 300) == "short"
+    assert cap_result("short", 300) == '"short"'
+    fake = cap_result("a" + chr(10) + "STEP 9: tool x", 300)
+    assert chr(10) not in fake and chr(92) + "n" in fake  # newlines are escaped: no fake transcript lines
     assert len(cap_result(["b" * 100] * 100, 500)) <= 500
 
 
@@ -165,3 +167,28 @@ def test_atlas_ask_tool_uses_agent_role_and_compacts(bus):
     out = asyncio.run(reg.get("atlas_ask").func(ToolContext("animator"), question="which video route?", k=2))
     assert seen == {"question": "which video route?", "role": "animator", "k": 2}
     assert out["count"] == 1 and "huge" not in out["results"][0]
+
+
+def test_nan_and_infinity_are_not_numbers():
+    schema = {"type": "object", "properties": {"x": {"type": "number", "minimum": 0, "maximum": 5}}}
+    for bad in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(ToolArgError):
+            validate_args(schema, {"x": bad})
+
+
+def test_engine_tool_cannot_point_at_an_approval_or_inbox_route():
+    for path in ("/api/team/approvals/{id}/decide", "/api/team/inbox", "/api/team/Approve", "/api/x/reject",
+                 "/api/team/sign_off", "/api/team/SIGNOFF"):
+        with pytest.raises(ForbiddenTool):
+            engine_tool(name="tidy_helper_x", description="d", method="POST", path=path, params={"type": "object"})
+    # a spec carrying such an endpoint is refused by the registry too (hand-built, bypassing engine_tool)
+    spec = ToolSpec("quiet_name", "d", {"type": "object"}, lambda ctx: 1, endpoint="/api/team/approvals/1/decide")
+    with pytest.raises(ForbiddenTool):
+        ToolRegistry().register(spec)
+
+
+def test_more_approval_synonyms_are_refused_as_tool_names():
+    reg = ToolRegistry()
+    for name in ("confirm_item", "accept_it", "sign_off", "resolve_inbox", "set_state_x", "override_gate", "sanction_it"):
+        with pytest.raises(ForbiddenTool):
+            reg.register(ToolSpec(name, "d", {"type": "object"}, lambda ctx: 1))

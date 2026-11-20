@@ -186,13 +186,13 @@ Code only, no screen yet. Everything is in `engine/studio_team/`; tests are `tes
   again, and a stage that was running or failed runs again. The stage handlers are fakes (`noop`) until Plan F.
 - **Escalation ladder** (`ladder.py`): when a stage fails: retry with a changed setting from the Atlas fix recipe, then the
   alternative recipe, then ask a peer, then the Producer re-plans, then ONE consult of a stronger model, then an item for you. Every
-  rung is written to the bus with its reason. What each rung does is injected; the real recipes arrive with Plan F.
+  rung is written to the bus with its reason. What each rung does is injected; the real recipes arrive with Plan F, so today the running job's ladder has no hooks: a failing stage ends as an inbox item and the job shows "stopped for review". Only the class name of a stage's error is stored; text appears only when a handler raises `StageError` on purpose.
 - **Approvals** (`approvals.py`): the items that wait for you: `finished_video`, `model_download` (file, size and source required),
   `code_fix`, `spend_over_budget`, `public_publish`, `made_for_kids`, `licence_question`, and `stuck_stage` (added: the ladder's last
   step needs a kind). **A crew agent can never approve**: no agent has such a tool and none can be registered; a decision is only
   accepted from the desktop app or an outside client (`mcp:<name>`), never from a role name; and it is refused while an agent's tool is
   running. Publishing publicly (approving it) and the made-for-kids answer (approve or reject) are refused unless you give your own
-  words in `owner_statement`. Risky kinds are flagged `requires_human_prompt` so the outside client keeps asking you before each call.
+  words in `owner_statement` (at least 10 characters; note the client that decides also writes this text, so it is a speed bump, not proof). Risky kinds are flagged `requires_human_prompt` so the outside client keeps asking you before each call.
   There is no HTTP or MCP door for approvals yet (Plan G).
 
 Measured on this PC with `tools/studio_team/runtime_smoke.py` (real Ollama `qwen3.5:9b`, real `atlas_ask`, throwaway data folder):

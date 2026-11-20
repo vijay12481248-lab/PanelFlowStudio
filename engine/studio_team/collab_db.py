@@ -62,6 +62,7 @@ class StudioStageRecord(Base):
     depends_on = Column(JSON, nullable=False, default=list)
     status = Column(String(16), nullable=False, default="pending")  # pending running done failed
     attempts = Column(Integer, nullable=False, default=0)
+    t3_consulted = Column(Boolean, nullable=False, default=False)  # the ONE frontier consult, kept across re-runs
     result = Column(JSON, nullable=True)
     error = Column(Text, nullable=True)
     updated_at = Column(Float, nullable=False)

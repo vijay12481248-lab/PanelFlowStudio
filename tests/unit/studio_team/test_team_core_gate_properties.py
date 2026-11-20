@@ -151,3 +151,10 @@ def test_the_human_path_still_works(world):
     _, store, aid = world
     out = store.decide(aid, "approved", source="mcp:claude-code", owner_statement="Yes, publish it publicly.")
     assert out["state"] == "approved" and out["decision_source"] == "mcp:claude-code"
+
+
+def test_an_innocent_named_engine_tool_pointing_at_an_approval_route_cannot_be_registered(world):
+    from engine.studio_team.tools import engine_tool
+    with pytest.raises(ForbiddenTool):
+        engine_tool(name="tidy_up", description="d", method="POST", path="/api/team/approvals/{id}/decide",
+                    params={"type": "object", "properties": {"id": {"type": "integer"}}}, bridge=object())

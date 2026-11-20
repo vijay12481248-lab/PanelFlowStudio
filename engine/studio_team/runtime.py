@@ -11,7 +11,7 @@ Rules kept here:
 - every tool call runs inside ``agent_context`` so the approval store refuses any decision made from inside it;
 - log lines carry the agent id, status, step and token counts, never the task, prompts or tool output.
 
-Limits: the SDK's own tool loop is NOT used (an ``sdk`` brain is one completion per step inside this same loop);
+Limits: a sync tool that times out keeps running in its thread (a late send_message can still land); the SDK's own tool loop is NOT used (an ``sdk`` brain is one completion per step inside this same loop);
 ``agy`` is one structured turn per step. Steps run strictly one after another.
 """
 from __future__ import annotations
@@ -27,7 +27,7 @@ from typing import Any, Dict, List, Optional
 from .agents import AGENTS, AgentDef
 from .approvals import agent_context
 from .bus import MessageBus
-from .schemas import BrainError, BrainRequest
+from .schemas import AllBrainsFailed, BrainError, BrainRequest
 from .tools import ToolArgError, ToolContext, ToolError, ToolRegistry, cap_result, validate_args
 
 log = logging.getLogger("panelflow.studio_team.runtime")
@@ -162,7 +162,9 @@ class AgentRuntime:
                     else await self._router.complete(req)
             except BrainError as exc:
                 text = str(exc) or type(exc).__name__
-                if "not a JSON object" in text:  # the model's fault: the reply was not JSON; costs a step
+                not_json = isinstance(exc, AllBrainsFailed) and bool(exc.reasons) and all(
+                    "not a JSON object" in r for r in exc.reasons)
+                if not_json:  # every target answered, none with JSON: the model's fault; costs a step
                     step.note = "reply was not a JSON object"
                     observation = "ERROR: your reply was not a single JSON object. Reply with exactly one JSON object."
                     call_text = "(invalid reply)"
@@ -198,11 +200,11 @@ class AgentRuntime:
                         else:
                             step.action = "tool"
                             call_text = f"tool {name} args {cap_result(args, 300)}"
+                            if spec.rights_gated_output:
+                                gated = True  # before the call: even this tool's error text must not reach a cloud brain
                             try:
                                 result = await self._call_tool(spec, ctx, args)
                                 observation = cap_result(result, spec.max_result_chars)
-                                if spec.rights_gated_output:
-                                    gated = True
                             except asyncio.CancelledError:
                                 raise
                             except asyncio.TimeoutError:
@@ -237,8 +239,8 @@ class AgentRuntime:
                  out.tokens_in, out.tokens_out)
         if out.status == "final" and reply_to and self._bus is not None and work_order_id:
             try:
-                self._bus.send(
-                    kind="result", sender=agent_id, recipient=reply_to, channel_id=ctx.channel_id,
+                await asyncio.to_thread(
+                    self._bus.send, kind="result", sender=agent_id, recipient=reply_to, channel_id=ctx.channel_id,
                     work_order_id=work_order_id, stage_key=stage_key, subject="result",
                     body={"result": cap_result(out.result, 3000)},
                 )

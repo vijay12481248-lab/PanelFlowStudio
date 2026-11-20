@@ -158,7 +158,7 @@ def test_failed_stage_without_ladder_fails_order(store):
     out = asyncio.run(run_work_order(wo, handlers={"noop": lambda ctx: (_ for _ in ()).throw(ValueError("bad"))}, store=store))
     assert out["status"] == "failed" and out["stages_done"] == 0
     stage = [s for s in store.stages(wo) if s["status"] == "failed"][0]
-    assert stage["key"] == "concept" and "ValueError: bad" in stage["error"]
+    assert stage["key"] == "concept" and stage["error"] == "ValueError"  # class name only: handler text may hold secrets
 
 
 def test_unknown_handler_name_fails_the_stage(store):
@@ -221,3 +221,34 @@ def test_enqueue_creates_project_and_queues_with_the_job_type(store):
     assert captured["kw"]["requires_gpu"] is False
     row = store.get(wo)
     assert (row["project_id"], row["job_id"]) == (project_id, "job-1")
+
+
+def test_production_operation_raises_when_the_order_does_not_finish_and_uses_a_ladder(store):
+    from engine.studio_team import workorders
+    from engine.studio_team.approvals import ApprovalStore
+    with db_session.engine.begin() as conn:
+        conn.execute(text("DELETE FROM studio_approvals"))
+    wo = store.create(_plan())
+    workorders.register_stage_handler("noop", lambda ctx: (_ for _ in ()).throw(RuntimeError("gpu")))
+    try:
+        operation = build_work_order_operation("p", {"work_order_id": wo})
+        with pytest.raises(workorders.WorkOrderStopped) as info:
+            operation(None, lambda p, m: None, lambda: False)
+    finally:
+        workorders.register_stage_handler("noop", workorders.noop_handler)
+    assert info.value.retryable is False  # the job manager shows "stopped for review", not success
+    assert store.get(wo)["status"] == "waiting_manager"
+    assert [i["kind"] for i in ApprovalStore().list(state="pending")] == ["stuck_stage"]  # the ladder ran
+
+
+def test_enqueue_refuses_a_work_order_that_is_already_queued(store):
+    from engine.database.models import Base
+    from engine.database.session import SessionLocal
+    Base.metadata.create_all(bind=db_session.engine)
+    wo = store.create(_plan())
+    with SessionLocal() as db:
+        enqueue_work_order(db, wo, enqueue=lambda *a, **k: "job-1")
+        with pytest.raises(ValueError, match="already"):
+            enqueue_work_order(db, wo, enqueue=lambda *a, **k: "job-2")
+        store.set_status(wo, "waiting_manager")
+        assert enqueue_work_order(db, wo, enqueue=lambda *a, **k: "job-3")[1] == "job-3"
