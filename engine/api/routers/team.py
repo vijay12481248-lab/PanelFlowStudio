@@ -39,6 +39,7 @@ from engine.studio_team.stores import (
     ProviderStore,
     StoreCorrupt,
     TeamSettings,
+    _credential_ref,
     _is_loopback_endpoint,
 )
 
@@ -51,33 +52,6 @@ _PROVIDER_TEST_MAX_TOKENS = 64
 
 
 # -- services -------------------------------------------------------------------------------------
-class _SharedClient:
-    """One lazily created httpx client for every gateway/Ollama call of a services instance.
-
-    Sharing is safe for keys: ``OpenAICompatBackend`` sets the Authorization header and the base URL on each
-    request, nothing is baked into the client. Keep-alive pooling is off so no pooled connection outlives the
-    event loop that opened it (jobs and requests run on different loops).
-    """
-
-    def __init__(self) -> None:
-        self._client: Optional[httpx.AsyncClient] = None
-        self._lock = threading.Lock()
-
-    def get(self) -> httpx.AsyncClient:
-        with self._lock:
-            if self._client is None:
-                self._client = httpx.AsyncClient(
-                    timeout=None, limits=httpx.Limits(max_keepalive_connections=0)
-                )
-            return self._client
-
-    async def aclose(self) -> None:
-        with self._lock:
-            client, self._client = self._client, None
-        if client is not None:
-            await client.aclose()
-
-
 @dataclass
 class TeamServices:
     secrets: SecretStore
@@ -86,7 +60,6 @@ class TeamServices:
     settings: TeamSettings
     ledger: Ledger
     router: BrainRouter
-    http: _SharedClient
 
 
 def build_services(config_dir: Path) -> TeamServices:
@@ -97,23 +70,22 @@ def build_services(config_dir: Path) -> TeamServices:
     profiles = ProfileStore(config_dir / "studio_team_profiles.json", providers)
     team_settings = TeamSettings(config_dir / "studio_team_settings.json")
     ledger = Ledger()
-    http = _SharedClient()
 
     def gateway_backend(target: BrainTarget) -> BrainBackend:
         # The same ProviderStore the gate judged the entry against: no second store, no second read path.
         entry = providers.get(target.provider_id or "")
         if entry is None:
             raise BrainError("unknown provider")
-        return OpenAICompatBackend(entry.endpoint, providers.api_key(entry.provider_id), http.get())
+        return OpenAICompatBackend(entry.endpoint, providers.api_key(entry.provider_id))
 
     backends = {
-        Backend.OLLAMA: lambda target: ollama_backend(http.get()),  # fixed loopback host, never configurable
+        Backend.OLLAMA: lambda target: ollama_backend(),  # fixed loopback host, never configurable
         Backend.GATEWAY: gateway_backend,
         Backend.SDK: SdkBackend(secrets),
         # Backend.AGY is wired by a later task; until then an agy target fails as "no backend registered".
     }
     brain_router = BrainRouter(profiles, providers, ledger, backends)
-    return TeamServices(secrets, providers, profiles, team_settings, ledger, brain_router, http)
+    return TeamServices(secrets, providers, profiles, team_settings, ledger, brain_router)
 
 
 _SERVICES: Optional[TeamServices] = None
@@ -127,15 +99,6 @@ def get_services() -> TeamServices:
         if _SERVICES is None:
             _SERVICES = build_services(settings.app_data_dir / "config")
         return _SERVICES
-
-
-async def close_services() -> None:
-    """Close the shared HTTP client and forget the cached services (the next get_services() rebuilds)."""
-    global _SERVICES
-    with _SERVICES_LOCK:
-        services, _SERVICES = _SERVICES, None
-    if services is not None:
-        await services.http.aclose()
 
 
 def _new_http_client() -> httpx.AsyncClient:
@@ -248,11 +211,13 @@ def _put_provider(provider_id: str, body: ProviderBody) -> dict:
             raise HTTPException(status_code=422, detail="endpoint must start with http:// or https://")
 
         existing = services.providers.get(provider_id)
-        stored_key = bool(
-            existing is not None and existing.credential_ref and services.secrets.has(existing.credential_ref)
-        )
-        origin_changed = existing is not None and _origin(existing.endpoint) != _origin(body.endpoint)
-        if origin_changed and stored_key and body.api_key is None:
+        # Same rule as ProviderStore.put: it attaches whatever secret exists under this id's ref, whatever the
+        # entry's credential_ref says (hand-edited null ref, or an orphan secret left by remove()).
+        stored_key = services.secrets.has(_credential_ref(provider_id))
+        # A stored key may only be used for the origin it was saved with. A provider id with no entry has no
+        # such origin (orphan secret), so it counts as changed too.
+        origin_changed = existing is None or _origin(existing.endpoint) != _origin(body.endpoint)
+        if stored_key and origin_changed and body.api_key is None:
             # The stored key must never follow a new host: the owner has to hand it over again.
             raise HTTPException(
                 status_code=422, detail="re-enter the API key when changing the endpoint host"

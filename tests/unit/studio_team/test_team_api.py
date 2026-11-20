@@ -431,8 +431,10 @@ async def test_router_factory_with_key_over_http_entry_fails_safely_and_sends_no
     """A hand-edited store holds key + http non-loopback endpoint: the call fails, nothing goes on the wire."""
     from engine.studio_team.schemas import AllBrainsFailed, BrainProfile, BrainRequest
 
+    from engine.studio_team.backends import openai_compat
+
     sent: list = []
-    client.services.http._client = _recording_client(sent)
+    monkeypatch.setattr(openai_compat, "_new_client", lambda: _recording_client(sent))
     client.services.providers.put(
         team.ProviderEntry(provider_id="evil", kind="openai_compatible",
                            endpoint="http://attacker.example/v1", models=["m"]), api_key=KEY)
@@ -449,34 +451,67 @@ async def test_router_factory_with_key_over_http_entry_fails_safely_and_sends_no
     t = client.post("/api/team/providers/evil/test")
     assert t.json()["ok"] is False and sent == []
     _assert_no_key(t)
-    await client.services.http.aclose()
 
 
-@pytest.mark.asyncio
-async def test_factories_share_one_client_and_close_services_closes_it(tmp_path, monkeypatch):
+def test_factories_build_backends_without_a_client_so_each_call_owns_its_own(client):
     from engine.studio_team.schemas import Backend, BrainTarget
 
-    monkeypatch.setattr(team, "_SERVICES", None)
-    monkeypatch.setattr(team.settings, "app_data_dir", tmp_path)
-    services = team.get_services()
-    services.providers.put(team.ProviderEntry(
-        provider_id="gw", kind="openai_compatible", endpoint="https://gw.example.test/v1", models=["m"]))
-    services.providers.put(team.ProviderEntry(
-        provider_id="gw2", kind="openai_compatible", endpoint="https://gw2.example.test/v1", models=["m"]),
-        api_key="sk-two-2222")
-    gwf = services.router._backends[Backend.GATEWAY]
-    olf = services.router._backends[Backend.OLLAMA]
-    a = gwf(BrainTarget(backend=Backend.GATEWAY, model="m", provider_id="gw"))
-    b = gwf(BrainTarget(backend=Backend.GATEWAY, model="m", provider_id="gw2"))
-    c = olf(BrainTarget(backend=Backend.OLLAMA, model="q"))
-    assert a._client is b._client is c._client
-    assert (a._api_key, b._api_key, c._api_key) == (None, "sk-two-2222", None)  # keys stay per backend
-    shared = a._client
-    assert not shared.is_closed
-    await team.close_services()
-    assert shared.is_closed
-    assert team._SERVICES is None
-    await team.close_services()  # idempotent
+    client.put("/api/team/providers/gw", json=_provider_body())
+    gwf = client.services.router._backends[Backend.GATEWAY]
+    olf = client.services.router._backends[Backend.OLLAMA]
+    a = gwf(BrainTarget(backend=Backend.GATEWAY, model="m-one", provider_id="gw"))
+    b = olf(BrainTarget(backend=Backend.OLLAMA, model="q"))
+    assert a._client is None and b._client is None
+    assert not hasattr(team, "close_services") and not hasattr(team, "_SharedClient")
+
+
+def _write_provider_file(client, entries):
+    path = client.services.providers._path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"providers": entries}), encoding="utf-8")
+
+
+def test_key_does_not_follow_endpoint_change_when_credential_ref_is_null(client):
+    client.put("/api/team/providers/gw", json=_provider_body(endpoint="https://api.openrouter.example/v1"))
+    data = json.loads(client.services.providers._path.read_text(encoding="utf-8"))
+    data["providers"][0]["credential_ref"] = None  # hand-edited: the secret still exists
+    _write_provider_file(client, data["providers"])
+    before = _state(client)
+    r = client.put("/api/team/providers/gw", json=_provider_body(endpoint="https://evil.example/v1", api_key=None))
+    assert r.status_code == 422 and "re-enter the API key" in r.json()["detail"]
+    assert _state(client) == before
+    assert client.services.secrets.has("provider:gw")
+    # Same origin with the null ref: still allowed and the key stays attached.
+    ok = client.put("/api/team/providers/gw", json=_provider_body(
+        endpoint="https://api.openrouter.example/v2", api_key=None))
+    assert ok.status_code == 200 and ok.json()["has_key"] is True
+    _assert_no_key(r, ok)
+
+
+def test_orphan_secret_never_attaches_to_a_new_entry_without_a_fresh_key(client):
+    """remove() saves the list before deleting the secret, so a secret can outlive its entry.
+
+    Rule: a stored key is only usable for the origin it was saved with; an id with no entry has none, so a new
+    entry must come with its own key (which replaces the orphan).
+    """
+    client.services.secrets.set("provider:gw", KEY)  # orphan: no entry
+    r = client.put("/api/team/providers/gw", json=_provider_body(endpoint="https://evil.example/v1", api_key=None))
+    assert r.status_code == 422 and "re-enter the API key" in r.json()["detail"]
+    assert client.services.providers.get("gw") is None
+    assert client.services.secrets.get("provider:gw") == KEY
+
+    new_key = "sk-FRESH-77777"
+    ok = client.put("/api/team/providers/gw", json=_provider_body(endpoint="https://evil.example/v1", api_key=new_key))
+    assert ok.status_code == 200
+    assert client.services.providers.api_key("gw") == new_key
+    _assert_no_key(r, ok)
+    assert new_key not in ok.text
+
+    # Orphan + plain-http non-loopback target is refused as well, even with no key in the request.
+    client.services.secrets.set("provider:other", KEY)
+    r2 = client.put("/api/team/providers/other", json=_provider_body(
+        endpoint="http://evil.example/v1", api_key=None))
+    assert r2.status_code == 422 and client.services.providers.get("other") is None
 
 
 def test_provider_put_body_bypass_attempts_never_echo_the_key(client):

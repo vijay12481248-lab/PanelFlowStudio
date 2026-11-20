@@ -409,3 +409,79 @@ def test_ollama_helper_targets_local_endpoint_without_key():
     b = ollama_backend()
     assert b._base_url == "http://127.0.0.1:11434/v1"
     assert b._api_key is None
+
+
+# -- client lifecycle: the backend owns a client it created, never one it was given -------------------
+@pytest.fixture()
+def tracked_clients(monkeypatch):
+    from engine.studio_team.backends import openai_compat
+
+    created: list = []
+    state = {"handler": lambda request: _reply("ok")}
+
+    def factory():
+        client = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: state["handler"](r)))
+        created.append(client)
+        return client
+
+    monkeypatch.setattr(openai_compat, "_new_client", factory)
+    return created, state
+
+
+@pytest.mark.asyncio
+async def test_owned_client_is_fresh_per_call_and_closed_after_success(tracked_clients):
+    created, _ = tracked_clients
+    backend = OpenAICompatBackend("http://127.0.0.1:11434/v1")
+    await backend.complete(TARGET, PROFILE, _req())
+    await backend.complete(TARGET, PROFILE, _req())
+    assert len(created) == 2 and created[0] is not created[1]
+    assert all(c.is_closed for c in created)
+
+
+@pytest.mark.asyncio
+async def test_owned_client_is_closed_after_failure(tracked_clients):
+    created, state = tracked_clients
+
+    def refuse(request):
+        raise httpx.ConnectError("refused", request=request)
+
+    state["handler"] = refuse
+    with pytest.raises(BrainError):
+        await OpenAICompatBackend("http://127.0.0.1:11434/v1").complete(TARGET, PROFILE, _req())
+    state["handler"] = lambda request: httpx.Response(500)
+    with pytest.raises(BrainError):
+        await OpenAICompatBackend("http://127.0.0.1:11434/v1").complete(TARGET, PROFILE, _req())
+    assert len(created) == 2 and all(c.is_closed for c in created)
+
+
+@pytest.mark.asyncio
+async def test_owned_client_is_closed_after_cancellation(tracked_clients):
+    created, state = tracked_clients
+    started = asyncio.Event()
+
+    async def hang(request):
+        started.set()
+        await asyncio.sleep(30)
+        return _reply("late")
+
+    state["handler"] = hang
+    task = asyncio.ensure_future(
+        OpenAICompatBackend("http://127.0.0.1:11434/v1").complete(TARGET, PROFILE, _req(timeout_seconds=60))
+    )
+    await asyncio.wait_for(started.wait(), 5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert len(created) == 1 and created[0].is_closed
+
+
+@pytest.mark.asyncio
+async def test_injected_client_is_never_closed_by_the_backend(tracked_clients):
+    created, _ = tracked_clients
+    injected = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: _reply("ok")))
+    backend = OpenAICompatBackend("http://127.0.0.1:11434/v1", None, injected)
+    await backend.complete(TARGET, PROFILE, _req())
+    with pytest.raises(BrainError):
+        await _backend(lambda r: httpx.Response(500)).complete(TARGET, PROFILE, _req())
+    assert created == [] and not injected.is_closed
+    await injected.aclose()

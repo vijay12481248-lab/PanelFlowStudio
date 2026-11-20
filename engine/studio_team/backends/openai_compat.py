@@ -32,6 +32,11 @@ _KEY_OK = re.compile(r"[\x21-\x7e]+")  # printable ASCII, no whitespace
 _FINISH_REASONS = frozenset({"stop", "length", "tool_calls", "content_filter"})
 
 
+def _new_client() -> httpx.AsyncClient:
+    # Redirects are never followed (httpx default): a redirect would carry the bearer key elsewhere.
+    return httpx.AsyncClient(timeout=None)
+
+
 def _validate_base_url(base_url: str) -> str:
     # urlparse and browsers disagree about "\" (http://evil.com\@localhost/), so refuse it outright.
     if not isinstance(base_url, str) or not base_url or _BAD_URL_CHARS.search(base_url):
@@ -79,16 +84,14 @@ class OpenAICompatBackend:
         # A bearer key must not travel in clear text to another machine.
         if self._api_key and urlparse(self._base_url).scheme != "https" and not _is_loopback_endpoint(self._base_url):
             raise ValueError("an API key is only sent over https (or to this computer)")
-        self._owns_client = client is None
-        # Redirects are never followed (httpx default): a redirect would carry the bearer key elsewhere.
-        self._client = client if client is not None else httpx.AsyncClient(timeout=None)
+        # An injected client (tests, the provider test endpoint) belongs to the caller and is never closed here.
+        # Without one, each complete() call builds its own client and closes it again: an httpx client and its
+        # connection pool are bound to one event loop and one thread, and callers reach this backend through
+        # many asyncio.run() calls on different threads.
+        self._client = client
 
     def __repr__(self) -> str:  # never show the key
         return f"OpenAICompatBackend(base_url={self._base_url!r})"
-
-    async def aclose(self) -> None:
-        if self._owns_client:
-            await self._client.aclose()
 
     async def complete(self, target: BrainTarget, profile: BrainProfile, req: BrainRequest) -> BrainResult:
         # Every BrainError below is raised OUTSIDE any except block, so __cause__ and __context__ stay
@@ -97,6 +100,10 @@ class OpenAICompatBackend:
         failure: Optional[str] = None
         response: Optional[httpx.Response] = None
         started = time.monotonic()
+        client = self._client
+        owned = client is None
+        if client is None:
+            client = _new_client()
         try:
             messages = []
             if req.system:
@@ -118,7 +125,7 @@ class OpenAICompatBackend:
             if self._api_key:
                 headers["Authorization"] = f"Bearer {self._api_key}"
             response = await asyncio.wait_for(
-                self._client.post(
+                client.post(
                     f"{self._base_url}/chat/completions",
                     json=payload,
                     headers=headers,
@@ -134,6 +141,12 @@ class OpenAICompatBackend:
             failure = f"backend unreachable ({type(exc).__name__})"
         except Exception as exc:  # noqa: BLE001 - any other build/send failure, class name only
             failure = f"request failed ({type(exc).__name__})"
+        finally:
+            if owned:
+                try:
+                    await client.aclose()
+                except Exception:  # noqa: BLE001 - a failed close must not hide the answer; CancelledError still passes
+                    pass
         if failure is not None or response is None:
             raise BrainError(failure or "request failed")
         latency_ms = int((time.monotonic() - started) * 1000)
