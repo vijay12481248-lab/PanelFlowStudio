@@ -37,7 +37,7 @@ engine/studio_team/
   __init__.py
   schemas.py        enums + pydantic models (Tier, Backend, BrainTarget, BrainProfile, BrainRequest, BrainResult, errors)
   json_extract.py   extract_json(text) -> dict | None  (fences, <think> blocks)
-  secrets.py        SecretStore (DPAPI)
+  secret_store.py   SecretStore (DPAPI)
   stores.py         ProviderStore, ProfileStore, TeamSettings (JSON under app_data_dir/config)
   defaults.py       the nine role ids + default profiles
   db.py             StudioLedgerRecord table + ensure_tables()
@@ -97,8 +97,8 @@ git commit -m "feat(studio-team): brain schemas, tiers and JSON extraction"
 ### Task 2: SecretStore (Windows DPAPI)
 
 **Files:**
-- Create: `engine/studio_team/secrets.py`
-- Test: `tests/unit/studio_team/test_secrets.py`
+- Create: `engine/studio_team/secret_store.py` (not `secrets.py`: that name would shadow the standard library module for scripts run from this folder)
+- Test: `tests/unit/studio_team/test_secret_store.py`
 
 **Interfaces:**
 - Produces: `class SecretStore: __init__(self, path: Path)`; `set(self, ref: str, value: str) -> None` (strips value; empty after strip raises `ValueError`); `get(self, ref: str) -> str | None`; `delete(self, ref: str) -> None`; `has(self, ref: str) -> bool`; `__repr__` never contains values. Storage is one JSON file mapping ref -> base64 DPAPI blob (`CryptProtectData` via `ctypes`, current-user scope). On non-Windows, refuse with `RuntimeError("SecretStore needs Windows DPAPI")` (PanelFlow is Windows-only today).
@@ -116,7 +116,7 @@ git commit -m "feat(studio-team): brain schemas, tiers and JSON extraction"
 
 - [ ] **Step 4: Run to verify it passes.**
 
-- [ ] **Step 5: Commit** `git add engine/studio_team/secrets.py tests/unit/studio_team/test_secrets.py` / `feat(studio-team): DPAPI secret store`
+- [ ] **Step 5: Commit** `git add engine/studio_team/secret_store.py tests/unit/studio_team/test_secret_store.py` / `feat(studio-team): DPAPI secret store`
 
 ### Task 3: Provider, profile and settings stores with default roles
 
@@ -125,7 +125,7 @@ git commit -m "feat(studio-team): brain schemas, tiers and JSON extraction"
 - Test: `tests/unit/studio_team/test_stores.py`
 
 **Interfaces:**
-- Consumes: `schemas.BrainProfile`, `schemas.BrainTarget`, `secrets.SecretStore`.
+- Consumes: `schemas.BrainProfile`, `schemas.BrainTarget`, `secret_store.SecretStore`.
 - Produces (`stores.py`):
   - `class ProviderEntry(BaseModel): provider_id: str; kind: Literal["openai_compatible","anthropic","gemini","openrouter"]; endpoint: str; models: list[str] = []; local: bool = False; credential_ref: str | None = None`
   - `class ProviderStore: __init__(self, path: Path, secrets: SecretStore)`; `list() -> list[ProviderEntry]`; `get(provider_id) -> ProviderEntry | None`; `put(entry: ProviderEntry, api_key: str | None = None) -> None` (stores key under `credential_ref = f"provider:{provider_id}"`); `remove(provider_id) -> None`; `api_key(provider_id) -> str | None`
@@ -154,7 +154,7 @@ git commit -m "feat(studio-team): brain schemas, tiers and JSON extraction"
 
 **Files:**
 - Create: `engine/studio_team/db.py`, `engine/studio_team/ledger.py`
-- Test: `tests/unit/studio_team/test_ledger.py`
+- Test: `tests/unit/studio_team/test_team_ledger.py` (not `test_ledger.py`: that basename already exists in `tests/unit/narration/`)
 
 **Interfaces:**
 - Produces (`db.py`): `class StudioLedgerRecord(Base)` (table `studio_ledger`; columns: `id` autoincrement, `ts` float, `agent_id`, `brief_id`, `channel_id`, `backend`, `model`, `tier` int, `tokens_in`, `tokens_out`, `cost_usd` Numeric, `latency_ms`, `ok` bool, `error` text, `fallback_from`, `escalated` bool, `reason`, `prompt_hash`, `prompt_chars`, `cloud` bool; no prompt text column), `def ensure_tables() -> None` (calls `Base.metadata.create_all(bind=engine, tables=[StudioLedgerRecord.__table__])`; `Base` from `engine.database.models`, `engine` from `engine.database.session`).
@@ -226,7 +226,7 @@ git commit -m "feat(studio-team): brain schemas, tiers and JSON extraction"
 - Test: `tests/unit/studio_team/test_sdk_backend.py`
 
 **Interfaces:**
-- Consumes: `secrets.SecretStore` (key ref `provider:gemini`).
+- Consumes: `secret_store.SecretStore` (key ref `provider:gemini`).
 - Produces: `class SdkBackend: __init__(self, secrets: SecretStore, agent_factory: Callable[..., AsyncContextManager] | None = None)`; `async complete(...)` builds `google.antigravity.LocalAgentConfig(system_instructions=req.system or "", tools=[])` with the Gemini key and `target.model`, runs `await agent.chat(req.prompt)` then `await response.text()`, parses JSON when a schema was requested, `cost_usd` from a small per-model price table (unknown model -> `Decimal("0")` and the ledger row notes "cost unknown"). Raises `BrainError("no Gemini key configured")` when the secret is absent.
 
 - [ ] **Step 1: Discover how the config takes the key and model.** Run `.venv\Scripts\python.exe -c "import inspect, google.antigravity as ag; print(inspect.signature(ag.LocalAgentConfig))"` and read the printed parameters; use the real parameter names for key and model. Record them in a comment in `sdk.py`.
@@ -244,7 +244,7 @@ git commit -m "feat(studio-team): brain schemas, tiers and JSON extraction"
 
 **Files:**
 - Create: `engine/studio_team/router.py`
-- Test: `tests/unit/studio_team/test_router.py`
+- Test: `tests/unit/studio_team/test_team_brain_router.py` (not `test_router.py`: that basename already exists in `tests/unit/audio_library/` and `tests/unit/audio_studio/`)
 
 **Interfaces:**
 - Consumes: `ProfileStore`, `ProviderStore`, `Ledger`, `BrainBackend` implementations, `is_cloud`, `target_label`.
