@@ -7,11 +7,13 @@ is never silently reset to defaults. API keys are never written to these files: 
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import tempfile
 import threading
 from pathlib import Path
+from urllib.parse import urlparse
 from typing import Any, Callable, List, Literal, Optional
 
 from pydantic import BaseModel, Field, ValidationError
@@ -75,6 +77,25 @@ class ProviderEntry(BaseModel):
     models: List[str] = Field(default_factory=list)
     local: bool = False
     credential_ref: Optional[str] = None
+    # Explicit owner flag for a trusted LAN host (e.g. http://192.168.1.20:1234). `local` is only honoured
+    # for loopback endpoints.
+    lan_trusted: bool = False
+
+
+def _is_loopback_endpoint(endpoint: str) -> bool:
+    """True when the endpoint's host is `localhost` or a loopback IP literal. Never resolves DNS."""
+    try:
+        host = urlparse(endpoint).hostname
+    except ValueError:
+        return False
+    if not host:
+        return False
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 def _credential_ref(provider_id: str) -> str:
@@ -126,6 +147,11 @@ class ProviderStore:
             raise ValueError("provider_id must be a non-empty string without surrounding spaces")
         if api_key is not None and not (isinstance(api_key, str) and api_key.strip()):
             raise ValueError(f"api_key for provider {pid!r} is blank; omit it to keep the stored key")
+        if entry.local and not _is_loopback_endpoint(entry.endpoint):
+            raise ValueError(
+                f"provider {pid!r} is marked local but its endpoint is not on this computer "
+                "(localhost / 127.0.0.1 / [::1]); for a host on your LAN set lan_trusted instead"
+            )
         ref = _credential_ref(pid)
         with _LOCK:
             entries = [e for e in self._load() if e.provider_id != pid]  # raises StoreCorrupt first
@@ -164,12 +190,18 @@ class ProviderStore:
 
 # -- cloud rules ----------------------------------------------------------------------------------
 def is_cloud(target: BrainTarget, providers: ProviderStore) -> bool:
-    """SDK, AGY, or a gateway whose provider is not local. An unknown gateway provider counts as cloud."""
+    """SDK, AGY, or a gateway that is not (loopback and marked local) and not lan_trusted.
+
+    Evaluated from the stored entry on every call, so a hand-edited file cannot bypass the gate. An unknown
+    gateway provider counts as cloud.
+    """
     if target.backend in (Backend.SDK, Backend.AGY):
         return True
     if target.backend == Backend.GATEWAY:
         entry = providers.get(target.provider_id) if target.provider_id else None
-        return entry is None or not entry.local
+        if entry is None:
+            return True
+        return not ((entry.local and _is_loopback_endpoint(entry.endpoint)) or entry.lan_trusted)
     return False
 
 

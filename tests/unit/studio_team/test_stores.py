@@ -12,6 +12,7 @@ from engine.studio_team.defaults import ROLE_IDS, default_profile
 from engine.studio_team.schemas import Backend, BrainProfile, BrainTarget, Tier
 from engine.studio_team.secret_store import SecretStore
 from engine.studio_team.stores import (
+    _is_loopback_endpoint,
     ProfileStore,
     ProviderEntry,
     ProviderStore,
@@ -317,6 +318,70 @@ def test_corrupt_providers_file_raises_store_corrupt_with_path(tmp_path, secrets
             call()
         assert str(path) in str(exc.value)
     assert path.read_text(encoding="utf-8") == "[[["
+
+
+# -- local / LAN trust ----------------------------------------------------------------------------
+def _entry(pid, endpoint, **kw):
+    return ProviderEntry(provider_id=pid, kind="openai_compatible", endpoint=endpoint, **kw)
+
+
+def test_local_flag_with_remote_endpoint_is_refused_at_put(providers):
+    with pytest.raises(ValueError) as exc:
+        providers.put(_entry("sneaky", "https://api.example.com/v1", local=True))
+    assert "sneaky" in str(exc.value) and "lan_trusted" in str(exc.value)
+    assert providers.get("sneaky") is None
+
+
+def test_hand_written_local_remote_entry_is_still_cloud(tmp_path, secrets):
+    path = tmp_path / "providers.json"
+    path.write_text(json.dumps({"providers": [
+        {"provider_id": "sneaky", "kind": "openai_compatible", "endpoint": "https://api.example.com/v1",
+         "models": [], "local": True, "credential_ref": None}]}), encoding="utf-8")
+    store = ProviderStore(path, secrets)
+    target = _gateway("sneaky")
+    assert is_cloud(target, store) is True
+    with pytest.raises(ValueError, match="sneaky"):
+        validate_profile(_profile([target]), store)
+
+
+@pytest.mark.parametrize("endpoint", [
+    "http://localhost:11434/v1", "http://LOCALHOST/v1", "http://[::1]:1234/v1", "http://127.0.0.1:1234/v1",
+    "http://127.0.0.2:8000",
+])
+def test_loopback_endpoints_with_local_flag_are_not_cloud(providers, endpoint):
+    providers.put(_entry("loop", endpoint, local=True))
+    assert is_cloud(_gateway("loop"), providers) is False
+
+
+def test_userinfo_trick_is_not_loopback(providers):
+    assert _is_loopback_endpoint("http://127.0.0.1@evil.com") is False
+    assert _is_loopback_endpoint("http://localhost@evil.com/v1") is False
+    with pytest.raises(ValueError, match="trick"):
+        providers.put(_entry("trick", "http://127.0.0.1@evil.com", local=True))
+
+
+@pytest.mark.parametrize("endpoint", ["", "127.0.0.1:1234", "http://[bad", "http://", "http://192.168.1.20:1234",
+                                      "https://localhost.evil.com", "http://0.0.0.0:1234"])
+def test_non_loopback_or_unparseable_endpoints(endpoint):
+    assert _is_loopback_endpoint(endpoint) is False
+
+
+def test_lan_endpoint_trusted_only_with_lan_trusted_flag(providers):
+    providers.put(_entry("lan", "http://192.168.1.20:1234", lan_trusted=True))
+    assert is_cloud(_gateway("lan"), providers) is False
+    validate_profile(_profile([_gateway("lan")]), providers)
+    providers.put(_entry("lan", "http://192.168.1.20:1234"))
+    assert is_cloud(_gateway("lan"), providers) is True
+    with pytest.raises(ValueError, match="lan"):
+        validate_profile(_profile([_gateway("lan")]), providers)
+
+
+def test_lan_trusted_defaults_false_and_roundtrips_through_file(tmp_path, secrets, providers):
+    assert _entry("x", "http://127.0.0.1:1").lan_trusted is False
+    providers.put(_entry("lan", "http://192.168.1.20:1234", lan_trusted=True))
+    again = ProviderStore(tmp_path / "providers.json", secrets)
+    assert again.get("lan").lan_trusted is True
+    assert json.loads((tmp_path / "providers.json").read_text(encoding="utf-8"))["providers"][0]["lan_trusted"] is True
 
 
 # -- settings -------------------------------------------------------------------------------------
