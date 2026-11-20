@@ -95,8 +95,15 @@ at tier T3** divided by all tokens, so it is 0 when everything ran on this PC, e
 
 ## Not built or limited on purpose
 
-- The **`agy` backend is not built yet**. It runs Google's `agy` program under your own login, so it needs your go-ahead after
-  you have read Google's terms. Until then an `agy` target fails with "no backend registered".
+- The **`agy` backend** runs Google's `agy` program (your Antigravity subscription login) once per call. It is built but
+  **switched off**: turn it on with `PUT /api/team/settings` `{"agy_enabled": true}` only after you have read Google's terms
+  (the forum answers conflict on whether wrapping `agy` in another program is allowed on a personal plan). While off, an `agy`
+  target fails with "agy backend is switched off" and the router moves on to the next target in the profile. Each call runs in an
+  empty temporary folder, in plan mode with the sandbox on, so it cannot edit your files. Measured on this PC (agy 1.5.10):
+  about **16,000 input tokens of subscription quota for even a tiny request** (agy adds its own long instructions) and 13 to 26
+  seconds per call, so use it for a few high-value steps, not for many small ones. agy also keeps its own conversation history
+  under your user profile (`.gemini/antigravity`), and that history contains the prompt text. Prompts over 20,000 characters are refused.
+  Not verified: a long task, `--effort`, and a Claude model through `agy`.
 - The **SDK backend** (Google's Antigravity library, reached with a Gemini key) **ships with all tools switched off** (the model can only answer, never touch files or run commands) and an
   **empty price table**, so SDK calls are recorded with cost 0.
 - **Dollar budgets (`budget_usd`) do not work for any brain yet.** The router can enforce a budget, but no backend reports a price:

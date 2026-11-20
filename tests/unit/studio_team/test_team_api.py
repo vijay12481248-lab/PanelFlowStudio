@@ -264,15 +264,18 @@ def test_corrupt_store_file_gives_500_naming_only_the_file(client):
     assert str(client.services.providers._path.parent) not in r.json()["detail"]
 
 
-def test_router_wiring_gateway_uses_same_provider_store_and_agy_is_not_wired(client):
+def test_router_wiring_gateway_uses_same_provider_store_and_agy_shares_the_settings_switch(client):
+    from engine.studio_team.backends.agy import AgyBackend
     from engine.studio_team.backends.openai_compat import OpenAICompatBackend
     from engine.studio_team.backends.sdk import SdkBackend
     from engine.studio_team.schemas import Backend, BrainError, BrainTarget
 
     client.put("/api/team/providers/gw", json=_provider_body())
     backends = client.services.router._backends
-    assert set(backends) == {Backend.OLLAMA, Backend.GATEWAY, Backend.SDK}
+    assert set(backends) == {Backend.OLLAMA, Backend.GATEWAY, Backend.SDK, Backend.AGY}
     assert isinstance(backends[Backend.SDK], SdkBackend)
+    assert isinstance(backends[Backend.AGY], AgyBackend)
+    assert backends[Backend.AGY]._settings is client.services.settings  # the API switch is the one agy reads
     gw = backends[Backend.GATEWAY](BrainTarget(backend=Backend.GATEWAY, model="m-one", provider_id="gw"))
     assert isinstance(gw, OpenAICompatBackend)
     assert gw._base_url == "https://gateway.example.test/v1" and gw._api_key == KEY

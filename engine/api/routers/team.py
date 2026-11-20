@@ -20,6 +20,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
 from engine.config.settings import settings
+from engine.studio_team.backends.agy import AgyBackend
 from engine.studio_team.backends.base import BrainBackend
 from engine.studio_team.backends.openai_compat import OpenAICompatBackend, ollama_backend
 from engine.studio_team.backends.openai_compat import _KEY_OK
@@ -84,7 +85,8 @@ def build_services(config_dir: Path) -> TeamServices:
         Backend.OLLAMA: lambda target: ollama_backend(),  # fixed loopback host, never configurable
         Backend.GATEWAY: gateway_backend,
         Backend.SDK: SdkBackend(secrets),
-        # Backend.AGY is wired by a later task; until then an agy target fails as "no backend registered".
+        # Off until the owner switches it on (PUT /api/team/settings); the switch is read on every call.
+        Backend.AGY: AgyBackend(team_settings),
     }
     brain_router = BrainRouter(profiles, providers, ledger, backends)
     return TeamServices(secrets, providers, profiles, team_settings, ledger, brain_router)
