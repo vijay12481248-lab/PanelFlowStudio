@@ -1,11 +1,6 @@
 # AI Visual Quality Inspector — Reliability & Calibration Benchmark Report
 
-> **WARNING - STALE NUMBERS.** The figures in this report (recall 2/4, FPR 19.6%, gate FAIL) were measured at 16:23:46 on 2026-11-20, **BEFORE the people-count fix**
-> (`topology.py` / `image_inspector.py` `count_known`, `tests/unit/test_inspector_people_count.py`), although that fix is in the same commit. They do **not** describe the
-> current inspector. The people-count fix is meant to remove the handshake/hug false positives that make up much of the 10 flagged clean pictures; its effect is
-> **unmeasured**. The benchmark is re-run on real pictures in the landing run (Task 3 of the studio-team plan A) and this report is regenerated then.
-
-- **Date**: 2026-11-20 16:23:46
+- **Date**: 2026-11-20 17:05:30
 - **Dataset**: `tests/data/anatomy_labels.json` (65 labelled pictures: 14 with a labelled defect, 51 clean, 0 unverified), agent-labelled, small
 - **VLM enabled in this run**: `True`
 - **Labelled people count given to the inspector**: `False`
@@ -15,9 +10,9 @@
 | Metric | Target | Measured | Verdict |
 |---|---|---|---|
 | **Recall on gated kinds** (extra_hands, duplicate_object) | &ge; 90% | **2/4** | ❌ FAIL |
-| **False Positive Rate (FPR)** | &lt; 2% on clean pictures | **19.6%** (10/51) | ❌ FAIL |
+| **False Positive Rate (FPR)** | &lt; 2% on clean pictures | **0.0%** (0/51) | ✅ PASS |
 | **Unverified pictures** (a stage did not run) | 0 | **0** | ✅ none |
-| **Mean latency per picture** | informational | **14127 ms** | n/a |
+| **Mean latency per picture** | informational | **13694 ms** | n/a |
 
 ## 2. Image Confusion Matrix & Ground-Truth Evaluation
 
@@ -25,8 +20,8 @@ A hit is a defect of the expected kind. Minor (suspected) flags are listed in th
 
 ```
                Defective (Actual)    Clean (Actual)
-Detected (Pos)        2                   10        
-Clean    (Neg)        12                  41        
+Detected (Pos)        2                   0         
+Clean    (Neg)        12                  51        
 Unverified            (counted apart)             0
 ```
 
@@ -36,7 +31,7 @@ Unverified            (counted apart)             0
 
 ## 3. Video Temporal Consistency Benchmark
 
-One clip, `bench_cpu.mp4` (150 frames, 5.0 s), inspected on CPU in 18.48 s. **It measures false alarms on one clean clip only; there is no labelled defective video, so video recall is UNMEASURED.**
+One clip, `bench_cpu.mp4` (150 frames, 5.0 s), inspected on CPU in 17.89 s. **It measures false alarms on one clean clip only; there is no labelled defective video, so video recall is UNMEASURED.**
 
 | Video metric | Measured |
 |---|---|
@@ -68,14 +63,14 @@ One clip, `bench_cpu.mp4` (150 frames, 5.0 s), inspected on CPU in 18.48 s. **It
 | `klein/sword_overhead/102` | pose_missing|two_hands | duplicate_object | 94.8 | `PASS` |  |
 | `klein/sword_overhead/103` | duplicate_object, pose_missing|two_hands | duplicate_object, stray_text, pose_missing | 84.4 | `RETRY` |  |
 | `klein/sword_overhead/104` | Clean | duplicate_object, stray_text | 89.6 | `PASS` |  |
-| `klein/handshake/101` | Clean | extra_head | 84.2 | `RETRY` |  |
-| `klein/handshake/102` | Clean | extra_head, duplicate_object | 79.0 | `RETRY` |  |
+| `klein/handshake/101` | Clean | None | 100.0 | `PASS` |  |
+| `klein/handshake/102` | Clean | duplicate_object | 94.8 | `PASS` |  |
 | `klein/handshake/103` | Clean | duplicate_object | 94.8 | `PASS` |  |
-| `klein/handshake/104` | Clean | extra_head, stray_text | 79.0 | `RETRY` |  |
-| `klein/hug/101` | Clean | extra_limbs, stray_text | 87.7 | `PASS` |  |
+| `klein/handshake/104` | Clean | stray_text | 94.8 | `PASS` |  |
+| `klein/hug/101` | Clean | stray_text | 94.8 | `PASS` |  |
 | `klein/hug/102` | Clean | None | 100.0 | `PASS` |  |
-| `klein/hug/103` | Clean | extra_limbs, stray_text | 86.5 | `PASS` |  |
-| `klein/hug/104` | Clean | extra_limbs | 92.8 | `PASS` |  |
+| `klein/hug/103` | Clean | stray_text | 94.8 | `PASS` |  |
+| `klein/hug/104` | Clean | None | 100.0 | `PASS` |  |
 | `klein/fingers/101` | Clean | None | 100.0 | `PASS` |  |
 | `klein/fingers/102` | Clean | None | 100.0 | `PASS` |  |
 | `klein/fingers/103` | Clean | None | 100.0 | `PASS` |  |
@@ -100,19 +95,19 @@ One clip, `bench_cpu.mp4` (150 frames, 5.0 s), inspected on CPU in 18.48 s. **It
 | `zimage/sword_overhead/102` | Clean | duplicate_object | 94.8 | `PASS` |  |
 | `zimage/sword_overhead/103` | Clean | stray_text, duplicate_object | 89.6 | `PASS` |  |
 | `zimage/sword_overhead/104` | Clean | stray_text, duplicate_object | 89.6 | `PASS` |  |
-| `zimage/handshake/101` | Clean | extra_head | 84.2 | `RETRY` |  |
-| `zimage/handshake/102` | Clean | extra_head | 84.2 | `RETRY` |  |
+| `zimage/handshake/101` | Clean | None | 100.0 | `PASS` |  |
+| `zimage/handshake/102` | Clean | None | 100.0 | `PASS` |  |
 | `zimage/handshake/103` | Clean | None | 100.0 | `PASS` |  |
-| `zimage/handshake/104` | Clean | extra_head | 84.2 | `RETRY` |  |
-| `zimage/hug/101` | merged_bodies | extra_limbs, extra_limbs | 85.1 | `PASS` |  |
+| `zimage/handshake/104` | Clean | None | 100.0 | `PASS` |  |
+| `zimage/hug/101` | merged_bodies | None | 100.0 | `PASS` |  |
 | `zimage/hug/102` | Clean | None | 100.0 | `PASS` |  |
 | `zimage/hug/103` | merged_bodies | merged_bodies | 94.8 | `PASS` |  |
-| `zimage/hug/104` | Clean | extra_limbs | 91.5 | `PASS` |  |
+| `zimage/hug/104` | Clean | None | 100.0 | `PASS` |  |
 | `zimage/fingers/101` | Clean | None | 100.0 | `PASS` |  |
 | `zimage/fingers/102` | Clean | None | 100.0 | `PASS` |  |
 | `zimage/fingers/103` | Clean | None | 100.0 | `PASS` |  |
 | `zimage/fingers/104` | Clean | None | 100.0 | `PASS` |  |
-| `owner/owner_hug_00084.png` | stray_text | extra_limbs, stray_text, duplicate_object | 79.7 | `RETRY` |  |
+| `owner/owner_hug_00084.png` | stray_text | stray_text, duplicate_object | 89.6 | `PASS` |  |
 
 ## 5. Architectural Verification & Commercial Monetization
 - Face stage: YuNet and SFace (Apache 2.0); pose: DWPose (Apache 2.0, ONNX); inpaint checkpoint: Animagine XL (CreativeML Open RAIL++-M). InsightFace antelopev2 and Qwen Image 2.1 are not used (non-commercial).
