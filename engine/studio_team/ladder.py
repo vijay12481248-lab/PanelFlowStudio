@@ -169,7 +169,7 @@ class EscalationLadder:
             title=f"Stage {ctx.stage_key} is stuck",
             payload={"work_order_id": ctx.work_order_id, "stage": ctx.stage_key, "role": ctx.role,
                      "last_error": failure.error, "attempts": attempts,
-                     "note": cap_result("every rung of the escalation ladder was tried", 200)},
+                     "note": "every rung of the escalation ladder was tried"},
         )
         self._note(ctx, Rung.INBOX, "inbox item raised", f"approval item {approval_id} ({kind})", None, attempts)
         return LadderOutcome(ok=False, rung=Rung.INBOX.value, attempts=attempts, approval_id=approval_id)

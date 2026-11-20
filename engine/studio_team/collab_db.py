@@ -98,6 +98,13 @@ _TABLES = [
 def ensure_collab_tables() -> None:
     """Create only the collaboration tables (idempotent)."""
     Base.metadata.create_all(bind=db_session.engine, tables=_TABLES)
+    # create_all never adds a column to an existing table: add the ones introduced after the first release.
+    from sqlalchemy import inspect, text  # noqa: PLC0415
+
+    columns = {c["name"] for c in inspect(db_session.engine).get_columns("studio_stages")}
+    if "t3_consulted" not in columns:
+        with db_session.engine.begin() as conn:
+            conn.execute(text("ALTER TABLE studio_stages ADD COLUMN t3_consulted BOOLEAN NOT NULL DEFAULT 0"))
 
 
 def run_in_session(fn: Callable, *, write: bool = False):

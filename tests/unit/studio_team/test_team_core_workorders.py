@@ -252,3 +252,24 @@ def test_enqueue_refuses_a_work_order_that_is_already_queued(store):
             enqueue_work_order(db, wo, enqueue=lambda *a, **k: "job-2")
         store.set_status(wo, "waiting_manager")
         assert enqueue_work_order(db, wo, enqueue=lambda *a, **k: "job-3")[1] == "job-3"
+
+
+def test_a_cancelled_run_does_not_leave_the_order_running_so_it_can_be_enqueued_again(store):
+    from engine.database.models import Base
+    from engine.database.session import SessionLocal
+    Base.metadata.create_all(bind=db_session.engine)
+    wo = store.create(_plan())
+    with pytest.raises(RuntimeError, match="cancelled"):
+        asyncio.run(run_work_order(wo, handlers={"noop": noop_handler}, is_cancelled=lambda: True, store=store))
+    assert store.get(wo)["status"] == "failed"
+    with SessionLocal() as db:
+        assert enqueue_work_order(db, wo, enqueue=lambda *a, **k: "job-9")[1] == "job-9"
+
+
+def test_ensure_tables_adds_the_t3_column_to_an_older_table():
+    from engine.studio_team.collab_db import ensure_collab_tables
+    with db_session.engine.begin() as conn:
+        conn.execute(text("ALTER TABLE studio_stages DROP COLUMN t3_consulted"))
+    ensure_collab_tables()
+    with db_session.engine.connect() as conn:
+        assert conn.execute(text("SELECT t3_consulted FROM studio_stages LIMIT 1")).fetchall() is not None

@@ -166,7 +166,7 @@ def test_two_concurrent_deciders_only_one_wins(store):
 
 
 @pytest.mark.parametrize("client", ["Producer", "DIRECTOR", "image-artist", "Image.Artist", "compliance-publisher",
-                                    "engineer2", "quality_reviewer_x", "Voice_Audio", "mcp-crew", "agent7"])
+                                    "engineer2", "quality_reviewer_x", "Voice_Audio", "mcp-crew", "agent7", "imageartist", "qualityreviewer", "team-producer", "panelflow.director"])
 def test_agent_looking_client_names_in_any_spelling_are_refused(store, client):
     aid = _submit(store)
     with pytest.raises(AgentCannotApprove):

@@ -162,8 +162,8 @@ class AgentRuntime:
                     else await self._router.complete(req)
             except BrainError as exc:
                 text = str(exc) or type(exc).__name__
-                not_json = isinstance(exc, AllBrainsFailed) and bool(exc.reasons) and all(
-                    "not a JSON object" in r for r in exc.reasons)
+                tried = [r for r in getattr(exc, "reasons", []) if not r.endswith((": cloud_not_allowed", ": rights_gated"))]
+                not_json = isinstance(exc, AllBrainsFailed) and bool(tried) and all("not a JSON object" in r for r in tried)
                 if not_json:  # every target answered, none with JSON: the model's fault; costs a step
                     step.note = "reply was not a JSON object"
                     observation = "ERROR: your reply was not a single JSON object. Reply with exactly one JSON object."

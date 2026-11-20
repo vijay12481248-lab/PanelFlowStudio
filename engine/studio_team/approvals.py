@@ -99,8 +99,9 @@ def _check_source(source: str) -> str:
         raise AgentCannotApprove("a decision must come from the desktop app or from an outside MCP client (mcp:<client>)")
     client = match.group(2)
     if client is not None:
-        norm = client.lower().replace("-", "_").replace(".", "_")
-        if _AGENT_LOOKING.search(norm) or any(norm == r or norm.startswith(r) for r in ROLE_IDS):
+        norm = re.sub(r"[^a-z0-9]", "", client.lower())  # "Image-Artist", "image.artist", "imageartist" all alike
+        roles = [re.sub(r"[^a-z0-9]", "", r) for r in ROLE_IDS]
+        if _AGENT_LOOKING.search(norm) or any(r in norm for r in roles):
             raise AgentCannotApprove("that MCP client name looks like a crew agent")
     return source
 

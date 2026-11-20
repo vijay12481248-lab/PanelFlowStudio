@@ -269,3 +269,9 @@ def test_mixed_failures_are_an_error_not_a_model_fault(registry):
     router = FakeRouter(AllBrainsFailed(["ollama:m: model output was not a JSON object", "ollama:n: request timed out"]))
     out = run(_runtime(registry, router))
     assert out.status == "error"
+
+
+def test_skipped_cloud_target_does_not_hide_a_not_json_reply(registry):
+    router = FakeRouter(AllBrainsFailed(["ollama:m: model output was not a JSON object", "sdk:g: rights_gated"]), final("ok"))
+    out = run(_runtime(registry, router))
+    assert out.status == "final" and out.steps[0].action == "invalid"

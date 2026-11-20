@@ -326,7 +326,7 @@ def _notify(bus: Optional[MessageBus], **kw: Any) -> None:
         log.error("bus note failed (%s)", type(exc).__name__)
 
 
-async def run_work_order(
+async def _run_work_order(
     work_order_id: str,
     *,
     handlers: Optional[Dict[str, StageHandler]] = None,
@@ -421,6 +421,20 @@ async def run_work_order(
                 if key in nxt["depends_on"] and nxt["role"] != role:
                     _notify(bus, kind="handoff", sender=role, recipient=nxt["role"], channel_id=channel_id,
                             work_order_id=work_order_id, stage_key=nxt["key"], subject=f"{key} ready for {nxt['key']}")
+
+
+async def run_work_order(work_order_id: str, *, store: Optional[WorkOrderStore] = None, **kwargs: Any) -> dict:
+    """See ``_run_work_order``. If anything raises (cancel, a store error), the order is marked ``failed`` before the
+    exception goes on, so it can never stay ``running`` and lock out ``enqueue_work_order``."""
+    store = store or WorkOrderStore()
+    try:
+        return await _run_work_order(work_order_id, store=store, **kwargs)
+    except BaseException as exc:
+        try:
+            store.set_status(work_order_id, "failed", f"stopped: {type(exc).__name__}")
+        except Exception as inner:  # noqa: BLE001 - the original exception is the one to raise
+            log.error("could not mark work order failed (%s)", type(inner).__name__)
+        raise
 
 
 # ----- JobManager integration (durable: a restart rehydrates through the registered factory) -----
