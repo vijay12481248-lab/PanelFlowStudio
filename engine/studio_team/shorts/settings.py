@@ -15,7 +15,7 @@ ALLOWED_SETTINGS: Dict[str, Dict[str, tuple]] = {
     "music": {"seed_bump": ("int", 0, 50)},
     "animation": {"clip_mode": ("enum", CLIP_MODES), "seed_bump": ("int", 0, 50)},
     "assembly": {"force": ("bool",)},
-    "review": {"freeze_limit_s": ("float", 0.5, 30.0), "frames": ("int", 3, 12)},
+    "review": {},  # gate thresholds are the owner's: planned in the work order params, never offered by the ladder or a model
     "packaging": {},
 }
 

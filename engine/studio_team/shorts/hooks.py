@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import os
 import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -50,15 +52,20 @@ def fix_recipe_hook(atlas_ask: Optional[Callable] = None) -> Hook:
     return hook
 
 
+def _default_wf() -> str:
+    from .reel_api import reel_module  # noqa: PLC0415
+    return reel_module().IMG_WF
+
+
 def alt_recipe_hook() -> Hook:
     def hook(failure: Failure, ctx: StageContext) -> Optional[Offer]:
         s, cur = failure.stage_key, failure.settings
         if s == "pictures":
-            now = cur.get("img_wf", "zimage_turbo")
+            now = cur.get("img_wf") or _default_wf()
             other = next(w for w in IMG_WORKFLOWS if w != now)
             return Offer(filter_settings(s, {"img_wf": other}), f"alternative recipe: draw with {other} instead of {now}")
         if s == "animation":
-            now = cur.get("clip_mode", "turbo4")
+            now = cur.get("clip_mode") or os.environ.get("REEL_CLIP_MODE", "turbo4")
             other = next(m for m in CLIP_MODES if m != now)
             return Offer(filter_settings(s, {"clip_mode": other}), f"alternative recipe: {other} clips instead of {now}")
         if s == "music":
@@ -121,7 +128,7 @@ def _filtered(hook: Hook) -> Hook:
 def make_hooks(*, runtime: Any, router: Any, atlas_ask: Optional[Callable] = None) -> Dict[Rung, Hook]:
     return {
         Rung.RETRY_FIX: fix_recipe_hook(atlas_ask),
-        Rung.ALT_RECIPE: alt_recipe_hook(),
+        Rung.ALT_RECIPE: _filtered(alt_recipe_hook()),
         Rung.ASK_PEER: peer_hook(runtime),
         Rung.REPLAN: replan_hook(runtime),
         Rung.T3_CONSULT: _filtered(make_t3_consult(router, "producer", atlas_ask)),
@@ -130,7 +137,7 @@ def make_hooks(*, runtime: Any, router: Any, atlas_ask: Optional[Callable] = Non
 
 def default_ladder(bus: Any, approvals: Any, store: Any = None) -> EscalationLadder:
     """The ladder the real job uses. If the brain layer cannot be built, the recipe rungs still work and the rest are skipped."""
-    hooks: Dict[Rung, Hook] = {Rung.RETRY_FIX: fix_recipe_hook(), Rung.ALT_RECIPE: alt_recipe_hook()}
+    hooks: Dict[Rung, Hook] = {Rung.RETRY_FIX: fix_recipe_hook(), Rung.ALT_RECIPE: _filtered(alt_recipe_hook())}
     try:
         from engine.api.routers.team import get_services  # noqa: PLC0415
 
@@ -144,6 +151,6 @@ def default_ladder(bus: Any, approvals: Any, store: Any = None) -> EscalationLad
         except Exception:  # noqa: BLE001
             atlas_ask = None
         hooks = make_hooks(runtime=runtime, router=router, atlas_ask=atlas_ask)
-    except Exception:  # noqa: BLE001 - class name only is logged by the ladder when a rung is skipped
-        pass
+    except Exception as exc:  # noqa: BLE001 - class name only
+        logging.getLogger("panelflow.studio_team.shorts").warning("brain layer unavailable for the ladder (%s): recipe rungs only", type(exc).__name__)
     return EscalationLadder(hooks, bus, approvals, store)

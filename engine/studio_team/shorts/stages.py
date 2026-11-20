@@ -4,6 +4,7 @@ Handlers are synchronous: the work order runs them in a worker thread."""
 from __future__ import annotations
 
 from typing import Callable, Dict
+import re
 
 from ..workorders import StageContext, StageError
 from .reel_api import load_reel, out_dir, reel_module
@@ -26,7 +27,7 @@ def _run(fn: Callable, *args, **kwargs) -> dict:
     try:
         return fn(*args, **kwargs)
     except mod.ReelStageError as exc:
-        text = str(exc)
+        text = re.sub(r"[A-Za-z]:[/\\][^\s'\"\]]+", lambda m: re.split(r"[/\\]", m.group(0))[-1], str(exc))  # file names only, no folders
         raise StageError(text, "engine_defect" if ("not found" in text or "preflight" in text) else "generic") from None
 
 
@@ -45,7 +46,8 @@ def narration(ctx: StageContext) -> dict:
 def pictures(ctx: StageContext) -> dict:
     s = filter_settings("pictures", ctx.settings)
     # auto_repair is never requested: an inpainted patch is not publishable without the owner's look (Plan A).
-    return _run(reel_module().do_pictures, reel_of(ctx), out_dir(), img_wf=s.get("img_wf"), seed_bump=s.get("seed_bump", 0))
+    # changed settings redraw EVERY picture: one reel never mixes two drawing models
+    return _run(reel_module().do_pictures, reel_of(ctx), out_dir(), img_wf=s.get("img_wf"), seed_bump=s.get("seed_bump", 0), redraw=bool(s))
 
 
 def music(ctx: StageContext) -> dict:
@@ -55,7 +57,7 @@ def music(ctx: StageContext) -> dict:
 
 def animation(ctx: StageContext) -> dict:
     s = filter_settings("animation", ctx.settings)
-    return _run(reel_module().do_animation, reel_of(ctx), out_dir(), mode=s.get("clip_mode"), seed_bump=s.get("seed_bump", 0))
+    return _run(reel_module().do_animation, reel_of(ctx), out_dir(), mode=s.get("clip_mode"), seed_bump=s.get("seed_bump", 0), redraw=bool(s))
 
 
 def assembly(ctx: StageContext) -> dict:

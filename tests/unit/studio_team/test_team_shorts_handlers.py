@@ -69,7 +69,7 @@ def test_every_template_handler_is_registered():
 def test_handler_ignores_unknown_settings():
     assert filter_settings("pictures", {"img_wf": "zimage_turbo", "seed_bump": 3, "auto_repair": True, "evil": "x"}) == {"img_wf": "zimage_turbo", "seed_bump": 3}
     assert filter_settings("pictures", {"img_wf": "../../x", "seed_bump": True}) == {}
-    assert filter_settings("review", {"freeze_limit_s": float("nan")}) == {}
+    assert filter_settings("review", {"freeze_limit_s": 30.0, "frames": 3}) == {}  # gate thresholds are never offered by a model
     assert filter_settings("nope", {"a": 1}) == {}
 
 
@@ -81,7 +81,7 @@ def test_handler_passes_only_allowed_settings(env, monkeypatch):
     seen = {}
     monkeypatch.setattr(mr, "do_pictures", lambda reel, out, **kw: seen.update(kw) or {"files": []})
     stages.pictures(_ctx({"img_wf": "hidream_i1_fast", "seed_bump": 2, "rm": "-rf"}, stage_key="pictures"))
-    assert seen == {"img_wf": "hidream_i1_fast", "seed_bump": 2}
+    assert seen == {"img_wf": "hidream_i1_fast", "seed_bump": 2, "redraw": True}
 
 
 def test_stage_error_category_for_missing_model(env, monkeypatch):
@@ -158,7 +158,7 @@ def test_declarations_not_trusting_pipeline_alone(env):
     spec = review.build_video_spec(REEL, env, approvals=a, ctx=_ctx(), settings={})
     assert "made_for_kids_declared" not in spec.declarations  # no decided card, so the policy gate cannot pass it
     assert spec.declarations["audio_sources_recorded"] is False  # licences not checked by the owner yet
-    assert spec.declarations["synthetic_disclosure_set"] is True
+    assert "synthetic_disclosure_set" not in spec.declarations  # nobody has set it on YouTube yet: not verified, never a pass
     assert spec.caption_styles == ["Cap"] and len(spec.scenes) == 2 and spec.has_music
 
 
@@ -175,8 +175,15 @@ def test_audio_sources_true_only_after_owner_ticks(env):
 
 def test_stills_profile_freeze_limit_setting(env):
     a = ApprovalStore()
-    spec = review.build_video_spec(REEL, env, approvals=a, ctx=_ctx(), settings={"freeze_limit_s": 8.0, "frames": 3})
-    assert spec.profile.freeze_limit_s == 8.0 and spec.frames == 3
+    ctx = _ctx()
+    ctx.params["freeze_limit_s"] = 8.0
+    spec = review.build_video_spec(REEL, env, approvals=a, ctx=ctx, settings={"freeze_limit_s": 30.0})  # ladder settings are ignored
+    assert spec.profile.freeze_limit_s == 8.0
+    assert review.build_video_spec(REEL, env, approvals=a, ctx=_ctx(), settings={"freeze_limit_s": 30.0}).profile.freeze_limit_s == 2.5
+    plan = shorts.parameterise_real(channel_id="c", length_s=28, style="stickman", budget_usd=0, spec_slug=REEL["slug"], freeze_limit_s=6)
+    assert plan["params"]["freeze_limit_s"] == 6.0
+    with pytest.raises(ValueError):
+        shorts.parameterise_real(channel_id="c", length_s=28, style="stickman", budget_usd=0, spec_slug=REEL["slug"], freeze_limit_s=99)
     assert PROFILES["short_vertical"].freeze_limit_s == 2.5 and RenderProfile("x", 1, 1, 1, 2).freeze_limit_s == 2.5
 
 
@@ -243,3 +250,41 @@ def test_packaging_never_uploads(env):
     pkg = json.loads((env / REEL["slug"] / "package.json").read_text())
     assert pkg["privacy"] == "private" and pkg["upload"] == "not done"
     assert "youtube" not in inspect.getsource(review).lower().replace("youtube policy", "")
+
+
+def test_rereview_after_owner_answers(env, monkeypatch):
+    monkeypatch.setattr(review, "run_gates", _passing_report)
+    first = review.review(_ctx())
+    kids = ApprovalStore().list(kind="made_for_kids")[0]["id"]
+    ApprovalStore().decide(kids, "rejected", source="desktop", owner_statement="Not for kids, it is for adults.")
+    seen = {}
+    monkeypatch.setattr(review, "run_gates", lambda spec: seen.update(d=dict(spec.declarations)) or _passing_report(spec))
+    second = shorts.rereview(slug=REEL["slug"], channel_id="ch1", work_order_id="wo1")
+    assert seen["d"]["made_for_kids_declared"] is False and second["card_id"] != first["card_id"] and second["made_for_kids_card"] is None
+
+
+def test_audio_tick_lost_when_file_regenerated(env):
+    review.audio_sources(REEL, env)
+    p = env / REEL["slug"] / "audio_sources.json"
+    data = json.loads(p.read_text())
+    for e in data["entries"]:
+        e["licence_checked_by_owner"] = True
+    p.write_text(json.dumps(data))
+    assert review.audio_sources(REEL, env)["recorded"] is True
+    (env / REEL["slug"] / "audio" / "music" / "music_1.wav").write_bytes(b"regenerated, longer")
+    assert review.audio_sources(REEL, env)["recorded"] is False
+
+
+def test_changed_settings_redraw_everything_and_errors_lose_folders(env, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(mr, "do_pictures", lambda reel, out, **kw: seen.update(kw) or {"files": []})
+    stages.pictures(_ctx({"img_wf": "hidream_i1_fast"}, stage_key="pictures"))
+    assert seen["redraw"] is True
+    stages.pictures(_ctx({}, stage_key="pictures"))
+    assert seen["redraw"] is False
+    def boom(*a, **k):
+        raise mr.ReelStageError(r"voice reference missing: C:\Users\x\voice_references\a.wav")
+    monkeypatch.setattr(mr, "do_narration", boom)
+    with pytest.raises(StageError) as e:
+        stages.narration(_ctx(stage_key="narration"))
+    assert "Users" not in str(e.value) and "a.wav" in str(e.value)

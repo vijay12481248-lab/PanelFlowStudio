@@ -126,3 +126,11 @@ def test_default_ladder_has_recipe_rungs_even_without_brain(env, monkeypatch):
     monkeypatch.setattr(team, "get_services", lambda: (_ for _ in ()).throw(RuntimeError("no brain")))
     ladder = hooks.default_ladder(bus, approvals, store)
     assert set(ladder._hooks) == {Rung.RETRY_FIX, Rung.ALT_RECIPE}
+
+
+def test_alt_recipe_default_is_the_real_default_and_out_of_range_seed_is_dropped(monkeypatch):
+    from engine.studio_team.shorts import reel_api
+    monkeypatch.setattr(reel_api.reel_module(), "IMG_WF", "hidream_i1_fast")
+    assert hooks.alt_recipe_hook()(_f(), _ctx()).settings == {"img_wf": "zimage_turbo"}
+    filtered = hooks._filtered(hooks.alt_recipe_hook())
+    assert _run(filtered(_f("music", "voice_audio", settings={"seed_bump": 50}), _ctx("music", "voice_audio"))) is None

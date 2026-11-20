@@ -13,7 +13,6 @@ from ..gates.sync import Scene
 from ..gates.watch import PROFILES
 from ..workorders import StageContext, StageError
 from .reel_api import out_dir, reel_module
-from .settings import filter_settings
 from .stages import reel_of
 
 OWN_CAPTION_STYLES = ["Cap"]  # the on-screen hook title ("Hook" style) is not a caption
@@ -64,7 +63,9 @@ def audio_sources(reel: dict, out: Path) -> dict:
     for p in sorted((d / "audio" / "music").glob("music_*.wav")):
         entries.append({"file": f"audio/music/{p.name}", "source": "ACE-Step 1.5 (instrumental, generated here)"})
     for e in entries:
-        e["licence_checked_by_owner"] = bool(old.get(e["file"], {}).get("licence_checked_by_owner") is True)
+        size = (d / e["file"]).stat().st_size if (d / e["file"]).is_file() else -1
+        e["size"] = size  # a regenerated file loses the owner's tick
+        e["licence_checked_by_owner"] = bool(old.get(e["file"], {}).get("licence_checked_by_owner") is True and old[e["file"]].get("size") == size)
     path.write_text(json.dumps({"note": "Set licence_checked_by_owner to true for a file only after you have read the model's licence.",
                                 "entries": entries}, indent=2), encoding="utf-8")
     return {"recorded": bool(entries) and all(e["licence_checked_by_owner"] for e in entries), "file": path.name}
@@ -82,21 +83,19 @@ def timing_of(reel: dict, out: Path) -> dict:
 
 
 def build_video_spec(reel: dict, out: Path, *, approvals: Any, ctx: StageContext, settings: dict) -> VideoSpec:
-    s = filter_settings("review", settings)
     d = out / reel["slug"]
     t = timing_of(reel, out)
     scenes = []
     for i, (start, a) in enumerate(zip(t["starts"], t["voice_dur"])):
         scenes.append(Scene(i, start, start + max(3.4, a + 0.4), start + 0.12, start + 0.12 + a))
     profile = PROFILES["short_vertical"]
-    if "freeze_limit_s" in s:
-        profile = dataclasses.replace(profile, freeze_limit_s=float(s["freeze_limit_s"]))
-    publish = (d / "PUBLISH.md").read_text(encoding="utf-8") if (d / "PUBLISH.md").is_file() else ""
+    limit = ctx.params.get("freeze_limit_s")  # from the work order plan only
+    if isinstance(limit, (int, float)) and not isinstance(limit, bool) and 0.5 <= limit <= 30:
+        profile = dataclasses.replace(profile, freeze_limit_s=float(limit))
     kids = made_for_kids_declaration(approvals, ctx.work_order_id, ctx.channel_id)
     declarations: dict = {
         "original_content_added": True,                      # the template is USER_OWNED: own drawings, own script, own voice
         "realistic_synthetic_media": True,                   # the narration is a cloned voice: treated as realistic synthetic media
-        "synthetic_disclosure_set": DISCLOSURE_LINE in publish,  # the upload copy tells the uploader to set it; checked at upload (Plan G)
         "audio_sources_recorded": audio_sources(reel, out)["recorded"],
     }
     if kids is not None:
@@ -104,7 +103,7 @@ def build_video_spec(reel: dict, out: Path, *, approvals: Any, ctx: StageContext
     return VideoSpec(
         video=d / f"{reel['slug']}.mp4", channel_id=ctx.channel_id, profile=profile, workdir=d / "_review", cache_path=out / "_policy_cache.json",
         srt=d / "captions.ass", caption_styles=OWN_CAPTION_STYLES, script=" ".join(sc["line"] for sc in reel["scenes"]), scenes=scenes,
-        has_music=bool(t["has_music"]), declarations=declarations, burned_in_captions=True, frames=int(s.get("frames", 6)),
+        has_music=bool(t["has_music"]), declarations=declarations, burned_in_captions=True, frames=6,
         picture_check=PICTURE_CHECK, fetcher=FETCHER,
     )
 

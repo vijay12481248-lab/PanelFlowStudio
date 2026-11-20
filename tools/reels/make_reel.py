@@ -237,12 +237,12 @@ _ANATOMY = None
 _TEXT_JUDGE = None
 
 
-def _pictures_one(engine, r: dict, out: Path, img_wf: str, seed_bump: int = 0) -> list[str]:
+def _pictures_one(engine, r: dict, out: Path, img_wf: str, seed_bump: int = 0, redraw: bool = False) -> list[str]:
     made = []
     anchor = rdir(r, "panels", "s1.png", out=out)
     for i, s in enumerate(r["scenes"], 1):
         target = rdir(r, "panels", f"s{i}.png", out=out)
-        if have(target) or s.get("reuse"):  # reuse = replay of another scene's picture
+        if (have(target) and not redraw) or s.get("reuse"):  # reuse = replay of another scene's picture; redraw = a retry with changed settings redoes all
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
         t0 = time.monotonic()
@@ -258,10 +258,10 @@ def _pictures_one(engine, r: dict, out: Path, img_wf: str, seed_bump: int = 0) -
     return made
 
 
-def do_pictures(reel: dict, out: Path | None = None, img_wf: str | None = None, seed_bump: int = 0) -> dict:
+def do_pictures(reel: dict, out: Path | None = None, img_wf: str | None = None, seed_bump: int = 0, redraw: bool = False) -> dict:
     out, wf = Path(out or OUT), img_wf or IMG_WF
     client, reg, ArtEngine = _engine()
-    made = _pictures_one(ArtEngine(client, reg), reel, out, wf, seed_bump)
+    made = _pictures_one(ArtEngine(client, reg), reel, out, wf, seed_bump, redraw)
     return {"files": [f"s{i}.png" for i in range(1, len(reel["scenes"]) + 1) if have(rdir(reel, "panels", f"s{i}.png", out=out))], "made": len(made), "workflow": wf}
 
 
@@ -314,11 +314,11 @@ def _clip_setup(mode: str) -> dict:
                 patch=_patch_workflow, videos=_history_videos)
 
 
-def _clips_one(r: dict, out: Path, mode: str, setup: dict, seed_bump: int = 0) -> list[str]:
+def _clips_one(r: dict, out: Path, mode: str, setup: dict, seed_bump: int = 0, redraw: bool = False) -> list[str]:
     made = []
     for i, s in enumerate(r["scenes"], 1):
         clip, panel = rdir(r, "clips", f"s{i}.mp4", out=out), rdir(r, "panels", f"s{i}.png", out=out)
-        if have(clip) or s.get("still") or s.get("reuse"):  # "still" = an insert shot that is only a picture with camera moves (tools/reels/cine.py)
+        if (have(clip) and not redraw) or s.get("still") or s.get("reuse"):  # "still" = an insert shot that is only a picture with camera moves (tools/reels/cine.py)
             continue
         if not have(panel):
             raise ReelStageError(f"{panel} missing: run the art stage first")
@@ -341,10 +341,10 @@ def _clips_one(r: dict, out: Path, mode: str, setup: dict, seed_bump: int = 0) -
     return made
 
 
-def do_animation(reel: dict, out: Path | None = None, mode: str | None = None, seed_bump: int = 0) -> dict:
+def do_animation(reel: dict, out: Path | None = None, mode: str | None = None, seed_bump: int = 0, redraw: bool = False) -> dict:
     """mode: turbo4 (default, ~2 min per clip) or fast8 (FastH3 8-step, ~3-5 min); REEL_CLIP_MODE sets the default."""
     out, mode = Path(out or OUT), mode or os.environ.get("REEL_CLIP_MODE", "turbo4")
-    made = _clips_one(reel, out, mode, _clip_setup(mode), seed_bump)
+    made = _clips_one(reel, out, mode, _clip_setup(mode), seed_bump, redraw)
     return {"files": [f"s{i}.mp4" for i in range(1, len(reel["scenes"]) + 1) if have(rdir(reel, "clips", f"s{i}.mp4", out=out))], "made": len(made), "mode": mode}
 
 
