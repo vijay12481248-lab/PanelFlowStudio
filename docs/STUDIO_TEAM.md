@@ -1,0 +1,84 @@
+# Studio Team: the brain layer
+
+Design and decisions: `docs/superpowers/specs/2026-11-20-studio-team-agents-design.md` (sections 5.1, 12, 13).
+Code: `engine/studio_team/` (brains) and `engine/api/routers/team.py` (settings API under `/api/team`).
+
+## What it is
+
+Every agent in the Studio Team crew gets its model calls from one place, the **brain router**. The router decides which model
+may be used, whether the material is allowed to leave this PC, what happens when a model fails, and writes one line per attempt
+into a **ledger** (tokens, time, cost, which model). No agent talks to a model directly. Nothing is mocked: if no brain works,
+the call fails with a clear reason instead of returning a made-up answer.
+
+## The nine roles and their default brains
+
+Producer, Director, Image Artist, Animator, Voice and Audio, Editor, Quality Reviewer, Compliance and Publisher, Engineer.
+All nine start on the **same local brain: Ollama `qwen3.5:9b` on this PC**, with cloud off and no escalation. Only the "tier"
+label differs (Producer, Director and Compliance are T2, Engineer is T3, the others T1); it matters for the ledger and for later
+escalation rules. You change a role's brain with `PUT /api/team/profiles/{role}`.
+
+## Adding a provider and a key
+
+A provider is any service that speaks the OpenAI chat format (OpenRouter, LM Studio, Groq, ...). Register it, then put it in a
+role's profile.
+
+```
+curl -X PUT http://127.0.0.1:8765/api/team/providers/openrouter ^
+  -H "Content-Type: application/json" ^
+  -d "{\"kind\":\"openrouter\",\"endpoint\":\"https://openrouter.ai/api/v1\",\"models\":[\"some/model\"],\"api_key\":\"PLACEHOLDER-KEY\"}"
+curl -X POST http://127.0.0.1:8765/api/team/providers/openrouter/test
+```
+
+Other calls: `GET /api/team/providers`, `DELETE /api/team/providers/{id}`, `GET/PUT /api/team/profiles`, `GET/PUT /api/team/settings`
+(the AGY switch), `GET /api/team/ledger/summary`. **Keys are write-only**: you can send one in, but no call ever returns it
+(you only see `has_key: true`). They are stored encrypted with Windows DPAPI, so the file only opens for your Windows user on this PC.
+A key is only sent over https, or to this computer.
+
+## Cloud rules, in plain words
+
+- Cloud brains are **off by default**. A role may use one only if its profile says `allow_cloud: true`.
+- **Material under a rights gate (anime frames, manga pages) never goes to a cloud brain**, even if the role allows cloud.
+- `local` means **this computer only** (`localhost`, `127.0.0.1`, `::1`). Marking a LAN address as `local` is refused.
+- `lan_trusted` (a machine on your home network you trust) exists in the store, but you **cannot set it through the API yet**.
+- Changing a provider's **address requires entering its key again**, so a saved key can never follow a new host.
+
+## Fallback and escalation
+
+If a brain fails, the router tries the next one **in that role's own profile list**, never one it invents. Escalation (asking a
+stronger brain, with a written reason) uses only the profile's own escalation list. Every attempt, success, failure or skip, is
+recorded, and the result says which brain was passed over first, so a quiet downgrade is visible.
+
+## The ledger
+
+One row per attempt: role, brain, tier, tokens in and out, time, cost, ok or error, and for the prompt only a **hash and the
+length, never the text** (nor system text, keys or answers). Errors are stored in a short sanitised form. The summary
+(`/api/team/ledger/summary`) gives calls, tokens, cost and `frontier_share` (tokens in T3 calls divided by all tokens).
+
+## Not built or limited on purpose
+
+- The **`agy` backend is not built yet**. It runs Google's `agy` program under your own login, so it needs your go-ahead after
+  you have read Google's terms. Until then an `agy` target fails with "no backend registered".
+- The **SDK backend ships with all tools switched off** (the model can only answer, never touch files or run commands) and an
+  **empty price table**, so SDK calls are recorded with cost 0 and **dollar budgets do not see SDK spend yet**.
+
+## Measured on this PC (2026-11-20, `tools/studio_team/brain_smoke.py`)
+
+The smoke script sends one tiny request (`{"ok": true}` as structured JSON) for each role through the real router to the real
+Ollama, in a throwaway data folder so your real keys and database are untouched (`--use-real-config` is the only way to use them).
+Result: **9 of 9 roles answered correctly, about 8.2 s each**.
+
+The catch is that `qwen3.5:9b` is a thinking model: for a 10-token answer it spent **556 output tokens** (19 in) on thinking. The
+backend refuses an empty or cut-off answer instead of passing it on, so the token limit matters. Measured with `--max-tokens`:
+256 and 512 fail ("empty completion, finish_reason=length"); **1024, 2048 (the default), 4096 and 8192 all work**, same 556 tokens,
+about 8.4 s. The default of 2048 is therefore fine for tiny requests, but a real task that makes the model think longer needs
+more room, so expect to raise `max_tokens` on roles that do long work. Also: the ledger counts the Engineer's **tier T3** as
+"frontier" even on the local brain, so `frontier_share` is 0.11 when all nine roles run once, not 0.0.
+
+## Not verified yet
+
+- No real SDK call (no Gemini key exists; the live test is skipped).
+- No real gateway provider (OpenRouter and similar) called with a real key.
+- No desktop screen for any of this; it is API only.
+- The engine on `:8765` was not exercised: the smoke script and tests build the services directly. The `curl` lines above
+  follow the code but were not run against a live engine.
+- Escalation, budgets and the cloud gate are covered by unit tests only, not by real cloud calls.
