@@ -40,10 +40,10 @@ def _result(tokens_in=10, tokens_out=20, cost="0.5", backend=Backend.OLLAMA, mod
 
 
 def _record(ledger, *, prompt="hello", brief_id=None, agent_id="writer", tier=Tier.T1,
-            tokens_in=10, tokens_out=20, cost="0.5", target=TARGET, ok=True, error=None):
+            tokens_in=10, tokens_out=20, cost="0.5", target=TARGET, ok=True, error=None, cloud=False):
     req = BrainRequest(agent_id=agent_id, prompt=prompt, brief_id=brief_id)
     res = _result(tokens_in, tokens_out, cost, target.backend, target.model) if ok else None
-    ledger.record(req=req, target=target, tier=tier, ok=ok, result=res, error=error, cloud=False)
+    ledger.record(req=req, target=target, tier=tier, ok=ok, result=res, error=error, cloud=cloud)
 
 
 def test_record_stores_hash_not_prompt_text(ledger):
@@ -84,7 +84,7 @@ def test_spend_filters_by_brief(ledger):
 
 def test_summary_frontier_share(ledger):
     _record(ledger, tier=Tier.T1, tokens_in=400, tokens_out=600)
-    _record(ledger, tier=Tier.T3, tokens_in=300, tokens_out=700, target=CLOUD_TARGET)
+    _record(ledger, tier=Tier.T3, tokens_in=300, tokens_out=700, target=CLOUD_TARGET, cloud=True)
     s = ledger.summary()
     assert set(s) == {"calls", "tokens_in", "tokens_out", "cost_usd", "by_tier", "by_backend", "frontier_share"}
     assert s["frontier_share"] == 0.5
@@ -93,11 +93,36 @@ def test_summary_frontier_share(ledger):
     assert s["by_tier"] == {"T1": 1000, "T3": 1000}
     assert s["by_backend"] == {"ollama": 1000, "sdk": 1000}
     assert isinstance(s["cost_usd"], str) and Decimal(s["cost_usd"]) == Decimal("1.0")
+    assert s["cost_usd"] == "1.000000"
+
+
+def test_frontier_share_ignores_local_t3(ledger):
+    _record(ledger, tier=Tier.T3, tokens_in=500, tokens_out=500)  # local Ollama at tier T3
+    s = ledger.summary()
+    assert s["frontier_share"] == 0.0 and s["by_tier"] == {"T3": 1000}
+
+
+def test_frontier_share_counts_cloud_t3(ledger):
+    _record(ledger, tier=Tier.T3, tokens_in=500, tokens_out=500, target=CLOUD_TARGET, cloud=True)
+    assert ledger.summary()["frontier_share"] == 1.0
+
+
+def test_frontier_share_ignores_cloud_below_t3(ledger):
+    _record(ledger, tier=Tier.T1, tokens_in=500, tokens_out=500, target=CLOUD_TARGET, cloud=True)
+    _record(ledger, tier=Tier.T2, tokens_in=500, tokens_out=500, target=CLOUD_TARGET, cloud=True)
+    assert ledger.summary()["frontier_share"] == 0.0
+
+
+def test_frontier_share_mixed(ledger):
+    _record(ledger, tier=Tier.T3, tokens_in=500, tokens_out=500)  # 1000 local T3
+    _record(ledger, tier=Tier.T3, tokens_in=500, tokens_out=500, target=CLOUD_TARGET, cloud=True)  # 1000 cloud T3
+    _record(ledger, tier=Tier.T1, tokens_in=1000, tokens_out=1000, target=CLOUD_TARGET, cloud=True)  # 2000 cloud T1
+    assert ledger.summary()["frontier_share"] == 0.25
 
 
 def test_summary_empty_and_since(ledger):
     s = ledger.summary()
-    assert s["calls"] == 0 and s["frontier_share"] == 0.0 and s["cost_usd"] == "0"
+    assert s["calls"] == 0 and s["frontier_share"] == 0.0 and s["cost_usd"] == "0.000000"
     _record(ledger)
     assert ledger.summary(since=time.time() + 60)["calls"] == 0
     assert ledger.summary(since=time.time() - 60)["calls"] == 1

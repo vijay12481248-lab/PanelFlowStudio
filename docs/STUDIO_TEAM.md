@@ -15,29 +15,47 @@ the call fails with a clear reason instead of returning a made-up answer.
 Producer, Director, Image Artist, Animator, Voice and Audio, Editor, Quality Reviewer, Compliance and Publisher, Engineer.
 All nine start on the **same local brain: Ollama `qwen3.5:9b` on this PC**, with cloud off and no escalation. Only the "tier"
 label differs (Producer, Director and Compliance are T2, Engineer is T3, the others T1); it matters for the ledger and for later
-escalation rules. You change a role's brain with `PUT /api/team/profiles/{role}`.
+escalation rules ("tier" is just a strength label: T0 no model at all, T1 small or cheap, T2 mid, T3 the strongest, "frontier"). You change a role's brain with `PUT /api/team/profiles/{role}`.
 
 ## Adding a provider and a key
 
-A provider is any service that speaks the OpenAI chat format (OpenRouter, LM Studio, Groq, ...). Register it, then put it in a
-role's profile.
+A provider is any service that speaks the OpenAI chat format (OpenRouter, LM Studio, Groq, ...); the engine calls this kind a
+"gateway". Register it, then put it in a role's profile.
+
+Every call to the engine needs the engine's access token in the `X-PanelFlow-Token` header. The token is the text inside the file
+`.engine_token` in the project folder (the launcher creates it), or the value of the `PANELFLOW_ENGINE_TOKEN` environment variable.
+Put the real token where `<TOKEN>` stands below and a real key where `PLACEHOLDER-KEY` stands.
+
+In Command Prompt (cmd.exe):
 
 ```
 curl -X PUT http://127.0.0.1:8765/api/team/providers/openrouter ^
-  -H "Content-Type: application/json" ^
+  -H "X-PanelFlow-Token: <TOKEN>" -H "Content-Type: application/json" ^
   -d "{\"kind\":\"openrouter\",\"endpoint\":\"https://openrouter.ai/api/v1\",\"models\":[\"some/model\"],\"api_key\":\"PLACEHOLDER-KEY\"}"
-curl -X POST http://127.0.0.1:8765/api/team/providers/openrouter/test
+curl -X POST -H "X-PanelFlow-Token: <TOKEN>" http://127.0.0.1:8765/api/team/providers/openrouter/test
 ```
+
+In PowerShell, use `curl.exe` (plain `curl` there is a different command). Save the JSON in a file first, for example `body.json`
+holding `{"kind":"openrouter","endpoint":"https://openrouter.ai/api/v1","models":["some/model"],"api_key":"PLACEHOLDER-KEY"}`, then:
+
+```
+curl.exe -X PUT http://127.0.0.1:8765/api/team/providers/openrouter -H "X-PanelFlow-Token: <TOKEN>" -H "Content-Type: application/json" -d "@body.json"
+curl.exe -X POST -H "X-PanelFlow-Token: <TOKEN>" http://127.0.0.1:8765/api/team/providers/openrouter/test
+```
+
+Delete `body.json` afterwards, since it holds the key in plain text.
 
 Other calls: `GET /api/team/providers`, `DELETE /api/team/providers/{id}`, `GET/PUT /api/team/profiles`, `GET/PUT /api/team/settings`
 (the AGY switch), `GET /api/team/ledger/summary`. **Keys are write-only**: you can send one in, but no call ever returns it
-(you only see `has_key: true`). They are stored encrypted with Windows DPAPI, so the file only opens for your Windows user on this PC.
+(you only see `has_key: true`). They are stored encrypted with Windows DPAPI (the encryption Windows itself offers to each user account), so the file only opens for your Windows user on this PC.
 A key is only sent over https, or to this computer.
 
 ## Cloud rules, in plain words
 
 - Cloud brains are **off by default**. A role may use one only if its profile says `allow_cloud: true`.
-- **Material under a rights gate (anime frames, manga pages) never goes to a cloud brain**, even if the role allows cloud.
+- A request that is marked **rights-gated** (anime frames, manga pages) is never sent to a cloud brain, even if the role allows cloud:
+  the router skips cloud targets for it. **Nothing marks requests yet**; the crew will do that in a later plan, so today this
+  protection exists in the router but no caller switches it on.
 - `local` means **this computer only** (`localhost`, `127.0.0.1`, `::1`). Marking a LAN address as `local` is refused.
 - `lan_trusted` (a machine on your home network you trust) exists in the store, but you **cannot set it through the API yet**.
 - Changing a provider's **address requires entering its key again**, so a saved key can never follow a new host.
@@ -51,14 +69,16 @@ recorded, and the result says which brain was passed over first, so a quiet down
 ## The ledger
 
 One row per attempt: role, brain, tier, tokens in and out, time, cost, ok or error, and for the prompt only a **hash and the
-length, never the text** (nor system text, keys or answers). Errors are stored in a short sanitised form. The summary
-(`/api/team/ledger/summary`) gives calls, tokens, cost and `frontier_share` (tokens in T3 calls divided by all tokens).
+length, never the text** (nor system text, keys or answers). Errors are stored in a short sanitised form. When a call is an
+escalation, the row also keeps the **escalation reason**: a short label written by the caller (at most 255 characters), never
+prompt text. The summary (`/api/team/ledger/summary`) gives calls, tokens, cost and `frontier_share`: the tokens of **cloud calls
+at tier T3** divided by all tokens, so it is 0 when everything ran on this PC, even for a T3 role on the local brain.
 
 ## Not built or limited on purpose
 
 - The **`agy` backend is not built yet**. It runs Google's `agy` program under your own login, so it needs your go-ahead after
   you have read Google's terms. Until then an `agy` target fails with "no backend registered".
-- The **SDK backend ships with all tools switched off** (the model can only answer, never touch files or run commands) and an
+- The **SDK backend** (Google's Antigravity library, reached with a Gemini key) **ships with all tools switched off** (the model can only answer, never touch files or run commands) and an
   **empty price table**, so SDK calls are recorded with cost 0 and **dollar budgets do not see SDK spend yet**.
 
 ## Measured on this PC (2026-11-20, `tools/studio_team/brain_smoke.py`)
@@ -71,8 +91,7 @@ The catch is that `qwen3.5:9b` is a thinking model: for a 10-token answer it spe
 backend refuses an empty or cut-off answer instead of passing it on, so the token limit matters. Measured with `--max-tokens`:
 256 and 512 fail ("empty completion, finish_reason=length"); **1024, 2048 (the default), 4096 and 8192 all work**, same 556 tokens,
 about 8.4 s. The default of 2048 is therefore fine for tiny requests, but a real task that makes the model think longer needs
-more room, so expect to raise `max_tokens` on roles that do long work. Also: the ledger counts the Engineer's **tier T3** as
-"frontier" even on the local brain, so `frontier_share` is 0.11 when all nine roles run once, not 0.0.
+more room, so expect to raise `max_tokens` on roles that do long work.
 
 ## Not verified yet
 

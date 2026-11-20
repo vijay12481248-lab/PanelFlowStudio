@@ -11,6 +11,10 @@ engine still resolved a path outside it. ``--use-real-config`` is the only way t
 
 Backends that are disabled, unbuilt or without a key are NOT called: they print ``not verified: <reason>``.
 
+Exit codes: 0 = every callable role answered OK; 1 = at least one call failed, or no role was callable;
+2 = usage or configuration error (bad arguments, damaged config, database error; only the exception class
+name is printed).
+
 Usage:
     .venv\\Scripts\\python.exe tools/studio_team/brain_smoke.py
     .venv\\Scripts\\python.exe tools/studio_team/brain_smoke.py --roles producer,editor --max-tokens 4096
@@ -161,6 +165,16 @@ async def _main_async(services, roles, timeout: int) -> int:
 
 
 def main(argv=None) -> int:
+    try:
+        return _main(argv)
+    except SystemExit:
+        raise
+    except Exception as exc:  # noqa: BLE001 - never print a message: it could carry a path or text
+        print(f"smoke aborted: unexpected {type(exc).__name__}")
+        return 2
+
+
+def _main(argv=None) -> int:
     args = _parse_args(argv)
     logging.getLogger("httpx").setLevel(logging.WARNING)
     tmp_root: Path | None = None

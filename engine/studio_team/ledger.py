@@ -16,6 +16,7 @@ from engine.studio_team.schemas import BrainRequest, BrainResult, BrainTarget, T
 
 _ERROR_MAX_CHARS = 500
 _LOCK_RETRIES = 6
+_COST_QUANT = Decimal("0.000001")
 
 
 def _dec(value) -> Decimal:
@@ -92,9 +93,12 @@ class Ledger:
             return sum((_dec(c) for c in session.execute(stmt).scalars()), Decimal("0"))
 
     def summary(self, since: Optional[float] = None) -> dict:
+        """Totals. ``frontier_share`` = tokens (in + out) of rows that were a CLOUD call at tier T3, divided by all
+        tokens; a local T3 role is not frontier spend. 0.0 when there are no tokens. ``cost_usd`` is a plain
+        decimal string with six places."""
         cols = (
             StudioLedgerRecord.tier, StudioLedgerRecord.backend, StudioLedgerRecord.tokens_in,
-            StudioLedgerRecord.tokens_out, StudioLedgerRecord.cost_usd,
+            StudioLedgerRecord.tokens_out, StudioLedgerRecord.cost_usd, StudioLedgerRecord.cloud,
         )
         stmt = select(*cols)
         if since is not None:
@@ -103,9 +107,10 @@ class Ledger:
         cost = Decimal("0")
         by_tier: dict = {}
         by_backend: dict = {}
+        frontier = 0
         with db_session.SessionLocal() as session, warnings.catch_warnings():
             warnings.simplefilter("ignore", SAWarning)
-            for tier, backend, t_in, t_out, c in session.execute(stmt):
+            for tier, backend, t_in, t_out, c, cloud in session.execute(stmt):
                 calls += 1
                 tokens_in += t_in or 0
                 tokens_out += t_out or 0
@@ -114,13 +119,14 @@ class Ledger:
                 tier_name = Tier(tier).name
                 by_tier[tier_name] = by_tier.get(tier_name, 0) + total
                 by_backend[backend] = by_backend.get(backend, 0) + total
+                if cloud and int(tier) == int(Tier.T3):
+                    frontier += total
         all_tokens = tokens_in + tokens_out
-        frontier = by_tier.get(Tier.T3.name, 0)
         return {
             "calls": calls,
             "tokens_in": tokens_in,
             "tokens_out": tokens_out,
-            "cost_usd": str(cost),
+            "cost_usd": format(cost.quantize(_COST_QUANT), "f"),
             "by_tier": by_tier,
             "by_backend": by_backend,
             "frontier_share": (frontier / all_tokens) if all_tokens else 0.0,
