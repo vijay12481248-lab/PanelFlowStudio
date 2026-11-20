@@ -446,15 +446,14 @@ def build_work_order_operation(project_id: str, payload: dict):
 
     def operation(db, progress, is_cancelled):
         from .approvals import ApprovalStore  # noqa: PLC0415 - ladder.py imports this module
-        from .ladder import EscalationLadder  # noqa: PLC0415
 
         from .shorts import register_shorts_handlers  # noqa: PLC0415 - the real stage handlers of the Shorts crew
 
         register_shorts_handlers()
         bus = MessageBus()
-        # No rung hooks yet (Plan F supplies the Atlas recipes, peer asks and re-plan): a failing stage still climbs
-        # the ladder, which logs every rung as skipped and ends in an inbox item instead of a silent failure.
-        ladder = EscalationLadder({}, bus, ApprovalStore())
+        from .shorts.hooks import default_ladder  # noqa: PLC0415 - Plan F: Atlas fix and alternative recipes, peer ask, re-plan, frontier consult
+
+        ladder = default_ladder(bus, ApprovalStore())
         out = asyncio.run(run_work_order(
             work_order_id, handlers=STAGE_HANDLERS, ladder=ladder, bus=bus, is_cancelled=is_cancelled, progress=progress,
         ))
