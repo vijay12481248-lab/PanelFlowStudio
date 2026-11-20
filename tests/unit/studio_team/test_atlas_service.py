@@ -133,3 +133,24 @@ def test_real_build_has_every_kind_and_role(tmp_path):
     for role in ROLE_IDS:
         assert summary["by_owner_role"].get(role, 0) > 0, role
     assert service.status(tmp_path / "out")["drift"]["drift"] is False
+
+
+@pytest.mark.parametrize(
+    "question,role,guide",
+    [
+        ("which image model for a stickman scene", "image_artist", "guide-image-model"),
+        ("how do I animate a still picture", "animator", "guide-video-route"),
+        ("how do I remove a watermark", "editor", "guide-watermark-removal"),
+        ("how do I add background music with ducking", "voice_audio", "guide-music-ducking"),
+        ("which tool uploads to YouTube", "compliance_publisher", "guide-youtube-upload"),
+        ("should I inpaint or redraw a picture with extra hands", "quality_reviewer", "guide-inpaint-vs-redraw"),
+    ],
+)
+def test_real_questions_lead_with_their_guide(tmp_path_factory, question, role, guide):
+    out = tmp_path_factory.getbasetemp() / "atlas_real"
+    if not (out / "atlas.json").is_file():
+        service.build(REAL_ROOT, out)
+    for r in (role, None):
+        answer = service.ask(question, r, out_dir=out)
+        assert answer["results"][0]["id"] == guide, (question, r, [x["id"] for x in answer["results"]])
+        assert answer["chars"] < 4000

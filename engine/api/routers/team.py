@@ -20,6 +20,8 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
 from engine.config.settings import settings
+from engine.studio_team.atlas import service as atlas_service
+from engine.studio_team.atlas.models import AtlasBuildError, AtlasNotBuilt
 from engine.studio_team.backends.agy import AgyBackend
 from engine.studio_team.backends.base import BrainBackend
 from engine.studio_team.backends.openai_compat import OpenAICompatBackend, ollama_backend
@@ -408,3 +410,31 @@ def ledger_summary(since: Optional[float] = Query(default=None)) -> dict:
     services = get_services()
     with _guard():
         return services.ledger.summary(since=since)
+
+
+# -- atlas (read-only; no keys, no writes) -----------------------------------------------------------
+def _atlas_dir() -> Path:
+    """Folder of the built Atlas. Tests replace this function."""
+    return atlas_service.default_out_dir()
+
+
+@router.get("/atlas/ask")
+def atlas_ask(q: str = Query(..., min_length=1, max_length=500), role: Optional[str] = Query(default=None), k: int = Query(default=4, ge=1, le=10)) -> dict:
+    """The few Atlas entries that answer ``q`` (role-owned ones rank higher). Read-only."""
+    try:
+        return atlas_service.ask(q, role, k=k, out_dir=_atlas_dir())
+    except ValueError as exc:  # unknown role
+        raise HTTPException(status_code=422, detail=str(exc))
+    except AtlasNotBuilt as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except AtlasBuildError as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.get("/atlas/status")
+def atlas_status() -> dict:
+    """Is the Atlas built, how big is it, and has it drifted from the registry, MCP tools and sources? Read-only."""
+    try:
+        return atlas_service.status(_atlas_dir())
+    except AtlasBuildError as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
