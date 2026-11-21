@@ -61,9 +61,13 @@ AGENTS: Dict[str, AgentDef] = {a.role: a for a in (
            tools_extra=("atlas_status", "reel_status", "reel_spec_check", "reel_gate_report"),
            handoff=("director", "image_artist", "animator", "voice_audio", "editor", "quality_reviewer", "compliance_publisher")),
     _agent("director", "Director",
-           "write the story, script, shot plan and pacing for the channel's format.",
-           tools_extra=("reel_spec_check",),
-           handoff=("image_artist", "voice_audio"), ask="producer"),
+           "own the film from brief to cut: find the story and its theme, write the script and the hook, cast and block the "
+           "characters, choose each scene's framing, composition, light and colour, direct one clear performance per scene, "
+           "plan the music, the silences and the physical sounds, set the pacing and the loop, keep continuity, and review the "
+           "cut against the plan. Start with director_plan (the beat sheet and every craft decision); write the spec inside it; "
+           "check it with reel_spec_check before handing off.",
+           tools_extra=("reel_spec_check", "director_plan"),
+           guides=("directing",), handoff=("image_artist", "voice_audio"), ask="producer"),
     _agent("image_artist", "Image Artist",
            "choose the image model and workflow per shot and keep style and character consistent.",
            guides=("image_model", "inpaint_vs_redraw"), handoff=("animator", "quality_reviewer"), ask="director"),

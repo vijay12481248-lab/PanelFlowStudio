@@ -16,6 +16,7 @@ Note = Tuple[str, str, str, str]  # (label, text, source path, needle)
 # path (globs allowed) -> (roles with the owner first, tags)
 DOC_SOURCES: Dict[str, Tuple[Tuple[str, ...], str]] = {
     "AGENTS.md": (("engineer", "image_artist"), "rules licences art workflows hidream zimage"),
+    "docs/DIRECTOR.md": (("director", "image_artist", "editor"), "director story script hook beat shot framing light colour performance sound pacing continuity"),
     "docs/ORIGINAL_STORY_STUDIO.md": (("director", "image_artist", "compliance_publisher"), "story shot director art youtube upload series"),
     "docs/SCENE_DIRECTOR.md": (("director", "image_artist"), "scene plan director qwen judges"),
     "docs/ANATOMY_REVIEW.md": (("quality_reviewer", "image_artist"), "anatomy hands extra redraw judges inspector"),

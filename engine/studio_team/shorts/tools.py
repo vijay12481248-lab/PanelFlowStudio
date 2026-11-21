@@ -4,9 +4,16 @@ from __future__ import annotations
 import json
 
 from ..tools import ToolContext, ToolError, ToolRegistry, ToolSpec
+from . import director_craft as craft
 from .reel_api import load_reel, out_dir, reel_module
 
 _SLUG = {"type": "object", "required": ["slug"], "properties": {"slug": {"type": "string", "minLength": 3, "maxLength": 80}}}
+_PLAN = {"type": "object", "required": ["topic"], "properties": {
+    "topic": {"type": "string", "minLength": 2, "maxLength": 200},
+    "brief": {"type": "string", "maxLength": 2000},
+    "length_s": {"type": "integer", "minimum": 8, "maximum": 90},
+    "scenes": {"type": "integer", "minimum": 3, "maximum": 8},
+}}
 
 
 def _reel(slug: str) -> dict:
@@ -21,8 +28,18 @@ def reel_status(ctx: ToolContext, slug: str) -> dict:
 
 
 def reel_spec_check(ctx: ToolContext, slug: str) -> dict:
-    problems = reel_module().check_spec(_reel(slug))
-    return {"slug": slug, "ok": not problems, "problems": problems[:10]}
+    reel = _reel(slug)
+    problems = reel_module().check_spec(reel)
+    notes = (reel.get("director") or {}).get("notes") or []
+    return {"slug": slug, "ok": not problems, "problems": problems[:10], "directing_notes": list(notes)[:12]}
+
+
+def director_plan(ctx: ToolContext, topic: str, brief: str = "", length_s: int = 25, scenes: int = craft.DEFAULT_SCENES) -> dict:
+    """The directing plan before any script is written: the dramatic question, the beat order and what
+    each beat must do, the picture-safe framing, light, colour, performance, sound, continuity and the
+    review checklist. Deterministic and read-only."""
+    plan = craft.build_plan(topic, brief, length_s, scenes)
+    return craft.plan_summary(plan)
 
 
 def reel_gate_report(ctx: ToolContext, slug: str) -> dict:
@@ -43,3 +60,9 @@ def register_shorts_tools(registry: ToolRegistry) -> None:
                                _SLUG, reel_spec_check))
     registry.register(ToolSpec("reel_gate_report", "Read the saved quality gate report of a reel (verdict and who must redo what).",
                                _SLUG, reel_gate_report))
+    registry.register(ToolSpec(
+        "director_plan",
+        "Plan a Short like a film director: dramatic question, beat order, picture-safe framing, light, colour, "
+        "performance, sound, continuity and the review checklist. Read-only and deterministic.",
+        _PLAN, director_plan, max_result_chars=4500,
+    ))
