@@ -105,7 +105,7 @@ def build_video_spec(reel: dict, out: Path, *, approvals: Any, ctx: StageContext
     return VideoSpec(
         video=d / f"{reel['slug']}.mp4", channel_id=ctx.channel_id, profile=profile, workdir=d / "_review", cache_path=out / "_policy_cache.json",
         srt=d / "captions.ass", caption_styles=OWN_CAPTION_STYLES, script=" ".join(sc["line"] for sc in reel["scenes"]), scenes=scenes,
-        has_music=bool(t["has_music"]), declarations=declarations, burned_in_captions=True, frames=6,
+        has_music=bool(t["has_music"]), declarations=declarations, burned_in_captions=True, frames=6, use_asr=bool(ctx.params.get("use_asr", True)),
         picture_check=PICTURE_CHECK, fetcher=FETCHER,
     )
 
