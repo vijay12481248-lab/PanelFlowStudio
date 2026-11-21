@@ -22,6 +22,8 @@ FORBIDDEN_NAME_PARTS = (
     "approve", "decide", "reject", "approval", "grant", "authorize", "authorise", "confirm", "accept",
     "signoff", "sign_off", "resolve", "set_state", "sanction", "override",
 )
+AGENT_HEADER = "X-PanelFlow-Agent"
+
 # An engine tool may never point at an approval / inbox route, whatever the tool is called.
 FORBIDDEN_PATH_RE = re.compile(r"approv|decid|reject|inbox|sign_?off|sanction", re.IGNORECASE)
 MAX_STRING_CHARS = 4000
@@ -206,7 +208,10 @@ def engine_tool(
     async def call(ctx: ToolContext, **args: Any) -> Any:
         client = bridge
         if client is None:
-            from engine.mcp.client_bridge import bridge as client  # noqa: PLC0415
+            from engine.mcp.client_bridge import EngineBridge  # noqa: PLC0415
+
+            # The marker header lets the manager API refuse any decision or write that comes from an agent's tool call.
+            client = EngineBridge(extra_headers={AGENT_HEADER: str(ctx.agent_id)})
         endpoint = path
         for hole in holes:
             endpoint = endpoint.replace("{" + hole + "}", quote(str(args[hole]), safe=""))

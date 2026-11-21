@@ -42,8 +42,9 @@ def get_engine_token() -> str:
 
 
 class EngineBridge:
-    def __init__(self, base_url: str = DEFAULT_ENGINE_URL):
+    def __init__(self, base_url: str = DEFAULT_ENGINE_URL, extra_headers: dict[str, str] | None = None):
         self.base_url = base_url.rstrip("/")
+        self.extra_headers = dict(extra_headers or {})
 
     def get_headers(self) -> dict[str, str]:
         token = get_engine_token()
@@ -54,6 +55,7 @@ class EngineBridge:
         if token:
             headers["X-PanelFlow-Token"] = token
             headers["X-PanelFlow-Control"] = "1"
+        headers.update(self.extra_headers)
         return headers
 
     async def get(self, endpoint: str, timeout_s: float = 60.0) -> Any:
