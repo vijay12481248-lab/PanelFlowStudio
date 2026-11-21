@@ -616,27 +616,16 @@ def build(r, scale, allow_stills):
         fade = np.clip((n - np.arange(n)) / (1.5 * SR), 0, 1)
         mix += (m * gain * fade)[:, None]
 
-    vary = np.random.default_rng(7)
-
-    def put(name, at, g=1.0):
-        x = sfx(name) * g
-        r = vary.uniform(0.9, 1.12)   # every use gets its own pitch and level, so the same effect is not heard as the same sample
-        x = np.stack([np.interp(np.arange(0, len(x) - 1, r), np.arange(len(x)), x[:, c]) for c in (0, 1)], 1).astype(np.float32) * vary.uniform(0.85, 1.0)
-        i = max(0, int(at * SR))
-        mix[i:i + len(x)] += x[: n - i]
-
-    events = []
-    for j, sc in enumerate(plan):
-        for name, at in sc.get("sfx", []):
-            events.append((name, sc["start"] + at, 0.9))
-        if j and sc["tr"] in TR_SFX and sc.get("autosfx", True):
-            nm, off = TR_SFX[sc["tr"]]
-            events.append((nm, sc["start"] + off, 0.9 if nm != "boom" else 0.75))
-        for mv, fr, _ in sc["cam"]:
-            if mv in ("punch", "punchout") and sc.get("autosfx", True):
-                events.append(("thud", sc["start"] + fr * sc["d"], 0.8))
-    for name, at, g in events:
-        put(name, at, g)
+    # sound effects: planned per shot from what the shot shows and says (tools/reels/sfx_plan.py); the report is written next to the video
+    import sfx_plan as sp
+    shots = [sp.Shot(sc["i"], sc["start"], sc["start"] + sc["d"], sc.get("img", ""), sc.get("act", ""), sc.get("line", ""),
+                     [(sc["start"] + LEAD + a, sc["start"] + LEAD + b, tok) for (a, b), tok in zip(sc.get("words", []), sc.get("line", "").split())],
+                     sc.get("beat", ""), sc["tr"], tuple(c[0] for c in sc["cam"]), None, tuple(sc.get("sfx", ()))) for sc in plan]
+    cplan = sp.plan_shots(shots, total, cine=True)
+    bus = sp.render(cplan, np.pad(voice, (0, max(0, n - voice.size)))[:n], SR)
+    mix += bus[:, None]
+    sp.write_report(cplan, shots, d, r["slug"], sp.mix_numbers(voice, bus, SR))
+    print(f"sound effects: {len(cplan.cues)} planned, {len(cplan.rejected)} refused or merged (see {d / 'cue_report.md'})")
     mix = np.clip(mix * 0.9, -1, 1)
     sf.write(str(d / "mix.wav"), mix, SR, subtype="PCM_16")
 
