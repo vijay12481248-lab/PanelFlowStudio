@@ -25,7 +25,7 @@ from pathlib import Path
 import numpy as np
 
 SR = 48000
-IDIOMS = re.compile(r"\b(jaws? (drop\w*|fall\w*)|mouths? (drop\w*|falls?( wide)? open)|sweat drops?|rise and fall|rises and falls|"
+IDIOMS = re.compile(r"\b(jaws? (drop\w*|fall\w*)|mouths? (drop\w*|falls?( wide)? open)|rise and fall|rises and falls|"
                     r"faint(ly)? (golden |warm |white )?(glow\w*|light|smile)|a faint|sneaky|eyes? (drop\w*|fall\w*)|tears? (fall\w*|drop\w*))\b")
 MAX_PER_SHOT = 3
 
@@ -92,7 +92,7 @@ RULES = [
     Rule("whistle", "whistle", r"\b(blow\w*|blew|whistl\w*)\b", r"\bwhistle\b", None, "motion", -14, 6),
     Rule("crowd", "crowd", r"\b(cheer\w*|roar\w*|clap\w*|applaud\w*|shout\w*|yell\w*|scream\w*)\b",
          r"\b(crowd|audience|stadium|fans|spectators)\b", None, "shot_start", -20, 8),
-    Rule("buzz", "buzz", r"\b(flies|flying|hovers?|buzz\w*|circl\w*)\b", r"\b(mosquito|bee|fly|insect|bug)\b", None, "shot_start", -18, 9),
+    Rule("buzz", "buzz", r"\b(flies|flying|hovers?|buzz\w*|circl\w*)\b", r"\b(mosquitoes|mosquito|bees?|insects?|bugs?|flies)\b", None, "shot_start", -18, 9),
     Rule("blackout", "powerdown", r"\b(power (cut|cuts|goes out|outage)|lights? (go|goes|went) out|blackout|goes dark|pitch dark|completely black)\b",
          None, None, "shot_start", -13, 6),
     Rule("heartbeat", "heart", r"\bheart (pounding|racing|beating|pounds)\b", None, None, "shot_start", -17, 8),
@@ -102,7 +102,7 @@ RULES = [
          "motion", -11, 3, "impact"),
     Rule("hit", "slap", r"\b(slap\w*|smack\w*|whack\w*|slam\w*|bang\w*|bonk\w*|punch\w*|hits?|strikes?|struck)\b", None,
          r"\b(slap\w*|smack\w*|whack\w*|slam\w*|bang\w*|punch\w*|hits?|strikes?|struck)\b", "motion", -11, 3, "impact"),
-    Rule("fall", "thud", r"\b(falls?|fell|drops?|dropped|collaps\w*|faints?|tumbl\w*|trips?|slump\w*|flops?)\b", None,
+    Rule("fall", "thud", r"\b(falls?|fell|(?<!sweat )drops?|dropped|collaps\w*|faints?|tumbl\w*|trips?|slump\w*|flops?)\b", None,
          r"\b(falls?|fell|drops?|dropped|collapsed|faints?|trips?)\b", "motion", -12, 3, "impact"),
     Rule("jump", "boing", r"\b(jumps?|jumped|bounc\w*|leaps?|springs?|hops?)\b", None, r"\b(jumps?|jumped|bounc\w*|leaps?|springs?)\b", "motion", -15, 4),
     Rule("run", "run", r"\b(runs?|running|sprint\w*|dash\w*|races)\b", None, r"\b(runs?|running|sprint\w*|dash\w*)\b", "shot_start", -15, 6, "feet"),
@@ -195,15 +195,27 @@ def _anchor(shot: Shot, how: str, effect: str) -> tuple[float, str, str]:
     return shot.start + 0.05, "shot_start", "guess: nothing in the shot fixes the moment, so the shot start"
 
 
+def _near(vis: str, action: str, source: str | None, span: int = 45):
+    """(action match, source match) with the source named within `span` characters of the action, else None: 'a clock on the wall' and 'the TV showing a city' are not 'the clock shows'."""
+    acts = list(re.finditer(action, vis, re.I))
+    if not source:
+        return (acts[0], acts[0]) if acts else None
+    for a in acts:
+        for m in re.finditer(source, vis, re.I):
+            if abs(m.start() - a.start()) <= span:
+                return a, m
+    return None
+
+
 def plan_shot(shot: Shot) -> tuple[list, list]:
     vis, cues, rej, used = shot.visual, [], [], set()
     for r in RULES:
         if r.group and r.group in used:
             continue
-        ma = re.search(r.action, vis, re.I)
-        ms = re.search(r.source, vis, re.I) if r.source else ma
-        if not ma or not ms:
+        found = _near(vis, r.action, r.source)
+        if not found:
             continue
+        ma, ms = found
         if r.group:
             used.add(r.group)
         w = _words_hit(shot, r.word)

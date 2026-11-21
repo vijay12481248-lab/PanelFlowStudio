@@ -145,3 +145,16 @@ def test_every_synth_effect_is_audible_and_finite():
     for name in sp.OWN:
         x = sp.get_fx(name, 16000)
         assert np.isfinite(x).all() and np.abs(x).max() == pytest.approx(1.0, abs=1e-3) and x.size > 100
+
+
+def test_source_and_action_must_be_close_together():
+    far = shot(img="a wall clock above the desk and a big TV in the room, the gamer is playing with a glowing screen showing a bright cartoon city")
+    assert "tick" not in effects(sp.plan_shots([far], 5.0))
+    near = shot(img="a wall clock above the TV showing nine o'clock")
+    assert "tick" in effects(sp.plan_shots([near], 5.0))
+
+
+def test_a_sweat_drop_gets_its_own_small_sound_but_is_not_a_falling_object():
+    plan = sp.plan_shots([shot(act="a sweat drop slides down his cheek")], 5.0)
+    assert effects(plan) == ["drop"]
+    assert "fly" not in " ".join(c.evidence for c in sp.plan_shots([shot(act="sweat drops fly off his head")], 5.0).cues)
