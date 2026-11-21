@@ -76,6 +76,7 @@ def _kokoro(text: str, voice: str, speed: float, out: Path) -> None:
 
 
 def _qwen3(text: str, voice: str, speed: float, language: str, out: Path) -> None:
+    import time
     from engine.studio_audio import qwen3_voices
     refs = qwen3_voices()
     if voice not in refs:
@@ -85,14 +86,79 @@ def _qwen3(text: str, voice: str, speed: float, language: str, out: Path) -> Non
     env = {**os.environ, "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "PYTHONIOENCODING": "utf-8"}
     with tempfile.TemporaryDirectory() as tmp:
         raw = Path(tmp) / "line.wav"
-        p = subprocess.run([str(_QWEN_PY), str(_QWEN_RUNNER), "synth", "--text", text, "--output", str(raw), "--ref-audio", str(refs[voice]), "--language", language],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900, env=env)
+        p = None
+        for attempt in range(2):
+            p = subprocess.run([str(_QWEN_PY), str(_QWEN_RUNNER), "synth", "--text", text, "--output", str(raw), "--ref-audio", str(refs[voice]), "--language", language],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900, env=env)
+            if p.returncode == 0 and raw.exists():
+                break
+            if attempt == 0 and p.returncode in (-1073741819, 3221225477, 1):
+                time.sleep(1.0)
+                continue
+            break
+
         if p.returncode != 0 or not raw.exists():
-            raise RuntimeError(f"Qwen3-TTS: {(p.stderr or p.stdout)[-300:].strip()}")
+            err_msg = (p.stderr or p.stdout or "").strip()
+            filtered = "\n".join(l for l in err_msg.splitlines() if not any(w in l for w in ("Warning: flash-attn", "SoX could not be found", "'sox' is not recognized")))
+            err_detail = filtered[-300:].strip() or err_msg[-300:].strip() or f"process exited with code {p.returncode}"
+            raise RuntimeError(f"Qwen3-TTS: {err_detail}")
         if abs(speed - 1.0) > 0.01:   # the runner has no speed control: change the tempo afterwards
             subprocess.run([shutil.which("ffmpeg") or "ffmpeg", "-v", "error", "-y", "-i", str(raw), "-filter:a", f"atempo={min(max(speed, 0.5), 2.0):.3f}", str(out)], check=True, timeout=120)
         else:
             shutil.copyfile(raw, out)
+
+
+def _qwen3_batch(lines: list[str], voice: str, speed: float, language: str, out_paths: list[Path]) -> None:
+    import json
+    from engine.studio_audio import qwen3_voices
+    refs = qwen3_voices()
+    if voice not in refs:
+        raise RuntimeError(f"Qwen3-TTS has no voice {voice!r}; reference voices on disk: {', '.join(refs) or 'none'}")
+    if not (_QWEN_PY.exists() and _QWEN_RUNNER.exists()):
+        raise RuntimeError(f"Qwen3-TTS runner not found ({_QWEN_PY} / {_QWEN_RUNNER})")
+    env = {**os.environ, "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "PYTHONIOENCODING": "utf-8"}
+    with tempfile.TemporaryDirectory(prefix="pf-qwen-batch-") as tmp:
+        tmp_dir = Path(tmp)
+        raw_paths = [tmp_dir / f"line_{i:04d}.wav" for i in range(len(lines))]
+        tasks = [
+            {
+                "id": str(i),
+                "text": line,
+                "target_path": str(raw_paths[i]),
+                "ref_audio": str(refs[voice]),
+                "language": language,
+            }
+            for i, line in enumerate(lines)
+        ]
+        in_json = tmp_dir / "tasks.json"
+        out_json = tmp_dir / "results.json"
+        with open(in_json, "w", encoding="utf-8") as f:
+            json.dump(tasks, f)
+
+        p = subprocess.run([str(_QWEN_PY), str(_QWEN_RUNNER), "batch", "--input", str(in_json), "--output", str(out_json)],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800, env=env)
+        if p.returncode != 0:
+            err_msg = (p.stderr or p.stdout or "").strip()
+            filtered = "\n".join(l for l in err_msg.splitlines() if not any(w in l for w in ("Warning: flash-attn", "SoX could not be found", "'sox' is not recognized")))
+            err_detail = filtered[-300:].strip() or err_msg[-300:].strip() or f"process exited with code {p.returncode}"
+            raise RuntimeError(f"Qwen3-TTS: {err_detail}")
+        if not out_json.exists():
+            raise RuntimeError("Qwen3-TTS batch wrote no results file")
+
+        with open(out_json, "r", encoding="utf-8") as f:
+            results = json.load(f)
+
+        res_map = {str(r.get("id")): r for r in results if "id" in r}
+        for i, (line, raw, target) in enumerate(zip(lines, raw_paths, out_paths)):
+            r = res_map.get(str(i), {})
+            if not r.get("success", False) or not raw.exists():
+                err = r.get("error") or "audio generation failed"
+                raise RuntimeError(f"line {i + 1}: {err}")
+            if abs(speed - 1.0) > 0.01:
+                subprocess.run([shutil.which("ffmpeg") or "ffmpeg", "-v", "error", "-y", "-i", str(raw),
+                                "-filter:a", f"atempo={min(max(speed, 0.5), 2.0):.3f}", str(target)], check=True, timeout=120)
+            else:
+                shutil.copyfile(raw, target)
 
 
 def default_synth(text: str, voice: str, speed: float, provider: str, language: str, out: Path) -> None:

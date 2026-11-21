@@ -377,10 +377,15 @@ def build_ass(r: dict, starts: list[float], voice_dur: list[float]) -> str:
     head = ("[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 0\n\n[V4+ Styles]\n"
             "Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\n"
             f"Style: Cap,{FONT},92,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,1,0,1,8,2,2,60,60,430,1\n"
-            f"Style: Hook,{FONT},118,&H0000E5FF,&H0000E5FF,&H00000000,&H80000000,0,0,0,0,100,100,1,0,1,9,3,8,60,60,230,1\n\n"
+            f"Style: Hook,{FONT},118,&H0000E5FF,&H0000E5FF,&H00000000,&H80000000,0,0,0,0,100,100,1,0,1,9,3,8,60,60,230,1\n"
+            f"Style: End,{FONT},104,&H0000E5FF,&H0000E5FF,&H00000000,&H80000000,-1,0,0,0,100,100,1,0,1,10,4,5,90,90,0,1\n\n"
             "[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n")
     ev = [f"Dialogue: 1,{ass_time(0.0)},{ass_time(2.6)},Hook,,0,0,0,,{r['hook'].upper()}"]
     for s, t0, a in zip(r["scenes"], starts, voice_dur):
+        if s.get("endcard"):  # one big centred line over the freeze-frame
+            end = t0 + max(a, float(r.get("end_card_sec", 2.0)))
+            ev.append(f"Dialogue: 0,{ass_time(t0 + 0.1)},{ass_time(end - 0.05)},End,,0,0,0,,{s['line'].upper()}")
+            continue
         parts = chunks(s["line"].upper().replace(".", "").replace(",", ""))
         weights = [max(1, len(p)) for p in parts]
         span, t = max(a, 0.8), t0 + 0.12
@@ -403,11 +408,12 @@ def read_mono(p: Path) -> np.ndarray:
 def compute_timing(reel: dict, out: Path | None = None) -> dict:
     """Scene starts and voice lengths exactly as the assembly lays them out (from the narration files)."""
     d, starts, durs, t = rdir(reel, out=out), [], [], 0.0
+    floor, hold = float(reel.get("min_scene", 3.4)), float(reel.get("hold", 0.4))
     for i in range(1, len(reel["scenes"]) + 1):
         a = read_mono(d / "audio" / f"s{i}.wav").size / SR
         starts.append(t)
         durs.append(a)
-        t += max(3.4, a + 0.4)
+        t += max(float(reel["scenes"][i - 1].get("min_scene", floor)), a + hold)
     return {"starts": starts, "voice_dur": durs, "total": t}
 
 
@@ -422,10 +428,11 @@ def do_assembly(reel: dict, out: Path | None = None, force: bool = False) -> dic
     if missing:
         raise ReelStageError(f"assemble {r['slug']}: missing {len(missing)} files (e.g. {missing[0].name})")
     voice_parts, starts, durs, seg_files, t = [], [], [], [], 0.0
+    floor, hold = float(r.get("min_scene", 3.4)), float(r.get("hold", 0.4))
     for i in range(1, n + 1):
         v = read_mono(d / "audio" / f"s{i}.wav")
         a = v.size / SR
-        dur = max(3.4, a + 0.4)
+        dur = max(float(r["scenes"][i - 1].get("min_scene", floor)), a + hold)
         clip = d / "clips" / f"s{i}.mp4"
         cdur = probe_duration(clip)
         seg = d / "seg" / f"s{i}.mp4"
@@ -456,6 +463,8 @@ def do_assembly(reel: dict, out: Path | None = None, force: bool = False) -> dic
         music = m * gain * fade
     mix = np.clip(voice * 0.95 + music, -1, 1)
     sf.write(str(d / "mix.wav"), mix, SR, subtype="PCM_16")
+    sf.write(str(d / "stem_voice.wav"), voice * 0.95, SR, subtype="PCM_16")  # stems, so a sound-design pass can re-mix
+    sf.write(str(d / "stem_music.wav"), music, SR, subtype="PCM_16")
     (d / "timing.json").write_text(json.dumps({"starts": starts, "voice_dur": durs, "total": t, "has_music": bool(music_files)}), encoding="utf-8")
     (d / "concat.txt").write_text("\n".join(f"file 'seg/{p.name}'" for p in seg_files), encoding="utf-8")
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", "concat.txt", "-c", "copy", "video_nocap.mp4"], cwd=d, check=True)
@@ -472,7 +481,8 @@ def do_captions(reel: dict, out: Path | None = None, force: bool = False) -> dic
         raise ReelStageError(f"captions {r['slug']}: run the assembly first (video_nocap.mp4 / mix.wav / timing.json missing)")
     timing = json.loads((d / "timing.json").read_text(encoding="utf-8"))
     (d / "captions.ass").write_text(build_ass(r, timing["starts"], timing["voice_dur"]), encoding="utf-8")
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", "video_nocap.mp4", "-i", "mix.wav",
+    mix = d / "mix_sfx.wav" if have(d / "mix_sfx.wav") else d / "mix.wav"  # tools/reels/sfx.py writes the designed mix
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", "video_nocap.mp4", "-i", str(mix.name),
                     "-vf", "subtitles=captions.ass",
                     "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-c:v", "libx264", "-crf", "18", "-preset", "medium", "-pix_fmt", "yuv420p",
                     "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", final.name], cwd=d, check=True)

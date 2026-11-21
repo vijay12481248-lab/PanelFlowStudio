@@ -529,11 +529,15 @@ def build_ass(r, plan):
                 cur = []
         if cur:
             chunks.append(cur)
-        for ch in chunks:
+        for ci, ch in enumerate(chunks):
+            # the next group of words starts at its first word: this group must be gone by then, else Whisper's overlapping word times draw two groups on top of each other
+            cap = sc["start"] + LEAD + tms[chunks[ci + 1][0]][0] if ci + 1 < len(chunks) else None
             for j in ch:
                 t0 = sc["start"] + LEAD + tms[j][0]
                 nxt = ch[ch.index(j) + 1] if ch.index(j) + 1 < len(ch) else None
                 t1 = sc["start"] + LEAD + (tms[nxt][0] if nxt is not None else tms[j][1] + 0.12)
+                if cap is not None:
+                    t1 = min(t1, cap)
                 txt = " ".join(("{\\c&H0000E5FF&\\fscx122\\fscy122\\t(0,90,\\fscx100\\fscy100)}" + words[x].replace(".", "").replace(",", "") + "{\\r}") if x == j
                                else words[x].replace(".", "").replace(",", "") for x in ch)
                 ev.append(f"Dialogue: 0,{mr.ass_time(t0)},{mr.ass_time(max(t1, t0 + 0.05))},Cap,,0,0,0,,{txt}")

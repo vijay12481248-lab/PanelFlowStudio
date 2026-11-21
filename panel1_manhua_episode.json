@@ -1,0 +1,82 @@
+{
+  "episode_number": 1,
+  "title": "The Framed Disciple",
+  "reading_flow": "vertical_scroll",
+  "summary": "Lin Feng stands defiant before the Spirit Spring, where his cultivation peer confronts him with forged evidence of Qi corruption. The confrontation escalates as hidden truths surface through spiritual manifestations and ancient artifacts.",
+  "cliffhanger_hook": "As Lin Feng's jade Qi intensifies to its breaking point, a distant voice from beyond the forbidden mountains echoes: 'The Shattered Cauldron awakens...'",
+  "panels": [
+    {
+      "panel_number": 1,
+      "layout_type": "vertical_scroll_full",
+      "gutter_spacing_px": 60,
+      "visual_description": "Wide-angle low shot capturing the misty Spirit Spring environment with ethereal waterfalls in background. Lin Feng stands center-frame in weathered black robes, chest heaving from suppressed rage. His right hand is clenched into a trembling fist near his hip. The accuser disciple looms large in the foreground-left, wearing pristine white robes embroidered with golden lotus sigils—marking him as outer sect elite. Dramatic backlighting creates volumetric rays through floating mist droplets.",
+      "art_prompt": "photorealistic masterpiece digital ink, vertical scroll full panel, cultivation xianxia setting at Spirit Spring, misty waterfalls in background, ethereal atmospheric lighting, low-angle heroic shot, Lin Feng in weathered black robes with suppressed rage expression, clenched fist, accuser disciple in pristine white robes with golden lotus embroidery foreground-left, volumetric rays through floating mist droplets, dramatic composition",
+      "dialogue_balloons": [
+        {
+          "character": "Accuser Disciple",
+          "text": "Qi corruption detected within your meridians, Lin Feng! The evidence is undeniable."
+        }
+      ],
+      "sfx_onomatopoeia": []
+    },
+    {
+      "panel_number": 2,
+      "layout_type": "vertical_split_stack",
+      "gutter_spacing_px": 120,
+      "visual_description": "Top panel: Extreme close-up of Lin Feng's face—eyes blazing with suppressed fire, sweat beading on his forehead, a faint cyan spiritual aura beginning to crackle around his jawline. Bottom panel: The accuser holds up a jade token displaying swirling crimson corruption patterns—the 'forged evidence.' A translucent blue energy ripple emanates from Lin Feng's hand as Qi starts destabilizing.",
+      "art_prompt": "photorealistic masterpiece digital ink, vertical split stack composition, top panel extreme close-up Lin Feng face blazing eyes cyan spiritual aura crackling around jawline sweat beads forehead, bottom panel accuser holds jade token with crimson corruption patterns swirling energy ripple emanates from Lin Feng's hand blue destabilizing Qi",
+      "dialogue_balloons": [
+        {
+          "character": "Lin Feng",
+          "text": "Look again! This token shows YOUR cultivation technique!"
+        },
+        {
+          "character": "SFX",
+          "text": "CRACKLE"
+        }
+      ],
+      "sfx_onomatopoeia": ["CRACKLE"]
+    },
+    {
+      "panel_number": 3,
+      "layout_type": "horizontal_split",
+      "gutter_spacing_px": 80,
+      "visual_description": "Side-by-side contrast: Left panel—Lin Feng's hand erupts with translucent cyan spiritual energy as he forcefully rejects the forged jade token mid-air. Right panel—the accuser's reaction of shock and disbelief, white robes fluttering violently as his own golden lotus sigils crackle with instability from Lin Feng's counterattack. Background splits diagonally: left shows serene waterfall, right shows chaotic swirling mist.",
+      "art_prompt": "photorealistic masterpiece digital ink, horizontal split composition contrasting panels, left side Lin Feng's hand erupts translucent cyan spiritual energy rejecting jade token mid-air, right side accuser shocked disbelief white robes flutter violently golden lotus sigils crackle with instability diagonal background split serene waterfall left chaotic swirling mist right",
+      "dialogue_balloons": [
+        {
+          "character": "Lin Feng",
+          "text": "My Dao heart does not harbor falsehoods! Show me your handiwork!"
+        }
+      ],
+      "sfx_onomatopoeia": ["BOOM", "WHOOSH"]
+    },
+    {
+      "panel_number": 4,
+      "layout_type": "vertical_scroll_full",
+      "gutter_spacing_px": 180,
+      "visual_description": "Dramatic full-width splash panel. Lin Feng's cyan aura expands to fill the frame like translucent jade flames consuming the misty landscape. The accuser is forced backward, his feet scraping against the rocky spring basin. His face twists in terror as Lin Feng's Qi pressure intensifies visibly distorting the water around them. The jade token shatters into glowing blue shards that float upward toward Lin Feng's palm.",
+      "art_prompt": "photorealistic masterpiece digital ink, vertical scroll full dramatic splash panel, Lin Feng's cyan aura expands like translucent jade flames filling frame consuming misty landscape, accuser forced backward feet scraping rocky spring basin face twisted in terror Qi pressure intensifies water visibly distorting, jade token shatters into glowing blue shards floating upward toward Lin Feng's palm",
+      "dialogue_balloons": [
+        {
+          "character": "Lin Feng",
+          "text": "Your treachery will be the catalyst for your downfall!"
+        },
+        {
+          "character": "SFX",
+          "text": "SHATTER"
+        }
+      ],
+      "sfx_onomatopoeia": ["SHATTER"]
+    }
+  ],
+  "estimated_scroll_length_px": 1850,
+  "theme_palette": [
+    "#2A4D69",
+    "#7BAFD7",
+    "#C8E6C9",
+    "#37474F",
+    "#FFAB91",
+    "#EFEBE9"
+  ]
+}

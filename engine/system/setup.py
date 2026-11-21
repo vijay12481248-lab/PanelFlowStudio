@@ -397,10 +397,20 @@ ollama_pull_manager = OllamaModelPullManager()
 # 5. ComfyUI Process & Dependency Auto-Launcher
 # ---------------------------------------------------------------------------
 
-def comfyui_launch_command(py_exe: Path, main_py: Path, host: str, port: int, disable_dynamic_vram: bool = True) -> List[str]:
-    """How the app starts ComfyUI. `--disable-dynamic-vram` is needed by the second vision judge (Qwen3-VL 8B through the TextGenerate node fails inside ComfyUI
-    with dynamic VRAM on; measured 2026-11-14) and does not slow Qwen drawing (6 s per 1344x768 picture)."""
-    cmd = [str(py_exe), str(main_py), "--listen", host, "--port", str(port), "--disable-auto-launch", "--enable-cors-header", "*"]
+def comfyui_launch_command(py_exe: Path, main_py: Path, host: str, port: int, disable_dynamic_vram: bool = False) -> List[str]:
+    """How the app starts ComfyUI. Dynamic VRAM is enabled by default to allow HiDream-I1 Fast
+    (17.1 GB + 15.8 GB text encoders) and Z-Image Turbo to run without VRAM exhaustion on RTX 5060 Ti 16 GB.
+    Includes --disable-cuda-malloc and --disable-mmap for Windows memory stability."""
+    cmd = [
+        str(py_exe),
+        str(main_py),
+        "--listen", host,
+        "--port", str(port),
+        "--disable-auto-launch",
+        "--enable-cors-header", "*",
+        "--disable-cuda-malloc",
+        "--disable-mmap",
+    ]
     return cmd + ["--disable-dynamic-vram"] if disable_dynamic_vram else cmd
 
 
@@ -416,7 +426,7 @@ class ComfyUIManager:
     def __init__(self):
         self._lock = threading.Lock()
         self._proc: Optional[subprocess.Popen] = None
-        self._plain_launch = False  # set when a ComfyUI build rejected --disable-dynamic-vram: later launches leave it out
+        self._plain_launch = True  # Dynamic VRAM enabled by default for HiDream-I1 Fast and Z-Image Turbo
         self._cached_install: Optional[Dict[str, Any]] = None
 
     def locate(self) -> Dict[str, Any]:
@@ -512,6 +522,9 @@ class ComfyUIManager:
             cmd = comfyui_launch_command(py_exe, main_py, host, port, disable_dynamic_vram=not self._plain_launch)
 
             env = dict(os.environ)
+            env["COMFYUI_DISABLE_CUDA_MALLOC"] = "1"
+            env["COMFYUI_DISABLE_MMAP"] = "1"
+            env["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
             workflow_dir = root / "workflow"
             if workflow_dir.exists():
                 env["PANELFLOW_COMFYUI_WORKFLOW_DIR"] = str(workflow_dir)

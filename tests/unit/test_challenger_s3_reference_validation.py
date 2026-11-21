@@ -263,6 +263,7 @@ ALL_NON_QWEN_REFERENCE_WORKFLOWS = [
     "wan21_14b_i2v",
     "herrgott_h3_chain_start",
     "flux2_klein_4b_ref",
+    "wan_animate_2",
 ]
 
 # The conditioning nodes that bind their pictures through autogrow slots: the picture may be

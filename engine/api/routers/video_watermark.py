@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import logging
+import sys
+import subprocess
+import shutil
 from pathlib import Path
 from typing import List, Optional
 from fastapi import APIRouter, HTTPException, BackgroundTasks, UploadFile, File, Body
 from fastapi.responses import FileResponse
-import shutil
 from pydantic import BaseModel, Field
 
 from engine.config.settings import settings
@@ -274,14 +276,17 @@ def save_cleaned_video(req: SaveAsRequest):
     }
 
 
+class OpenFolderRequest(BaseModel):
+    path: str
+
+
 @router.post("/open-folder")
-def open_video_folder(path: str = Body(..., embed=True)):
+def open_video_folder(req: OpenFolderRequest):
     """Reveals the cleaned video in Windows Explorer."""
-    p = Path(path).resolve()
+    p = Path(req.path).resolve()
     if not p.exists():
         raise HTTPException(status_code=404, detail="File not found")
 
-    import subprocess
     if sys.platform == "win32":
         subprocess.Popen(["explorer.exe", f"/select,{p}"])
     return {"status": "opened", "path": str(p)}

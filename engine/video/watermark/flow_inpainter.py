@@ -370,60 +370,14 @@ class FlowInpainter:
                 cw[by1:by2, bx1:bx2] = patch.astype(np.uint8)
             clean_windows.append(cw)
 
-        if not is_moving:
-            # Stationary / static scene: zero-blur domain-aware restoration
-            for cw in clean_windows:
-                if self.is_flat_black(cw):
-                    cleaned_frames.append(cw.copy())
-                else:
-                    restored_win = self.restore_stationary_domain_features(cw, rel_box)
-                    cleaned_frames.append(restored_win)
-            return cleaned_frames
-
-        # Moving scene: optical flow temporal propagation
-        stroke_mask = self.extract_watermark_stroke_mask(clean_windows[0], rel_box)
-
-        for i in range(n):
-            curr_frame = clean_windows[i].copy()
-            if self.is_flat_black(curr_frame):
-                cleaned_frames.append(curr_frame)
-                continue
-
-            current_reconstructed = curr_frame.copy()
-            active_mask = stroke_mask.copy()
-
-            neighbor_offsets: list[int] = []
-            for r in range(1, temporal_radius + 1):
-                if i - r >= 0:
-                    neighbor_offsets.append(-r)
-                if i + r < n:
-                    neighbor_offsets.append(r)
-
-            for offset in neighbor_offsets:
-                if np.count_nonzero(active_mask) == 0:
-                    break
-                donor_idx = i + offset
-                donor_frame = clean_windows[donor_idx]
-                if self.is_flat_black(donor_frame):
-                    continue
-
-                current_reconstructed, active_mask = self.warp_pixels_via_optical_flow(
-                    current_reconstructed,
-                    donor_frame,
-                    active_mask,
-                    stroke_mask,
-                )
-
-            # Inpaint remaining stroke pixels along contours using Navier-Stokes (zero cruciform blur!)
-            if np.count_nonzero(active_mask) > 0:
-                current_reconstructed = cv2.inpaint(
-                    current_reconstructed,
-                    active_mask,
-                    inpaintRadius=3,
-                    flags=cv2.INPAINT_NS,
-                )
-
-            cleaned_frames.append(current_reconstructed)
+        # Restore authentic background pixels for each frame using high-fidelity
+        # min-axis stroke isolation and Navier-Stokes fluid contour continuation
+        for cw in clean_windows:
+            if self.is_flat_black(cw):
+                cleaned_frames.append(cw.copy())
+            else:
+                restored_win = self.restore_stationary_domain_features(cw, rel_box)
+                cleaned_frames.append(restored_win)
 
         return cleaned_frames
 

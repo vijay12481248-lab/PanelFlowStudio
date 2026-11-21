@@ -86,6 +86,62 @@ def test_script_becomes_one_voice_sound_per_paragraph_in_order(client):
     assert bad.status_code == 503 and "line 1 of 2" in bad.json()["detail"]
 
 
+def test_script_qwen3_tts_batch_execution(client, monkeypatch):
+    import engine.audio.library.make as make_mod
+    from engine.audio.studio.sources.narration import default_synth
+
+    calls = []
+    def fake_qwen3_batch(lines, voice, speed, language, out_paths):
+        calls.append((lines, voice, speed, language))
+        for p in out_paths:
+            sf.write(str(p), _tone(1.0), SR)
+
+    monkeypatch.setattr(make_mod, "_qwen3_batch", fake_qwen3_batch)
+    app = client.app
+    app.dependency_overrides[mod.get_makers] = lambda: {
+        "narration": NarrationProvider(synth=default_synth, voices={"qwen3_tts": ["aria_female_narrator"]}),
+        "music": FakeMusic(True),
+        "effects": None,
+    }
+
+    r = client.post(f"{B}/sounds/script", json={
+        "text": "Line one.\n\nLine two.",
+        "voice": "aria_female_narrator",
+        "provider": "qwen3_tts"
+    })
+    assert r.status_code == 200
+    sounds = r.json()["sounds"]
+    assert len(sounds) == 2
+    assert sounds[0]["provenance"]["source"] == "tts/qwen3_tts"
+    assert sounds[0]["info"]["provider"] == "qwen3_tts"
+    assert sounds[1]["provenance"]["author"] == "aria_female_narrator"
+    assert len(calls) == 1 and calls[0][0] == ["Line one.", "Line two."]
+
+
+def test_script_qwen3_tts_batch_failure(client, monkeypatch):
+    import engine.audio.library.make as make_mod
+    from engine.audio.studio.sources.narration import default_synth
+
+    def failing_qwen3_batch(lines, voice, speed, language, out_paths):
+        raise RuntimeError("line 2: synthesis error")
+
+    monkeypatch.setattr(make_mod, "_qwen3_batch", failing_qwen3_batch)
+    app = client.app
+    app.dependency_overrides[mod.get_makers] = lambda: {
+        "narration": NarrationProvider(synth=default_synth, voices={"qwen3_tts": ["aria_female_narrator"]}),
+        "music": FakeMusic(True),
+        "effects": None,
+    }
+
+    r = client.post(f"{B}/sounds/script", json={
+        "text": "Line one.\n\nLine two.",
+        "voice": "aria_female_narrator",
+        "provider": "qwen3_tts"
+    })
+    assert r.status_code == 503
+    assert "line 2 of 2 failed" in r.json()["detail"]
+
+
 def test_effects_are_heard_first_then_kept(client):
     cands = client.post(f"{B}/effects/find", json={"kind": "whoosh", "description": "fast whoosh", "limit": 2}).json()["candidates"]
     assert len(cands) == 2 and client.get(f"{B}/effects/candidates/{cands[0]['id']}/file").status_code == 200

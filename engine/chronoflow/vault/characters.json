@@ -134,5 +134,60 @@
     "image": "",
     "description": "Dronacharya. Elderly teacher, simple grey robes, staff in hand, sorrowful expression. Personality: Devout, grieving his student and friend, acting as the spiritual bridge between Bhishma and Arjuna.",
     "tag": "<Picture 17>"
+  },
+  {
+    "id": "char_840fe9",
+    "name": "Test Hero",
+    "role": "Leader",
+    "image": "hero.png",
+    "description": "Armor with crimson cloak",
+    "tag": "<Picture 18>",
+    "model_sheet": "",
+    "views": {},
+    "face_embedding": null
+  },
+  {
+    "id": "char_d71e42",
+    "name": "Test Hero",
+    "role": "Leader",
+    "image": "hero.png",
+    "description": "Armor with crimson cloak",
+    "tag": "<Picture 19>",
+    "model_sheet": "",
+    "views": {},
+    "face_embedding": null
+  },
+  {
+    "id": "char_64fc7f",
+    "name": "Test Hero",
+    "role": "Leader",
+    "image": "hero.png",
+    "description": "Armor with crimson cloak",
+    "tag": "<Picture 20>",
+    "model_sheet": "",
+    "views": {},
+    "face_embedding": null
+  },
+  {
+    "id": "char_4c023d",
+    "name": "Test Hero",
+    "role": "Leader",
+    "image": "hero.png",
+    "description": "Armor with crimson cloak",
+    "tag": "<Picture 21>",
+    "model_sheet": "",
+    "views": {},
+    "face_embedding": null
+  },
+  {
+    "id": "char_3989ce",
+    "name": "Test Hero",
+    "role": "Leader",
+    "image": "hero.png",
+    "description": "Armor with crimson cloak",
+    "tag": "<Picture 22>",
+    "model_sheet": "",
+    "views": {},
+    "face_embedding": null
   }
 ]

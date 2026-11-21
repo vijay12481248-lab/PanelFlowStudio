@@ -27,6 +27,8 @@ LOOK = ("funny hand-drawn cartoon doodle, simple stick-figure style characters w
         "vertical 9:16 composition, main subject large and centered in the middle of the frame, plain uncluttered background with a soft glow, "
         "empty space at the top and bottom, no text, no letters, no numbers, no words")
 
+LOOKS: dict[str, str] = {}  # slug -> a thumbnail look of its own (e.g. a reusable character entry's `thumb_look`); the default LOOK is the stick-figure channel look
+
 # slug -> (title, title colour, scene prompt). Titles stay <= 4 words and create a question the video answers.
 THUMBS = {
     "r01_one_percent": ("1% LEFT!!", "#FFE600",
@@ -91,7 +93,7 @@ def stage_art(slugs):
             if out.exists() and out.stat().st_size:
                 continue
             out.parent.mkdir(parents=True, exist_ok=True)
-            art = engine.generate(prompt=f"{LOOK}. Scene: {THUMBS[slug][2]}.", negative_prompt=NEGATIVE, width=768, height=1344,
+            art = engine.generate(prompt=f"{LOOKS.get(slug, LOOK)}. Scene: {THUMBS[slug][2]}.", negative_prompt=NEGATIVE, width=768, height=1344,
                                   seed=7000 + 10 * n + k, prefix=f"reels/{slug}_thumb_{tag}", workflow_id=IMG_WF)
             out.write_bytes(art.png)
             print(f"thumb art {slug} {tag}")

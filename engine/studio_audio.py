@@ -140,10 +140,23 @@ def _qwen3_speech(db: Session, progress, is_cancelled, project_id: str, text: st
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "line.wav"
         env = {**os.environ, "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "PYTHONIOENCODING": "utf-8"}
-        proc = subprocess.run([str(QWEN3_TTS_PYTHON), str(QWEN3_TTS_RUNNER), "synth", "--text", text, "--output", str(out), "--ref-audio", str(voices[voice]),
-                               "--language", language], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900, env=env)
+        proc = None
+        for attempt in range(2):
+            proc = subprocess.run([str(QWEN3_TTS_PYTHON), str(QWEN3_TTS_RUNNER), "synth", "--text", text, "--output", str(out), "--ref-audio", str(voices[voice]),
+                                   "--language", language], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900, env=env)
+            if proc.returncode == 0 and out.exists():
+                break
+            if attempt == 0 and proc.returncode in (-1073741819, 3221225477, 1):
+                import time
+                time.sleep(1.0)
+                continue
+            break
+
         if proc.returncode != 0 or not out.exists():
-            raise StudioAudioError(f"Qwen3-TTS: {(proc.stderr or proc.stdout)[-400:].strip()}")
+            err_msg = (proc.stderr or proc.stdout or "").strip()
+            filtered = "\n".join(l for l in err_msg.splitlines() if not any(w in l for w in ("Warning: flash-attn", "SoX could not be found", "'sox' is not recognized")))
+            err_detail = filtered[-300:].strip() or err_msg[-300:].strip() or f"process exited with code {proc.returncode}"
+            raise StudioAudioError(f"Qwen3-TTS: {err_detail}")
         wav = out.read_bytes()
     result = _persist(db, project_id, workspace, wav, "STUDIO_SPEECH", {"provider": "qwen3_tts", "model": "qwen3-tts-12hz-1.7b-base", "voice": voice,
                                                                          "language": language, "text": text})

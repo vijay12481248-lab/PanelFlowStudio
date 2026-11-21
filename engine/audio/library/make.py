@@ -15,7 +15,8 @@ from typing import Any
 
 from engine.audio.library.store import Sound, SoundStore
 from engine.audio.studio.plan import Cue, Provenance, SoundPlan
-from engine.audio.studio.sources.narration import NarrationProvider, estimate_seconds
+from engine.audio.studio.sources.narration import NarrationProvider, estimate_seconds, default_synth, _MODEL, _qwen3_batch
+from engine.audio.studio.sources.music import _ONE_AT_A_TIME, ResourceSlot
 
 _CAND_TTL_S = 24 * 3600
 
@@ -59,6 +60,62 @@ def make_script(store: SoundStore, text: str, voice: str = "", provider: str = "
         raise ValueError("paste the script first")
     batch = secrets.token_hex(3)
     nar = narration or NarrationProvider()
+
+    # If the provider is qwen3_tts with default synth and multiple lines, use batch synthesis
+    # to avoid repeated model loading/unloading and GPU driver allocation collisions.
+    if provider == "qwen3_tts" and getattr(nar, "_synth", None) is default_synth and len(lines) > 1:
+        v_dict = nar._voice_list().get(provider, [])
+        selected_voice = voice or (v_dict[0] if v_dict else "")
+        if not selected_voice or selected_voice not in v_dict:
+            raise RuntimeError(f"Qwen3-TTS has no voice {voice!r}; available: {', '.join(v_dict) or 'none'}")
+
+        if not _ONE_AT_A_TIME.acquire(blocking=False):
+            raise RuntimeError("GPU busy: another audio job is running")
+        slot, job = getattr(nar, "_slot", None) or ResourceSlot(), f"job_audiostudio_batch_{batch}"
+        try:
+            got = slot.acquire(job)
+        except Exception as e:
+            got, why = False, f"GPU slot error: {e}"
+        else:
+            why = "GPU busy: the resource manager has no free slot"
+        if not got:
+            _ONE_AT_A_TIME.release()
+            raise RuntimeError(why)
+
+        out = []
+        try:
+            with tempfile.TemporaryDirectory(prefix="pf-lib-batch-") as tmp:
+                tmp_dir = Path(tmp)
+                out_paths = [tmp_dir / f"line_{i:04d}.wav" for i in range(len(lines))]
+                _qwen3_batch(lines, selected_voice, speed, language, out_paths)
+                lic, model = _MODEL[provider]
+                for i, (line, wav_file) in enumerate(zip(lines, out_paths), 1):
+                    if not wav_file.is_file():
+                        raise RuntimeError(f"line {i} of {len(lines)} failed (audio file missing); {len(out)} earlier line(s) are in the library")
+                    prov = Provenance(source=f"tts/{provider}", licence=lic, model=model, author=selected_voice)
+                    sound = store.create_from_file(
+                        wav_file,
+                        f"Line {i:02d}: {line[:40]}",
+                        "voice",
+                        prov,
+                        info={"text": line, "voice": selected_voice, "provider": provider, "speed": speed, "language": language, "script": batch, "line": i}
+                    )
+                    out.append(sound)
+                return out
+        except Exception as e:
+            err_msg = str(e)
+            if not out:
+                if err_msg.startswith("line "):
+                    parts = err_msg.split(":", 1)
+                    line_num_str = parts[0].replace("line", "").strip()
+                    detail = parts[1].strip() if len(parts) > 1 else err_msg
+                    raise RuntimeError(f"line {line_num_str} of {len(lines)} failed ({detail}); 0 earlier line(s) are in the library") from e
+                raise RuntimeError(f"line 1 of {len(lines)} failed ({err_msg}); 0 earlier line(s) are in the library") from e
+            raise RuntimeError(f"{e}; {len(out)} earlier line(s) are in the library") from e
+        finally:
+            slot.release(job)
+            _ONE_AT_A_TIME.release()
+
     out = []
     for i, line in enumerate(lines, 1):
         try:

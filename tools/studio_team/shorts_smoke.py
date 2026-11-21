@@ -29,10 +29,11 @@ os.environ["PANELFLOW_SHORTS_OUT"] = str(out)
 sys.path.insert(0, str(REPO))
 
 src = REPO / "output" / "reels" / slug
-for sub in ("clips", "audio", "panels"):
-    shutil.copytree(src / sub, out / slug / sub)
-if "--keep-final" in sys.argv:
-    shutil.copy2(src / f"{slug}.mp4", out / slug / f"{slug}.mp4")
+if "--fresh" not in sys.argv:  # --fresh: nothing is copied, every stage really generates (GPU: ComfyUI, Qwen3-TTS, ACE-Step; ~25 min)
+    for sub in ("clips", "audio", "panels"):
+        shutil.copytree(src / sub, out / slug / sub)
+    if "--keep-final" in sys.argv:
+        shutil.copy2(src / f"{slug}.mp4", out / slug / f"{slug}.mp4")
 
 from engine.studio_team import shorts  # noqa: E402
 from engine.studio_team.approvals import ApprovalStore  # noqa: E402

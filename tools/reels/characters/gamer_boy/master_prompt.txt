@@ -1,0 +1,11 @@
+Cartoon character, same boy in all images: young gamer boy age 20-22, messy spiky black hair with volume on top, large expressive cartoon eyes with brown iris, thick eyebrows, light skin with slight blush on cheeks, wearing gray hoodie with drawstrings and front pocket, gray cargo pants with side pockets, black sneakers with white sole, blue over-ear gaming headset with boom mic on left side, holding black PlayStation-style game controller
+
+Art Style: modern viral YouTube story animation style, 2D digital illustration, clean bold black outlines, soft cel-shading, flat colors, Pixar + anime inspired, highly expressive exaggerated face, big eyes, vibrant but clean colors, centered composition, full body, sharp focus, ultra detailed
+
+Lighting: even studio lighting, no harsh shadows
+
+Background: plain white background
+
+-- No photorealistic, no 3D render, no blurry, no extra characters, no text, no watermark, no messy background
+
+(Owner's master prompt, verbatim. The pasted token "entity-Pixar canonical_name=Pixar" was a garbled copy of the single word "Pixar".)
