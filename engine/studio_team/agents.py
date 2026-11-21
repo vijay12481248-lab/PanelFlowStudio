@@ -83,8 +83,8 @@ AGENTS: Dict[str, AgentDef] = {a.role: a for a in (
            guides=("watermark_removal", "music_ducking"), handoff=("quality_reviewer",), ask="image_artist"),
     _agent("quality_reviewer", "Quality Reviewer",
            "independently check every gate, return pass or fail with evidence and say which role must redo what. "
-           "Never grade work you made.",
-           tools_extra=("reel_gate_report", "reel_status"),
+           "Judge the cut against the Director's intent and notes in the gate report. Never grade work you made.",
+           tools_extra=("reel_gate_report", "reel_status", "reel_spec_check"),
            guides=("inpaint_vs_redraw",), handoff=("compliance_publisher", "producer"), ask="producer"),
     _agent("compliance_publisher", "Compliance and Publisher",
            "check rights and licences of every asset, the YouTube policy checklist and the packaging; upload only "

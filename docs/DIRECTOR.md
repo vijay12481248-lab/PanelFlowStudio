@@ -90,11 +90,14 @@ A hard failure is retried once, with the plan and the exact reason the first ans
 |---|---|
 | Plan a film before writing | agent tool `director_plan(topic, brief?, length_s?, scenes?)` |
 | Check a saved spec | agent tool `reel_spec_check(slug)` (problems plus directing notes) |
+| Judge the finished cut | the quality gate report carries `director_intent` and `directing_notes`; the reviewer also has `reel_spec_check` |
 | Write the spec | the `concept` stage of `short_stickman` (`engine/studio_team/shorts/director.py`) |
 | The Atlas recipe | `engine/studio_team/atlas/guides/directing.md` |
 
 The Director agent starts with `director_plan`, writes the five scenes inside it, and checks the result with
-`reel_spec_check` before handing off to the image artist and the voice designer.
+`reel_spec_check` before handing off to the image artist and the voice designer. The Quality Reviewer reads the
+Director's intent and notes from the gate report, so the cut is judged against the plan and not only against the
+generic gates.
 
 ## Honest limits
 

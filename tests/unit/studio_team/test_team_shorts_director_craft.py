@@ -1,6 +1,7 @@
 """The Director's craft: format, plan, picture-safe wording, directing notes and the spec contract (no LLM, no GPU)."""
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from engine.studio_team.atlas import generate as gen
 from engine.studio_team.atlas.sources import Sources
 from engine.studio_team.bus import MessageBus
 from engine.studio_team.shorts import director, director_craft as craft
+from engine.studio_team.shorts import tools as shorts_tools
 from engine.studio_team.tools import ToolContext, build_default_registry
 
 FILM = re.compile(r"\b(camera|close[- ]?up|wide shot|low[- ]angle|high[- ]angle|eye[- ]level|zoom|dolly|pan|tilt)\b", re.I)
@@ -222,6 +224,32 @@ def test_the_director_plan_tool_is_registered_and_returns_the_plan():
     out = spec.func(ToolContext("director"), topic="Lost socks", length_s=25)
     assert out["format"] in craft.FORMAT_IDS and len(out["beats"]) == 5
     assert out["beats"][0]["function"] == "hook" and out["beats"][-1]["function"] == "payoff"
+
+
+def test_the_review_carries_the_directors_intent_and_notes(tmp_path, monkeypatch):
+    plan = craft.build_plan("POV: your phone hits one percent", "", 25)
+    reel = director.spec_from_answer(_good_answer(), "bcraft_review", plan)
+    reel["director"]["notes"] = ["the on-screen hook is too long"]
+    folder = tmp_path / reel["slug"]
+    folder.mkdir()
+    (folder / "gate_report.json").write_text(json.dumps({
+        "verdict": "fail", "ready": False,
+        "gates": [{"gate_id": "loudness", "status": "fail", "summary": "too quiet",
+                   "redo": [{"role": "voice_audio", "what": "raise the mix"}]}],
+    }), encoding="utf-8")
+    monkeypatch.setattr(shorts_tools, "out_dir", lambda: tmp_path)
+    monkeypatch.setattr(shorts_tools, "_reel", lambda slug: reel)
+    out = shorts_tools.reel_gate_report(ToolContext("quality_reviewer"), reel["slug"])
+    assert out["director_intent"] == {"format": "pov", "dramatic_question": plan.dramatic_question,
+                                      "structure": plan.structure_name}
+    assert out["directing_notes"] == ["the on-screen hook is too long"]
+    assert out["gates"][0]["gate"] == "loudness"
+
+
+def test_the_reviewer_can_read_the_spec_as_well_as_the_gate_report():
+    reviewer = AGENTS["quality_reviewer"]
+    assert "reel_spec_check" in reviewer.tools and "reel_gate_report" in reviewer.tools
+    assert "intent" in reviewer.job.lower()
 
 
 def test_the_director_agent_owns_the_craft_and_the_guide_exists():
