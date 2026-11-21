@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -37,6 +38,21 @@ IMAGE_WORKFLOWS = {"zimage_turbo", "hidream_i1_fast", "minimax_h3_image_edit"}
 
 class PublishRefused(Exception):
     """A precondition of the private upload is not met. The message says which."""
+
+
+def stage_results(work_order_id: str, upstream: Optional[dict]) -> dict:
+    """Results of every finished stage of the order (a stage only receives the stages it depends on, so the review and packaging stages
+    would otherwise never see which picture model was used), merged with what the caller already holds."""
+    merged = dict(upstream or {})
+    try:
+        from ..workorders import WorkOrderStore  # noqa: PLC0415
+
+        for s in WorkOrderStore().stages(work_order_id):
+            if s["status"] == "done" and isinstance(s.get("result"), dict):
+                merged.setdefault(s["key"], s["result"])
+    except Exception:  # noqa: BLE001 - no store row (a test, a hand-run stage): the caller's results stand
+        pass
+    return merged
 
 
 def licences_for(upstream: dict, *, default_image_workflow: str = "zimage_turbo") -> List[dict]:
@@ -191,7 +207,14 @@ def upload_private(*, work_order_id: str, channel_id: str, slug: str, out: Path,
         raise PublishRefused(f"the work order is {order_status}, not done: let it finish (or redo it) first")
     pkg_path, result_path = d / "package.json", d / "upload.json"
     if result_path.is_file():
-        raise PublishRefused("this video was already uploaded (see upload.json); uploading again needs the owner to delete the first one")
+        try:
+            earlier = json.loads(result_path.read_text(encoding="utf-8"))
+        except ValueError:
+            earlier = {}
+        if earlier.get("video_id"):
+            raise PublishRefused("this video was already uploaded (see upload.json); uploading again needs the owner to delete the first one")
+        raise PublishRefused("an upload of this video is running, or an earlier one stopped before YouTube answered (upload.json has no video id): "
+                             "check YouTube, then delete upload.json to allow another try")
     if not pkg_path.is_file():
         raise PublishRefused("the packaging stage has not run: there is no package.json")
     package = json.loads(pkg_path.read_text(encoding="utf-8"))
@@ -226,7 +249,7 @@ def upload_private(*, work_order_id: str, channel_id: str, slug: str, out: Path,
                       privacy="private", made_for_kids=bool(kids), synthetic=True, publish_at=None)
     try:
         with result_path.open("x", encoding="utf-8") as lock:  # exclusive create: a second request in the same moment is refused
-            lock.write('{"state": "uploading"}')
+            lock.write(json.dumps({"state": "uploading", "pid": os.getpid(), "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}))
     except FileExistsError:
         raise PublishRefused("an upload of this video is already running or done (see upload.json)") from None
     try:

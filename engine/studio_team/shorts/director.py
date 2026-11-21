@@ -71,7 +71,8 @@ def build_prompt(topic: str, brief: str, length_s: int) -> str:
     )
 
 
-_FILM_TERMS = re.compile(r"(?:^|[,;])\s*(?:camera(?![A-Za-z])|close[- ]?up|low[- ]angle|high[- ]angle|zoom(?:ed)? in|eye[- ]level|wide shot)[^.,;]*", re.IGNORECASE)
+_FILM_TERMS = re.compile(r"(?:^|[,;.])\s*(?:camera(?![A-Za-z])|close[- ]?up|low[- ]angle|high[- ]angle|zoom(?:ed)? in|eye[- ]level|wide shot)[^.,;]*", re.IGNORECASE)
+_LEADING_FILM = re.compile(r"^\s*(?:close[- ]?up|wide shot|(?:low|high)[- ]angle(?: shot)?|eye[- ]level(?: shot)?)(?:\s+(?:of|on))?\s*[:,-]?\s*", re.IGNORECASE)
 _ASS_CHARS = re.compile(r"[{}\\]")  # override-tag characters of the subtitle format: never let model text style the captions
 
 
@@ -81,7 +82,8 @@ def plain(text: Any, limit: int) -> str:
 
 def clean_img(text: str) -> str:
     """Film directions in a picture description make the picture model draw a literal camera: drop those clauses."""
-    out = _FILM_TERMS.sub("", text).strip(" ,;")
+    out = _LEADING_FILM.sub("", text)  # "Close-up of a guy ..." keeps its subject: only the film term goes
+    out = _FILM_TERMS.sub("", out).strip(" ,;")
     out = out + "." if out and text.rstrip().endswith(".") and not out.endswith(".") else out
     return out if len(out) >= 12 else text
 

@@ -162,3 +162,11 @@ def test_redo_refused_while_a_job_is_queued(clean):
     WorkOrderStore().set_job(out["id"], "p", "j")  # queued, not started
     with pytest.raises(briefs.BriefError, match="queued"):
         briefs.redo(out["id"], "concept", source="desktop", approvals=ApprovalStore())
+
+
+def test_clean_img_keeps_the_subject_when_the_film_term_comes_first():
+    from engine.studio_team.shorts.director import clean_img
+
+    assert clean_img("Close-up of a stickman holding a burnt cake, smoke rising.") == "a stickman holding a burnt cake, smoke rising."
+    assert clean_img("Wide shot: a stickman runs through the park, dust clouds.") == "a stickman runs through the park, dust clouds."
+    assert clean_img("The guy waves. Close-up on his smile.").startswith("The guy waves")

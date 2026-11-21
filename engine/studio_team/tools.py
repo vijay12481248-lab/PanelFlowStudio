@@ -201,6 +201,8 @@ def engine_tool(
         raise ValueError("engine tools support GET and POST only")
     if not path.startswith("/api/"):
         raise ValueError("engine tool paths must start with /api/")
+    if ".." in path.split("/") or "//" in path:
+        raise ValueError("engine tool paths may not contain .. or empty segments")
     if method != "GET" and path.startswith("/api/team/"):
         raise ForbiddenTool(f"tool {name!r}: agents may only read /api/team/ (no writes to the Team's own state)")
     if FORBIDDEN_PATH_RE.search(path):

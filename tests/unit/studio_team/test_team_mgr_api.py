@@ -171,3 +171,10 @@ def test_agent_engine_tools_cannot_reach_manager_writes():
         from engine.studio_team.tools import ToolRegistry, ToolSpec
         with pytest.raises(ForbiddenTool):
             ToolRegistry().register(ToolSpec(name, "d", {"type": "object", "properties": {}}, lambda ctx: {}))
+
+
+def test_engine_tool_path_cannot_climb_out_of_its_prefix():
+    from engine.studio_team.tools import engine_tool
+
+    with pytest.raises(ValueError):
+        engine_tool(name="peek", description="d", params={"type": "object", "properties": {}}, method="POST", path="/api/x/../team/providers")

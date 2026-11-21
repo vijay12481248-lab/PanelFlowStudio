@@ -175,7 +175,7 @@ def test_upload_with_fake_client_records_result_and_refuses_twice(env):
     up = json.loads((env / SLUG / "upload.json").read_text())
     assert up["privacy"] == "private" and "token" not in json.dumps(up).lower()
     assert json.loads((env / SLUG / "package.json").read_text())["upload"] == "private"
-    with pytest.raises(publisher.PublishRefused, match="already uploaded"):
+    with pytest.raises(publisher.PublishRefused, match="upload"):
         _upload(env, FakeClient())
 
 
@@ -257,7 +257,7 @@ def test_second_upload_in_the_same_moment_is_refused_and_failure_unlocks(env):
 
     class Racer(FakeClient):
         def upload(self, video, meta, progress=None):
-            with pytest.raises(publisher.PublishRefused, match="already uploaded"):
+            with pytest.raises(publisher.PublishRefused, match="upload"):
                 _upload(env, FakeClient())  # a second request while the first is mid-upload
             return {"id": "vid9"}
 
@@ -275,3 +275,22 @@ def test_review_files_the_licence_question_before_the_video_card(env, monkeypatc
     assert len(lic) == 1 and lic[0]["id"] < out["card_id"]
     with pytest.raises(NotReady):
         ApprovalStore().decide(out["card_id"], "approved", source="desktop")
+
+
+def test_licences_see_the_picture_model_of_every_finished_stage(env):
+    from engine.studio_team.workorders import WorkOrderStore, parameterise
+    from engine.studio_team.shorts import parameterise_real
+
+    plan = parameterise_real(channel_id="ch1", length_s=25, style="stickman", budget_usd=0, spec_slug=SLUG)
+    wo = WorkOrderStore().create(plan)
+    WorkOrderStore().mark_stage(wo, "pictures", "done", result={"workflow": "hidream_i1_fast"})
+    assert publisher.stage_results(wo, {"review": {}})["pictures"]["workflow"] == "hidream_i1_fast"
+    entries = publisher.licences_for(publisher.stage_results(wo, {}))
+    assert entries[0]["model_id"] == "hidream_i1_fast"
+
+
+def test_lock_without_video_id_gets_its_own_message(env):
+    _ready_to_upload(env)
+    (env / SLUG / "upload.json").write_text('{"state": "uploading"}')
+    with pytest.raises(publisher.PublishRefused, match="no video id"):
+        _upload(env, FakeClient())

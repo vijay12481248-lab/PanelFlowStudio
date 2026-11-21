@@ -121,7 +121,7 @@ def review(ctx: StageContext) -> dict:
     from . import publisher  # noqa: PLC0415 - file the licence question BEFORE the video card, so the video card can never be approved first
 
     publisher.ensure_licence_card(approvals, work_order_id=ctx.work_order_id, channel_id=ctx.channel_id,
-                                  entries=publisher.licences_for(ctx.upstream))
+                                  entries=publisher.licences_for(publisher.stage_results(ctx.work_order_id, ctx.upstream)))
     spec = build_video_spec(reel, out, approvals=approvals, ctx=ctx, settings=ctx.settings)
     report = run_gates(spec)
     report_file = report.save(out / reel["slug"] / "gate_report.json")
@@ -141,7 +141,7 @@ def packaging(ctx: StageContext) -> dict:
     d = out / reel["slug"]
     review_result = ctx.upstream.get("review") or {}
     approvals = APPROVALS_FACTORY()
-    entries = publisher.licences_for(ctx.upstream)
+    entries = publisher.licences_for(publisher.stage_results(ctx.work_order_id, ctx.upstream))
     licence_card = publisher.ensure_licence_card(approvals, work_order_id=ctx.work_order_id, channel_id=ctx.channel_id, entries=entries)
     try:
         cover = publisher.make_cover(reel, out)
