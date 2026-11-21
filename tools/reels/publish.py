@@ -123,7 +123,7 @@ COPY = {
 
 
 def build(r, c):
-    tags = c["tags"] + COMMON_TAGS
+    tags = c["tags"] + c.get("common_tags", COMMON_TAGS)   # a copy block may replace the stick-figure channel defaults (a different art style)
     tag_str = ", ".join(tags)
     assert len(c["yt_title"]) <= 100, (r["slug"], len(c["yt_title"]))
     assert len(tag_str) <= 500, (r["slug"], len(tag_str))

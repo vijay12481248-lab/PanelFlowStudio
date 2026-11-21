@@ -23,11 +23,11 @@ FEVER_V2 = dict(
              act="he mashes the controller buttons with both thumbs and leans toward the screen with a wide happy grin",
              line="Midnight. GTA 6 is loaded. One more mission and I sleep.", voice="marcus_male"),
         dict(img=f"the boy stands in the middle of the room in bright morning sunlight streaming through the window, the wall clock above the TV showing nine o'clock, "
-                 f"huge round white shocked eyes with dark circles under them, his mouth stretched wide open in a scream, the controller hanging from one hand, his smartphone lying on the desk beside the TV; {ROOM}",
+                 f"huge round white shocked eyes with dark green-grey circles under them, his mouth stretched wide open in a scream showing teeth and tongue, the controller hanging from one hand, his smartphone lying on the desk beside the TV; {ROOM}",
              act="his eyes snap wide open as he looks up at the clock, the controller slips in his hand, and the smartphone on the desk lights up and vibrates",
              line="Nine o'clock?! The sun is out! I have office!", voice="marcus_male", min_scene=5.6),
         dict(img=f"the boy stands in the bright morning room holding his smartphone to his ear with one hand and the game controller in the other hand, "
-                 f"sweat drops flying off his head, huge nervous round eyes, raised worried eyebrows and a frozen awkward smile with clenched teeth, the TV paused behind him showing the bright cartoon city; {ROOM}",
+                 f"sweat drops flying off his head, huge nervous round eyes, raised worried eyebrows and a wide nervous grimace smile showing clenched teeth, the corners of his mouth pulled up, the TV paused behind him showing the bright cartoon city; {ROOM}",
              act="he holds the phone to his ear with a frozen nervous smile as sweat drops fly off his head",
              line="Why are you not in the office?", voice="aria_female"),
         dict(img=f"the boy stands wrapped in a grey blanket over his hoodie, a big clearly visible long thin glass thermometer sticking out of his mouth, one hand pressed against his forehead, "
@@ -46,13 +46,14 @@ FEVER_V2 = dict(
 )
 
 THUMB_V2 = ("GTA 6 FEVER", "#FFE500",
-            "the boy in a close-up from the chest up with a blanket over his shoulders and a thermometer in his mouth, a deadpan look at the camera and a game controller raised in one hand, "
-            "the glowing TV with a bright cartoon city behind him, cyan and purple glow")
-FINAL_THUMB_V2 = ("a", 280)
+            "close-up of the boy from the chest up, his face large and filling the middle of the frame, huge round shocked white eyes with dark circles under them and a wide open screaming mouth, "
+            "one hand holds up a glass thermometer beside his face and the other hand grips the game controller, a grey blanket on his shoulders, the glowing TV with a bright cartoon city behind him, "
+            "a wide empty band of plain background above his hair")
+FINAL_THUMB_V2 = ("b", 250)   # variant b: thermometer visible, shocked face, title clear of the face
 THUMB_LOOK_V2 = BOY["thumb_look"] + ", " + BOY["chars"]
 
 COPY_V2 = dict(
-    yt_title="POV: Played GTA 6 All Night, Then My Boss Called 😭 (Fever?)",
+    yt_title="POV: GTA 6 All Night, Then My Boss Called 😭",   # keeps the twist (the 'fever') for the last second; alternatives are in UPLOAD_COPY.md
     yt_desc=("It was midnight. Then the sun came up. Then my boss called. 📞\n\n"
              "Tell me the excuse you would have used. Did you ever skip work for a game launch? Comment below.\n\n"
              "Original cartoon comedy - no game footage used. Subscribe for more gaming animations."),
@@ -61,6 +62,7 @@ COPY_V2 = dict(
     ig="Midnight: 'one more mission'. 9 AM: boss calling. 😭 Tag the friend with the same fever.",
     ig_hash="#gta6 #gaming #gamer #relatable #funnyreels #animation #bossmemes",
     pin="What excuse would YOU give your boss after a GTA 6 all-nighter?",
+    common_tags=["shorts", "youtube shorts", "funny shorts", "relatable", "animation", "2d animation", "cartoon", "comedy", "gaming animation"],
 )
 
 REGISTER = dict(spec=FEVER_V2, thumb=THUMB_V2, final_thumb=FINAL_THUMB_V2, copy=COPY_V2, thumb_look=THUMB_LOOK_V2)
