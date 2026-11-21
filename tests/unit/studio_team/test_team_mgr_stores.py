@@ -120,3 +120,22 @@ def test_card_view_open_flag_for_failed_gates():
     card = {"kind": "finished_video", "work_order_id": "w", "payload": {"gates": [{"gate_id": "g", "status": "fail"}], "ready": False}}
     v = card_view(card, A())
     assert v["ready_effective"] is False and v["blockers"]
+
+
+def test_an_orphaned_running_order_can_be_redone(clean):
+    from engine.database.models import Base, JobRecord
+    from engine.database.session import SessionLocal
+
+    Base.metadata.create_all(bind=db_session.engine)
+    s = WorkOrderStore()
+    wo = s.create(_plan())
+    s.mark_stage(wo, "concept", "done", result={})
+    s.set_status(wo, "running")
+    with SessionLocal() as db:  # a recovered job that used up its retry is FAILED while the order still says running
+        from engine.projects.service import project_service
+        project = project_service.create_project(db, "orphan test", "LOCAL_FOLDER", "USER_OWNED", project_settings={})
+        db.add(JobRecord(job_id="orphan-job", project_id=project.id, job_type="STUDIO_WORK_ORDER", status="FAILED", input={}))
+        db.commit()
+    s.set_job(wo, "p", "orphan-job")
+    assert s.holds_live_job(wo) is False
+    assert s.reset_from(wo, "narration") >= 1

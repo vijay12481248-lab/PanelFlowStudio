@@ -211,6 +211,19 @@ def _stage_dict(row: StudioStageRecord) -> dict:
     }
 
 
+def _holds_a_live_job(session, wo) -> bool:
+    """Is this order running, or queued with a job? An order whose job has FAILED, finished or vanished (a restart that used up the job's
+    retry, a crash) is an ORPHAN: it still says 'running' but nothing works on it, so redo and enqueue must be allowed."""
+    if wo.status not in ("running", "planned") or (wo.status == "planned" and not wo.job_id):
+        return False
+    if not wo.job_id:
+        return True
+    from engine.database.models import JobRecord  # noqa: PLC0415
+
+    job = session.get(JobRecord, wo.job_id)
+    return job is None or str(job.status).upper() not in ("FAILED", "SUCCEEDED", "CANCELLED", "CANCELED")
+
+
 class WorkOrderStore:
     def __init__(self) -> None:
         ensure_collab_tables()
@@ -316,7 +329,7 @@ class WorkOrderStore:
             wo = session.get(StudioWorkOrderRecord, wo_id)
             if wo is None:
                 raise KeyError(f"no work order {wo_id}")
-            if wo.status == "running" or (wo.status == "planned" and wo.job_id):
+            if _holds_a_live_job(session, wo):
                 raise ValueError("the work order is running or already queued; wait until it stops")
             rows = session.execute(select(StudioStageRecord).where(StudioStageRecord.work_order_id == wo_id)).scalars().all()
             deps = {r.stage_key: set(r.depends_on or []) for r in rows}
@@ -337,6 +350,13 @@ class WorkOrderStore:
             return len(hit)
 
         return run_in_session(write, write=True)
+
+    def holds_live_job(self, wo_id: str) -> bool:
+        def read(session) -> bool:
+            wo = session.get(StudioWorkOrderRecord, wo_id)
+            return bool(wo is not None and _holds_a_live_job(session, wo))
+
+        return run_in_session(read)
 
     def reset_unfinished(self, wo_id: str) -> int:
         """A crash can leave a stage 'running', and a re-run (job retry, manager's redo) retries a 'failed' one:
@@ -508,7 +528,7 @@ def enqueue_work_order(db, work_order_id: str, *, enqueue: Optional[Callable] = 
 
     store = WorkOrderStore()
     wo = store.get(work_order_id)
-    if wo["status"] == "running" or (wo["status"] == "planned" and wo["job_id"]):
+    if store.holds_live_job(work_order_id):
         raise ValueError(f"work order {work_order_id} is already queued or running")
     tpl = TEMPLATES[wo["template"]]
     project = project_service.create_project(
