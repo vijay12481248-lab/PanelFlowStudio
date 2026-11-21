@@ -8,11 +8,15 @@ HANDLER_PREFIX = "shorts."
 
 
 def parameterise_real(*, channel_id: str, length_s: int, style: str, budget_usd: float, spec_slug: str,
-                      freeze_limit_s: float | None = None) -> dict:
+                      freeze_limit_s: float | None = None, brief: dict | None = None) -> dict:
     """`parameterise("short_stickman", ...)` with every stage pointing at its real handler and the reel named in the params."""
-    load_reel(spec_slug)  # refuses an unknown reel now, not at stage 1
+    if brief is None:
+        load_reel(spec_slug)  # refuses an unknown reel now, not at stage 1
+    # With a brief ({"topic", "text"}) the concept stage's Director writes the spec under this slug.
     plan = parameterise("short_stickman", channel_id=channel_id, length_s=length_s, style=style, budget_usd=budget_usd)
     plan["params"] = {**plan["params"], "spec_slug": spec_slug}
+    if brief is not None:
+        plan["params"]["brief"] = {"topic": str(brief["topic"]), "text": str(brief.get("text", ""))}
     if freeze_limit_s is not None:  # owner/manager setting for stills-heavy videos; the ladder and models cannot change it
         if isinstance(freeze_limit_s, bool) or not isinstance(freeze_limit_s, (int, float)) or not 0.5 <= freeze_limit_s <= 30:
             raise ValueError("freeze_limit_s must be a number from 0.5 to 30")

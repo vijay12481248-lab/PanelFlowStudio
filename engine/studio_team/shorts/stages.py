@@ -32,11 +32,14 @@ def _run(fn: Callable, *args, **kwargs) -> dict:
 
 
 def concept(ctx: StageContext) -> dict:
+    from .director import ensure_spec  # noqa: PLC0415 - only a brief without a ready spec needs the Director
+
+    wrote = ensure_spec(ctx)
     reel = reel_of(ctx)
     problems = reel_module().check_spec(reel)
     if problems:
         raise StageError("reel spec problems: " + "; ".join(problems[:5]))
-    return {"slug": reel["slug"], "scenes": len(reel["scenes"]), "hook": reel["hook"]}
+    return {"slug": reel["slug"], "scenes": len(reel["scenes"]), "hook": reel["hook"], "spec_written_by_director": wrote}
 
 
 def narration(ctx: StageContext) -> dict:
