@@ -316,8 +316,8 @@ class WorkOrderStore:
             wo = session.get(StudioWorkOrderRecord, wo_id)
             if wo is None:
                 raise KeyError(f"no work order {wo_id}")
-            if wo.status == "running":
-                raise ValueError("the work order is running; wait until it stops")
+            if wo.status == "running" or (wo.status == "planned" and wo.job_id):
+                raise ValueError("the work order is running or already queued; wait until it stops")
             rows = session.execute(select(StudioStageRecord).where(StudioStageRecord.work_order_id == wo_id)).scalars().all()
             deps = {r.stage_key: set(r.depends_on or []) for r in rows}
             if key not in deps:

@@ -158,3 +158,16 @@ def test_engine_tool_marks_agent_header(monkeypatch):
     ctx = ToolContext(agent_id="editor", channel_id="c1")
     asyncio.run(spec.func(ctx))
     assert seen["headers"][AGENT_HEADER] == "editor"
+
+
+def test_agent_engine_tools_cannot_reach_manager_writes():
+    from engine.studio_team.tools import ForbiddenTool, engine_tool
+
+    for method, path in (("POST", "/api/team/briefs"), ("POST", "/api/team/briefs/x/upload-private"), ("POST", "/api/team/briefs/x/redo"),
+                         ("GET", "/api/team/briefs"), ("PUT", "/api/team/channels/c/profile"), ("POST", "/api/team/providers/x")):
+        with pytest.raises((ForbiddenTool, ValueError)):
+            engine_tool(name="peek", description="d", params={"type": "object", "properties": {}}, method=method, path=path)
+    for name in ("upload_video", "publish_it", "redo_stage", "submit_brief_now"):
+        from engine.studio_team.tools import ToolRegistry, ToolSpec
+        with pytest.raises(ForbiddenTool):
+            ToolRegistry().register(ToolSpec(name, "d", {"type": "object", "properties": {}}, lambda ctx: {}))

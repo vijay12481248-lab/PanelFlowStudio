@@ -118,6 +118,10 @@ def review(ctx: StageContext) -> dict:
         raise StageError("the assembly stage left no video to review")
     approvals = APPROVALS_FACTORY()
     kids_card = ensure_made_for_kids_card(approvals, ctx, reel["slug"])
+    from . import publisher  # noqa: PLC0415 - file the licence question BEFORE the video card, so the video card can never be approved first
+
+    publisher.ensure_licence_card(approvals, work_order_id=ctx.work_order_id, channel_id=ctx.channel_id,
+                                  entries=publisher.licences_for(ctx.upstream))
     spec = build_video_spec(reel, out, approvals=approvals, ctx=ctx, settings=ctx.settings)
     report = run_gates(spec)
     report_file = report.save(out / reel["slug"] / "gate_report.json")

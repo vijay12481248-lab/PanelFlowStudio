@@ -190,10 +190,12 @@ async def upload_private(brief_id: str, request: Request) -> dict:
     slug = (order.get("params") or {}).get("spec_slug")
     if not isinstance(slug, str):
         raise HTTPException(status_code=422, detail="this brief has no video")
+    upstream = {s["key"]: s["result"] for s in _orders().stages(brief_id) if s["status"] == "done"}
     try:
         record = await asyncio.to_thread(
             publisher.upload_private, work_order_id=brief_id, channel_id=order["channel_id"], slug=slug, out=out_dir(),
-            approvals=_approvals(), client_factory=_client_factory, made_for_kids=made_for_kids_declaration)
+            approvals=_approvals(), client_factory=_client_factory, made_for_kids=made_for_kids_declaration,
+            licences=publisher.licences_for(upstream), order_status=order.get("status", "unknown"))
     except publisher.PublishRefused as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
     except Exception as exc:  # noqa: BLE001 - class name only: the YouTube client's text can carry request details

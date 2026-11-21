@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from engine.mcp import client_context
 from engine.mcp.client_bridge import bridge
@@ -71,7 +71,7 @@ async def panelflow_team_submit_brief(channel_id: str, topic: str, brief: str = 
 )
 async def panelflow_team_status(brief_id: str | None = None) -> dict[str, Any]:
     if brief_id:
-        b = await bridge.get(f"/api/team/briefs/{brief_id}")
+        b = await bridge.get(f"/api/team/briefs/{quote(str(brief_id), safe='')}")
         return {"id": b["id"], "status": b["status"], "progress": b["progress"], "topic": b.get("topic"), "error": _short(b.get("error")),
                 "stages": [f"{s['key']}:{s['status']}" + (f" ({_short(s['error'], 80)})" if s.get("error") else "") for s in b["stages"]],
                 "cards": [f"#{c['id']} {c['kind']} {c['state']}" for c in b["cards"]]}

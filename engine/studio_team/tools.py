@@ -20,12 +20,12 @@ from .defaults import ROLE_IDS
 NAME_RE = re.compile(r"[a-z][a-z0-9_]{1,40}")
 FORBIDDEN_NAME_PARTS = (
     "approve", "decide", "reject", "approval", "grant", "authorize", "authorise", "confirm", "accept",
-    "signoff", "sign_off", "resolve", "set_state", "sanction", "override",
+    "signoff", "sign_off", "resolve", "set_state", "sanction", "override", "upload", "publish", "redo", "submit_brief",
 )
 AGENT_HEADER = "X-PanelFlow-Agent"
 
 # An engine tool may never point at an approval / inbox route, whatever the tool is called.
-FORBIDDEN_PATH_RE = re.compile(r"approv|decid|reject|inbox|sign_?off|sanction", re.IGNORECASE)
+FORBIDDEN_PATH_RE = re.compile(r"approv|decid|reject|inbox|sign_?off|sanction|upload|publish|redo|overrid|/api/team/(?:briefs|channels)", re.IGNORECASE)
 MAX_STRING_CHARS = 4000
 MAX_DEPTH = 4
 
@@ -201,6 +201,8 @@ def engine_tool(
         raise ValueError("engine tools support GET and POST only")
     if not path.startswith("/api/"):
         raise ValueError("engine tool paths must start with /api/")
+    if method != "GET" and path.startswith("/api/team/"):
+        raise ForbiddenTool(f"tool {name!r}: agents may only read /api/team/ (no writes to the Team's own state)")
     if FORBIDDEN_PATH_RE.search(path):
         raise ForbiddenTool(f"tool {name!r}: approval or inbox endpoints may not be given to agents")
     holes = re.findall(r"\{(\w+)\}", path)

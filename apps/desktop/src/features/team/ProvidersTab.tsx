@@ -70,7 +70,10 @@ const RoleBrain: React.FC<{ profile: TeamProfile; providers: TeamProvider[]; onS
     mutationFn: (v: string) => {
       const [backend, providerId, model] = v.split("|");
       const target = { backend, model, ...(providerId ? { provider_id: providerId } : {}) };
-      return api.teamPutProfile({ ...profile, targets: [target], budget_usd: null, allow_cloud: backend === "gateway" && providers.find((p) => p.provider_id === providerId)?.local === false ? true : profile.allow_cloud });
+      const cloud = backend === "gateway" && providers.find((p) => p.provider_id === providerId)?.local === false;
+      // Cloud use is explicit both ways: a cloud choice turns it on (after a confirmation), a local choice turns it off.
+      if (cloud && !window.confirm("This lets this role's prompts leave your computer (rights-gated material never does). Use this cloud brain?")) return Promise.reject(new Error("Cancelled."));
+      return api.teamPutProfile({ ...profile, targets: [target], budget_usd: null, allow_cloud: cloud });
     },
     onSuccess: () => { setError(null); onSaved(); },
     onError: (e) => setError(errText(e)),

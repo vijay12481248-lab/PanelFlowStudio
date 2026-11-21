@@ -71,12 +71,18 @@ def build_prompt(topic: str, brief: str, length_s: int) -> str:
     )
 
 
-_FILM_TERMS = re.compile(r"[,;]?\s*(?<![A-Za-z])(?:camera|close[- ]up|low[- ]angle|high[- ]angle|zoomed?(?: in)?|eye[- ]level|wide shot|pans?|panning)(?![A-Za-z])[^.,;]*", re.IGNORECASE)
+_FILM_TERMS = re.compile(r"(?:^|[,;])\s*(?:camera(?![A-Za-z])|close[- ]?up|low[- ]angle|high[- ]angle|zoom(?:ed)? in|eye[- ]level|wide shot)[^.,;]*", re.IGNORECASE)
+_ASS_CHARS = re.compile(r"[{}\\]")  # override-tag characters of the subtitle format: never let model text style the captions
+
+
+def plain(text: Any, limit: int) -> str:
+    return _ASS_CHARS.sub("", " ".join(str(text).split()))[:limit]
 
 
 def clean_img(text: str) -> str:
     """Film directions in a picture description make the picture model draw a literal camera: drop those clauses."""
     out = _FILM_TERMS.sub("", text).strip(" ,;")
+    out = out + "." if out and text.rstrip().endswith(".") and not out.endswith(".") else out
     return out if len(out) >= 12 else text
 
 
@@ -94,21 +100,21 @@ def spec_from_answer(data: Optional[dict], slug: str) -> dict:
     for sc in scenes:
         if not isinstance(sc, dict):
             raise SpecRejected("a scene is not an object")
-        item = {k: " ".join(str(sc.get(k, "")).split()) for k in ("img", "act", "line")}
+        item = {k: plain(sc.get(k, ""), 600) for k in ("img", "act", "line")}
         item["img"] = clean_img(item["img"])
         if len(item["line"]) > MAX_LINE:
             raise SpecRejected(f"a narration line is longer than {MAX_LINE} characters")
         clean_scenes.append(item)
     mood = data.get("mood") if data.get("mood") in MOODS else "comedy"
-    tags = " ".join(t if t.startswith("#") else "#" + t for t in str(data.get("tags", "")).split())
+    tags = " ".join(t if t.startswith("#") else "#" + t for t in plain(data.get("tags", ""), 300).split())
     if "#shorts" not in tags.lower():
         tags = "#shorts " + tags
     reel = {
-        "slug": slug, "title": " ".join(str(data.get("title", "")).split())[:70],
-        "hook": " ".join(str(data.get("hook", "")).split()).upper()[:40],
+        "slug": slug, "title": plain(data.get("title", ""), 70),
+        "hook": plain(data.get("hook", ""), 40).upper(),
         "voice": VOICES.get(data.get("narrator"), VOICES["male"]),
         "music": specs.COMEDY if mood == "comedy" else specs.WARM, "bpm": 112 if mood == "comedy" else 90,
-        "palette": " ".join(str(data.get("palette", "")).split())[:80], "chars": " ".join(str(data.get("chars", "")).split())[:240],
+        "palette": plain(data.get("palette", ""), 80), "chars": plain(data.get("chars", ""), 240),
         "tags": tags.strip()[:200], "scenes": clean_scenes,
     }
     problems = mod.check_spec(reel)

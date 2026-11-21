@@ -52,7 +52,6 @@ const CardDetail: React.FC<{ id: number; onChanged: () => void }> = ({ id, onCha
     mutationFn: async () => {
       const card = query.data!;
       if (!card.work_order_id) throw new Error("This card belongs to no brief.");
-      await api.teamDecide(id, "redo", undefined, `redo from ${stage}`);
       return api.teamRedo(card.work_order_id, stage);
     },
     onSuccess: () => { setMessage("Queued again from that stage."); refresh(); },

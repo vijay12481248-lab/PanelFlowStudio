@@ -62,8 +62,9 @@ def _cards(approvals: Any, kind: str, wo_id: str, channel_id: str) -> List[dict]
 def ensure_licence_card(approvals: Any, *, work_order_id: str, channel_id: str, entries: List[dict]) -> Optional[int]:
     """File the licence question once per work order (a pending, approved or rejected card means it was asked). None when nothing is open or already asked."""
     todo = open_licences(entries)
-    if not todo or _cards(approvals, "licence_question", work_order_id, channel_id):
-        return None
+    cards = _cards(approvals, "licence_question", work_order_id, channel_id)
+    if not todo or (cards and _covers(cards[-1], todo)):
+        return None  # nothing open, or the latest question already named every open model
     return approvals.submit(
         kind="licence_question", channel_id=channel_id, work_order_id=work_order_id, requested_by="compliance_publisher",
         title=f"Licences for monetised use: {len(todo)} model(s) not cleared",
@@ -73,12 +74,18 @@ def ensure_licence_card(approvals: Any, *, work_order_id: str, channel_id: str, 
     )
 
 
+def _covers(card: dict, todo: List[dict]) -> bool:
+    """Did this licence card name every model that is open now? (A redo that switches the picture model needs a new question.)"""
+    named = {m.get("model_id") for m in (card.get("payload") or {}).get("models", []) if isinstance(m, dict)}
+    return {e["model_id"] for e in todo} <= named
+
+
 def licence_state(approvals: Any, work_order_id: str, channel_id: str, entries: List[dict]) -> str:
     """'clear' (nothing open, or the latest question approved), 'open' (pending) or 'refused' (latest rejected / never asked)."""
     if not open_licences(entries):
         return "clear"
     cards = _cards(approvals, "licence_question", work_order_id, channel_id)
-    if not cards:
+    if not cards or not _covers(cards[-1], open_licences(entries)):
         return "open"
     last = cards[-1]["state"]
     return "clear" if last == "approved" else "refused" if last == "rejected" else "open"
@@ -176,16 +183,24 @@ def _latest(cards: List[dict]) -> Optional[dict]:
 
 
 def upload_private(*, work_order_id: str, channel_id: str, slug: str, out: Path, approvals: Any, client_factory: Callable[[str], Any],
-                   made_for_kids: Callable[[Any, str, str], Optional[bool]]) -> dict:
-    """Upload the approved video as PRIVATE. Every refusal raises ``PublishRefused`` with the unmet precondition."""
+                   made_for_kids: Callable[[Any, str, str], Optional[bool]], licences: List[dict], order_status: str) -> dict:
+    """Upload the approved video as PRIVATE. Every refusal raises ``PublishRefused`` with the unmet precondition.
+    ``licences`` is the licence list the CALLER derives from the work order's stage results (never read back from package.json)."""
     d = out / slug
+    if order_status != "done":
+        raise PublishRefused(f"the work order is {order_status}, not done: let it finish (or redo it) first")
     pkg_path, result_path = d / "package.json", d / "upload.json"
     if result_path.is_file():
         raise PublishRefused("this video was already uploaded (see upload.json); uploading again needs the owner to delete the first one")
     if not pkg_path.is_file():
         raise PublishRefused("the packaging stage has not run: there is no package.json")
     package = json.loads(pkg_path.read_text(encoding="utf-8"))
-    video = d / str(package.get("video", ""))
+    if package.get("video") != f"{slug}.mp4":
+        raise PublishRefused("package.json names a different video file")
+    cover_name = package.get("cover")
+    if cover_name is not None and not (isinstance(cover_name, str) and cover_name.startswith("thumb/") and ".." not in cover_name and "\\" not in cover_name):
+        raise PublishRefused("package.json names a cover outside the thumb folder")
+    video = d / f"{slug}.mp4"
     if not video.is_file() or video.stat().st_size == 0:
         raise PublishRefused("the video file is missing")
     if package.get("video_sha256") != sha256_of(video):
@@ -195,10 +210,13 @@ def upload_private(*, work_order_id: str, channel_id: str, slug: str, out: Path,
         raise PublishRefused("the finished_video card of this video is not approved (the latest card decides)")
     if not gates_ready(card.get("payload") or {}):
         raise PublishRefused("the approved card still has open gates")
+    packaged_card = package.get("finished_video_card")
+    if isinstance(packaged_card, int) and card["id"] < packaged_card:
+        raise PublishRefused("the approved card is older than the one this package was made for")
     kids = made_for_kids(approvals, work_order_id, channel_id)
     if kids is None:
         raise PublishRefused("the made_for_kids question has not been answered by the owner")
-    state = licence_state(approvals, work_order_id, channel_id, package.get("models") or [])
+    state = licence_state(approvals, work_order_id, channel_id, licences)
     if state != "clear":
         raise PublishRefused(f"the licence question is {state}: the owner must approve it first")
 
@@ -206,8 +224,17 @@ def upload_private(*, work_order_id: str, channel_id: str, slug: str, out: Path,
 
     meta = UploadMeta(title=package["title"], description=package["description"], tags=list(package.get("tags") or []),
                       privacy="private", made_for_kids=bool(kids), synthetic=True, publish_at=None)
-    client = client_factory(channel_id)
-    sent = client.upload(video, meta)
+    try:
+        with result_path.open("x", encoding="utf-8") as lock:  # exclusive create: a second request in the same moment is refused
+            lock.write('{"state": "uploading"}')
+    except FileExistsError:
+        raise PublishRefused("an upload of this video is already running or done (see upload.json)") from None
+    try:
+        client = client_factory(channel_id)
+        sent = client.upload(video, meta)
+    except BaseException:
+        result_path.unlink(missing_ok=True)  # nothing went up: allow a retry
+        raise
     video_id = sent.get("id") if isinstance(sent, dict) else None
     thumb = False
     cover = d / str(package["cover"]) if package.get("cover") else None

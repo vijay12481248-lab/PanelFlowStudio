@@ -79,6 +79,8 @@ def _ready_to_upload(env):
 
 
 def _upload(env, client, **kw):
+    kw.setdefault("licences", publisher.licences_for({"pictures": {"workflow": "zimage_turbo"}}))
+    kw.setdefault("order_status", "done")
     return publisher.upload_private(work_order_id="wo1", channel_id="ch1", slug=SLUG, out=env, approvals=ApprovalStore(),
                                     client_factory=lambda ch: client, made_for_kids=made_for_kids_declaration, **kw)
 
@@ -187,7 +189,7 @@ def test_upload_route_needs_confirm_and_refuses_agents(env, monkeypatch):
     app = FastAPI()
     app.include_router(team_manager.router)
     c = TestClient(app)
-    monkeypatch.setattr(team_manager, "_orders", lambda: type("O", (), {"get": staticmethod(lambda i: {"channel_id": "ch1", "params": {"spec_slug": SLUG}})})())
+    monkeypatch.setattr(team_manager, "_orders", lambda: type("O", (), {"get": staticmethod(lambda i: {"channel_id": "ch1", "status": "done", "params": {"spec_slug": SLUG}}), "stages": staticmethod(lambda i: [{"key": "pictures", "status": "done", "result": {"workflow": "zimage_turbo"}}])})())
     monkeypatch.setattr(team_manager, "_client_factory", lambda ch: FakeClient())
     assert c.post("/api/team/briefs/wo1/upload-private", json={"client": "desktop"}).status_code == 422
     assert c.post("/api/team/briefs/wo1/upload-private", json={"client": "desktop", "confirm": True}, headers={"X-PanelFlow-Agent": "editor"}).status_code == 403
@@ -201,3 +203,75 @@ def test_upload_route_needs_confirm_and_refuses_agents(env, monkeypatch):
     _approve("made_for_kids", decision="rejected")
     ok = c.post("/api/team/briefs/wo1/upload-private", json={"client": "mcp:claude-code", "confirm": True})
     assert ok.status_code == 200 and ok.json()["privacy"] == "private" and ok.json()["video_id"] == "vid123"
+
+
+def test_edited_package_models_cannot_clear_the_licence(env):
+    _approve("finished_video", payload={"gates": GATES, "ready": True, "overrides": []})
+    _package(env)
+    _approve("made_for_kids", decision="rejected")
+    pkg_path = env / SLUG / "package.json"
+    pkg = json.loads(pkg_path.read_text())
+    pkg["models"] = []  # someone empties the list on disk
+    pkg_path.write_text(json.dumps(pkg))
+    with pytest.raises(publisher.PublishRefused, match="licence"):
+        _upload(env, FakeClient())
+
+
+def test_new_picture_model_after_a_redo_asks_the_licence_question_again(env):
+    _package(env)
+    first = ApprovalStore().list(kind="licence_question")[0]
+    ApprovalStore().decide(first["id"], "approved", source="desktop", owner_statement="I read the licences and accept them.")
+    entries = publisher.licences_for({"pictures": {"workflow": "minimax_h3_image_edit"}})  # a restricted model the first card never named
+    again = publisher.ensure_licence_card(ApprovalStore(), work_order_id="wo1", channel_id="ch1", entries=entries)
+    assert again is not None and again != first["id"]
+    assert publisher.ensure_licence_card(ApprovalStore(), work_order_id="wo1", channel_id="ch1", entries=entries) is None
+    assert publisher.licence_state(ApprovalStore(), "wo1", "ch1", entries) == "open"
+
+
+def test_upload_refused_unless_order_done_and_paths_pinned(env):
+    _ready_to_upload(env)
+    with pytest.raises(publisher.PublishRefused, match="not done"):
+        _upload(env, FakeClient(), order_status="waiting_manager")
+    pkg_path = env / SLUG / "package.json"
+    pkg = json.loads(pkg_path.read_text())
+    pkg["cover"] = "../../secret.txt"
+    pkg_path.write_text(json.dumps(pkg))
+    with pytest.raises(publisher.PublishRefused, match="cover"):
+        _upload(env, FakeClient())
+    pkg["cover"], pkg["video"] = None, "other.mp4"
+    pkg_path.write_text(json.dumps(pkg))
+    with pytest.raises(publisher.PublishRefused, match="different video"):
+        _upload(env, FakeClient())
+
+
+def test_second_upload_in_the_same_moment_is_refused_and_failure_unlocks(env):
+    _ready_to_upload(env)
+
+    class Boom(FakeClient):
+        def upload(self, video, meta, progress=None):
+            raise RuntimeError("network")
+
+    with pytest.raises(RuntimeError):
+        _upload(env, Boom())
+    assert not (env / SLUG / "upload.json").exists()  # nothing went up: retry allowed
+
+    class Racer(FakeClient):
+        def upload(self, video, meta, progress=None):
+            with pytest.raises(publisher.PublishRefused, match="already uploaded"):
+                _upload(env, FakeClient())  # a second request while the first is mid-upload
+            return {"id": "vid9"}
+
+    assert _upload(env, Racer())["video_id"] == "vid9"
+
+
+def test_review_files_the_licence_question_before_the_video_card(env, monkeypatch):
+    from engine.studio_team.gates.aggregate import GateReport
+    from engine.studio_team.gates.schema import GateResult
+
+    monkeypatch.setattr(review, "run_gates", lambda spec: GateReport(video=str(spec.video), channel_id="ch1", gates=[GateResult("loudness", "pass", "ok", {}, [])]))
+    (env / SLUG / "timing.json").write_text(json.dumps({"starts": [0.0, 4.0], "voice_dur": [3.0, 3.2], "total": 8.0, "has_music": False}))
+    out = review.review(StageContext("wo1", "ch1", "review", "quality_reviewer", {"spec_slug": SLUG}, {}))
+    lic = ApprovalStore().list(kind="licence_question")
+    assert len(lic) == 1 and lic[0]["id"] < out["card_id"]
+    with pytest.raises(NotReady):
+        ApprovalStore().decide(out["card_id"], "approved", source="desktop")

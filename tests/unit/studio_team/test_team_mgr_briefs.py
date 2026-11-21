@@ -147,4 +147,18 @@ def test_clean_img_drops_film_terms_that_draw_a_real_camera():
     assert clean_img("the guy holds a sock up in a laundry room, camera close up on his shocked eyes.") == "the guy holds a sock up in a laundry room."
     assert clean_img("the guy kneels on the floor with a flashlight, camera low angle looking up") == "the guy kneels on the floor with a flashlight"
     assert clean_img("the guy hugs a sock") == "the guy hugs a sock"
+    assert clean_img("the guy fries an egg in a frying pan while on a Zoom call holding a camera") == "the guy fries an egg in a frying pan while on a Zoom call holding a camera"
     assert "never write the word camera" in director.build_prompt("t", "", 25) and "never repeat the looks" in director.build_prompt("t", "", 25)
+
+
+def test_subtitle_override_characters_never_reach_the_spec():
+    from engine.studio_team.shorts.director import plain
+
+    assert plain("a {" + chr(92) + "an8}b" + chr(92) + "Nc", 20) == "a an8bNc"
+
+
+def test_redo_refused_while_a_job_is_queued(clean):
+    out = briefs.submit_brief(channel_id="c1", fmt="short_stickman", topic="Lost socks", channels=CHANNELS)
+    WorkOrderStore().set_job(out["id"], "p", "j")  # queued, not started
+    with pytest.raises(briefs.BriefError, match="queued"):
+        briefs.redo(out["id"], "concept", source="desktop", approvals=ApprovalStore())
