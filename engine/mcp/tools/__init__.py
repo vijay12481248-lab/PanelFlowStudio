@@ -16,6 +16,7 @@ from engine.mcp.tools import (
     audio_library_tools,
     reels_tools,
     team_tools,
+    team_manager_tools,
 )
 
 __all__ = [
@@ -34,4 +35,5 @@ __all__ = [
     "audio_library_tools",
     "reels_tools",
     "team_tools",
+    "team_manager_tools",
 ]

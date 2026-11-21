@@ -9,6 +9,7 @@ A client that only wants a slice can ask for a profile:
     python scripts/run_mcp_server.py                      # every tool (default)
     python scripts/run_mcp_server.py --profile creative   # the creative agents and the LLM settings only
     python scripts/run_mcp_server.py --profile chronoflow # the ChronoFlow video studio only
+    python scripts/run_mcp_server.py --profile manager    # Studio Team manager: 8 small tools to brief, watch and approve
 
 or set PANELFLOW_MCP_PROFILE. A tool outside the profile is neither listed nor callable.
 """
@@ -39,7 +40,9 @@ if str(PROJECT_ROOT) not in sys.path:
 
 # Import tools aggregator to register all tools
 import engine.mcp.tools  # noqa: F401
+from engine.mcp import client_context
 from engine.mcp.registry import registry
+from engine.mcp.tools.team_manager_tools import MANAGER_TOOLS
 
 logging.basicConfig(level=logging.INFO, stream=sys.stderr)
 logger = logging.getLogger("panelflow.mcp.server")
@@ -50,7 +53,7 @@ PROTOCOL_VERSION = "2024-11-05"
 
 # LLM settings the creative agents need alongside their own tools.
 _CREATIVE_EXTRA = {"panelflow_configure_freellmapi", "panelflow_get_llm_status", "panelflow_reset_to_local_llm"}
-PROFILES = ("all", "creative", "chronoflow")
+PROFILES = ("all", "creative", "chronoflow", "manager")
 
 
 def tool_in_profile(name: str, domain: str, profile: str) -> bool:
@@ -59,6 +62,8 @@ def tool_in_profile(name: str, domain: str, profile: str) -> bool:
         return name.startswith("panelflow_creative_") or name in _CREATIVE_EXTRA
     if profile == "chronoflow":
         return domain == "chronoflow"
+    if profile == "manager":
+        return name in MANAGER_TOOLS
     return True
 
 
@@ -94,6 +99,7 @@ class MCPServer:
 
         # 1. Initialize
         if method == "initialize":
+            client_context.set_client_name((params.get("clientInfo") or {}).get("name") if isinstance(params, dict) else None)
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
