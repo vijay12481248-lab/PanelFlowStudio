@@ -9,7 +9,8 @@ THE RULE: crew agents never approve. It is enforced by tooling, in layers:
    ``asyncio.to_thread`` and tasks, but NOT a hand-made thread or ``run_in_executor``, so layers 1 and 2 are the
    real wall and this is defence in depth).
 
-``public_publish`` and ``made_for_kids`` additionally need the owner's own words (``owner_statement``).
+``public_publish`` and ``made_for_kids`` additionally need the owner's own words (``owner_statement``); so does approving a
+``licence_question`` (Plan G ruling), and a ``finished_video`` cannot be approved while a licence question of its work order is pending.
 """
 from __future__ import annotations
 
@@ -32,7 +33,7 @@ KINDS = (
     "finished_video", "model_download", "code_fix", "spend_over_budget",
     "public_publish", "made_for_kids", "licence_question", "stuck_stage",
 )
-RISKY_KINDS = frozenset({"model_download", "spend_over_budget", "code_fix", "public_publish", "made_for_kids"})
+RISKY_KINDS = frozenset({"model_download", "spend_over_budget", "code_fix", "public_publish", "made_for_kids", "licence_question"})
 STATES = ("pending", "approved", "rejected", "redo")
 DECISIONS = ("approved", "rejected", "redo")
 _SOURCE = re.compile(r"(desktop|mcp:([A-Za-z0-9._-]{1,40}))")
@@ -230,13 +231,19 @@ class ApprovalStore:
                 raise UnknownApproval(f"no approval item {approval_id}")
             if row.state != "pending":
                 raise AlreadyDecided(f"item {approval_id} is already {row.state}")
-            needs_words = (row.kind == "public_publish" and decision == "approved") or (
+            needs_words = (row.kind in ("public_publish", "licence_question") and decision == "approved") or (
                 row.kind == "made_for_kids" and decision in ("approved", "rejected")
             )
             if row.kind == "finished_video" and decision == "approved" and isinstance(row.payload, dict) and (
                 ("gates" in row.payload and not gates_ready(row.payload)) or ("gates" not in row.payload and row.payload.get("ready") is False)
             ):
                 raise NotReady("the quality gates did not all pass: record an override with a reason for each open gate first")
+            if row.kind == "finished_video" and decision == "approved" and row.work_order_id:
+                still_open = session.execute(select(StudioApprovalRecord.id).where(
+                    StudioApprovalRecord.kind == "licence_question", StudioApprovalRecord.work_order_id == row.work_order_id,
+                    StudioApprovalRecord.state == "pending")).first()
+                if still_open is not None:
+                    raise NotReady("a licence question for this video is still open: the owner must answer it first")
             if needs_words and len(statement) < MIN_STATEMENT_CHARS:
                 raise OwnerStatementRequired(
                     f"{row.kind} needs the owner's own words (at least {MIN_STATEMENT_CHARS} characters) in owner_statement"

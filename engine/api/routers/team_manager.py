@@ -7,6 +7,7 @@ its source (``desktop`` or ``mcp:<client>``, checked against the allow-list); ri
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from pathlib import Path
@@ -151,6 +152,55 @@ async def redo_brief(brief_id: str, request: Request, db: Session = Depends(get_
         raise _approval_error(exc) from None
     except briefs_mod.BriefError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
+
+
+class UploadBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    client: str = Field(min_length=1, max_length=64)
+    confirm: bool = False
+
+
+def _client_factory(channel_id: str) -> Any:
+    """The real YouTube client for the channel. Tests replace this with a fake."""
+    from engine.studio_team.shorts.publisher import default_client_factory  # noqa: PLC0415
+
+    return default_client_factory(channel_id)
+
+
+@writes.post("/briefs/{brief_id}/upload-private")
+async def upload_private(brief_id: str, request: Request) -> dict:
+    """PRIVATE upload of a finished, approved Short (never public, never scheduled). Needs ``confirm: true``; the publisher refuses
+    unless the finished_video card is approved, made-for-kids is answered and the licence question is closed."""
+    from engine.studio_team.shorts import publisher  # noqa: PLC0415
+    from engine.studio_team.shorts.reel_api import out_dir  # noqa: PLC0415
+    from engine.studio_team.shorts.review import made_for_kids_declaration  # noqa: PLC0415
+
+    body = _body(UploadBody, await _json(request))
+    try:
+        approvals_mod._check_source(body.client)
+    except approvals_mod.ApprovalError as exc:
+        raise _approval_error(exc) from None
+    if body.confirm is not True:
+        raise HTTPException(status_code=422, detail="confirm must be true: this uploads the video to YouTube as PRIVATE")
+    try:
+        order = _orders().get(brief_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"no brief {brief_id}") from None
+    slug = (order.get("params") or {}).get("spec_slug")
+    if not isinstance(slug, str):
+        raise HTTPException(status_code=422, detail="this brief has no video")
+    try:
+        record = await asyncio.to_thread(
+            publisher.upload_private, work_order_id=brief_id, channel_id=order["channel_id"], slug=slug, out=out_dir(),
+            approvals=_approvals(), client_factory=_client_factory, made_for_kids=made_for_kids_declaration)
+    except publisher.PublishRefused as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except Exception as exc:  # noqa: BLE001 - class name only: the YouTube client's text can carry request details
+        log.error("private upload failed (%s)", type(exc).__name__)
+        raise HTTPException(status_code=502, detail=f"the upload failed ({type(exc).__name__}); nothing was published") from None
+    log.info("brief %s uploaded private via %s", brief_id, body.client)
+    return {**record, "decided_by": body.client}
 
 
 # -- inbox ----------------------------------------------------------------------------------------------

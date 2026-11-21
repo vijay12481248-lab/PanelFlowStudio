@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import logging
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -15,6 +16,7 @@ from ..workorders import StageContext, StageError
 from .reel_api import out_dir, reel_module
 from .stages import reel_of
 
+log = logging.getLogger("panelflow.studio_team.shorts")
 OWN_CAPTION_STYLES = ["Cap"]  # the on-screen hook title ("Hook" style) is not a caption
 APPROVALS_FACTORY: Callable[[], Any] = ApprovalStore  # tests replace these three
 PICTURE_CHECK: Optional[Callable] = None
@@ -127,15 +129,22 @@ def review(ctx: StageContext) -> dict:
 
 
 def packaging(ctx: StageContext) -> dict:
-    """Compliance and Publisher: write the upload package beside the video. It never uploads: privacy is private and the owner decides."""
+    """Compliance and Publisher: licence status of every model (a licence_question card while any is not cleared), the cover and the
+    upload package beside the video. It never uploads: the private upload is a separate, approved owner action."""
+    from . import publisher  # noqa: PLC0415
+
     reel, out = reel_of(ctx), out_dir()
     d = out / reel["slug"]
     review_result = ctx.upstream.get("review") or {}
-    package = {
-        "video": f"{reel['slug']}.mp4", "title": f"{reel['title']} #shorts", "tags": reel["tags"], "privacy": "private",
-        "description": reel["scenes"][-1]["line"], "synthetic_disclosure": "must be ticked at upload",
-        "upload": "not done", "gates_verdict": review_result.get("verdict", "unknown"), "finished_video_card": review_result.get("card_id"),
-        "owner_must": ["decide the finished_video card", "answer the made_for_kids card", "confirm licences in audio_sources.json", "confirm any upload"],
-    }
-    (d / "package.json").write_text(json.dumps(package, indent=2), encoding="utf-8")
-    return {"upload": "not done", "privacy": "private", "package": "package.json", "gates_verdict": package["gates_verdict"]}
+    approvals = APPROVALS_FACTORY()
+    entries = publisher.licences_for(ctx.upstream)
+    licence_card = publisher.ensure_licence_card(approvals, work_order_id=ctx.work_order_id, channel_id=ctx.channel_id, entries=entries)
+    try:
+        cover = publisher.make_cover(reel, out)
+    except Exception as exc:  # noqa: BLE001 - a missing cover does not stop the package; class name only
+        cover = None
+        log.warning("cover not made (%s)", type(exc).__name__)
+    package = publisher.build_package(reel, out, entries=entries, review_result=review_result, licence_card=licence_card, cover=cover)
+    publisher.write_package(d, package)
+    return {"upload": "not done", "privacy": "private", "package": "package.json", "gates_verdict": package["gates_verdict"],
+            "licences_open": len(publisher.open_licences(entries)), "licence_card": licence_card, "cover": cover}

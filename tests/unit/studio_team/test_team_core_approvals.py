@@ -65,7 +65,7 @@ def test_risky_kinds_flagged_requires_human_prompt(store):
         payload = {"file": "m", "size_bytes": 5, "source": "hf"} if kind == "model_download" else {}
         flags[kind] = store.get(_submit(store, kind, payload))["requires_human_prompt"]
     assert {k for k, v in flags.items() if v} == {
-        "model_download", "spend_over_budget", "code_fix", "public_publish", "made_for_kids"}
+        "model_download", "spend_over_budget", "code_fix", "public_publish", "made_for_kids", "licence_question"}  # Plan G ruling
 
 
 def test_decide_requires_human_source(store):
