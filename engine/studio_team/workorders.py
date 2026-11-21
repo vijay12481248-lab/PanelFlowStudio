@@ -301,6 +301,43 @@ class WorkOrderStore:
 
         run_in_session(write, write=True)
 
+    def list(self, limit: int = 50) -> List[dict]:
+        """Newest first."""
+        def read(session) -> List[dict]:
+            stmt = select(StudioWorkOrderRecord).order_by(StudioWorkOrderRecord.created_at.desc()).limit(max(1, min(int(limit), 500)))
+            return [_wo_dict(r) for r in session.execute(stmt).scalars()]
+
+        return run_in_session(read)
+
+    def reset_from(self, wo_id: str, key: str) -> int:
+        """The manager's redo: stage ``key`` and every stage downstream of it go back to pending; stages before it stay done.
+        The order becomes ``planned`` with no job, so ``enqueue_work_order`` accepts it again. Refuses a running order."""
+        def write(session) -> int:
+            wo = session.get(StudioWorkOrderRecord, wo_id)
+            if wo is None:
+                raise KeyError(f"no work order {wo_id}")
+            if wo.status == "running":
+                raise ValueError("the work order is running; wait until it stops")
+            rows = session.execute(select(StudioStageRecord).where(StudioStageRecord.work_order_id == wo_id)).scalars().all()
+            deps = {r.stage_key: set(r.depends_on or []) for r in rows}
+            if key not in deps:
+                raise KeyError(f"no stage {key!r}")
+            hit = {key}
+            changed = True
+            while changed:
+                changed = False
+                for k, d in deps.items():
+                    if k not in hit and d & hit:
+                        hit.add(k)
+                        changed = True
+            for r in rows:
+                if r.stage_key in hit:
+                    r.status, r.error = "pending", None
+            wo.status, wo.error, wo.job_id, wo.updated_at = "planned", None, None, time.time()
+            return len(hit)
+
+        return run_in_session(write, write=True)
+
     def reset_unfinished(self, wo_id: str) -> int:
         """A crash can leave a stage 'running', and a re-run (job retry, manager's redo) retries a 'failed' one:
         both go back to 'pending'. Stages already 'done' are never touched."""

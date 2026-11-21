@@ -134,6 +134,30 @@ class Ledger:
         }
 
 
+    def breakdown(self) -> dict:
+        """Tokens per agent (with the last call time) and per brief, for the manager's Budget and Agents views."""
+        stmt = select(StudioLedgerRecord.agent_id, StudioLedgerRecord.brief_id, StudioLedgerRecord.tokens_in,
+                      StudioLedgerRecord.tokens_out, StudioLedgerRecord.cost_usd, StudioLedgerRecord.ts, StudioLedgerRecord.ok)
+        agents: dict = {}
+        briefs: dict = {}
+        with db_session.SessionLocal() as session, warnings.catch_warnings():
+            warnings.simplefilter("ignore", SAWarning)
+            for agent, brief, t_in, t_out, c, ts, ok in session.execute(stmt):
+                for table, key in ((agents, agent), (briefs, brief)):
+                    if key is None:
+                        continue
+                    row = table.setdefault(key, {"calls": 0, "failed": 0, "tokens": 0, "cost": Decimal("0"), "last_ts": 0.0})
+                    row["calls"] += 1
+                    row["failed"] += 0 if ok else 1
+                    row["tokens"] += (t_in or 0) + (t_out or 0)
+                    row["cost"] += _dec(c)
+                    row["last_ts"] = max(row["last_ts"], ts or 0.0)
+        for table in (agents, briefs):
+            for row in table.values():
+                row["cost_usd"] = format(row.pop("cost").quantize(_COST_QUANT), "f")
+        return {"by_agent": agents, "by_brief": briefs}
+
+
 def _clone(row: StudioLedgerRecord) -> StudioLedgerRecord:
     """A fresh transient copy of a row whose first session was rolled back."""
     return StudioLedgerRecord(**{c.name: getattr(row, c.name) for c in StudioLedgerRecord.__table__.columns if c.name != "id"})
