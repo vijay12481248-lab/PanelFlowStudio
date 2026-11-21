@@ -14,7 +14,7 @@ interfaces depend on code the earlier plans create (writing them now would be gu
 | D. Collaboration core | Message bus, work orders as JobManager jobs, tool-loop runtime, agent registry, escalation ladder, approval store | B, C | done (Plan D, 2026-11-20; plan file `2026-11-20-studio-team-04-collaboration-core.md`) |
 | E. Gates | Loudness/true-peak QA, sync + caption accuracy, sampled-frame final watch, YouTube policy checklist (fetched and cited), gate aggregator | A | done (Plan E, 2026-11-20; plan `2026-11-20-studio-team-05-gates.md`; not verified + Plan F carry-overs in the HANDOFF) |
 | F. Shorts crew | `tools/reels/make_reel.py` split into callable stages; Producer, Director, Image Artist, Animator, Voice & Audio, Editor, Quality Reviewer agents wired to them | B, C, D, E | done (Plan F, 2026-11-21; plan `2026-11-20-studio-team-06-shorts-crew.md`; not verified + carry-overs in the HANDOFF) |
-| G. Manager surface + first real Short | MCP `manager` profile (about 8 tools), Team screen (Inbox, Briefs, Agents, Providers, Budget), Compliance & Publisher (private upload), token baseline; one real stickman Short through the whole crew | all above | to write |
+| G. Manager surface + first real Short | MCP `manager` profile (about 8 tools), Team screen (Inbox, Briefs, Agents, Providers, Budget), Compliance & Publisher (private upload), token baseline; one real stickman Short through the whole crew | all above | done (Plan G, 2026-11-21; plan `2026-11-21-studio-team-07-manager-surface.md`; one real Short through the crew, see the HANDOFF) |
 | P2, P3, P4 | Long-form + more channels; Engineer with tooling-enforced limits; scale and cost tuning | G | after G |
 
 Owner items that block or shape later plans (nothing is assumed):
