@@ -1,7 +1,7 @@
 import React from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Activity, BookOpen, FolderKanban, Home, Search, SlidersHorizontal, Sparkles } from "lucide-react";
+import { Activity, BookOpen, FolderKanban, Home, Search, SlidersHorizontal, Sparkles, Users } from "lucide-react";
 import { api } from "@panelflow/api-client";
 import { Button, Dock, EngineStatus, ErrorState, IconButton, type DockItem } from "@panelflow/ui-v2";
 import { ErrorAlertBanner, ErrorDetailsModal, ErrorNotificationBell } from "../components/error";
@@ -16,6 +16,7 @@ const DOCK_ITEMS: DockItem[] = [
   { id: "home", label: "Home", icon: <Home size={20} />, href: paths.home() },
   { id: "projects", label: "Projects", icon: <FolderKanban size={20} />, href: paths.projects() },
   { id: "create", label: "Create", icon: <Sparkles size={20} />, href: paths.create() },
+  { id: "team", label: "Team", icon: <Users size={20} />, href: paths.team() },
   { id: "jobs", label: "Jobs", icon: <Activity size={20} />, href: paths.jobs() },
   { id: "library", label: "Library", icon: <BookOpen size={20} />, href: paths.library() },
   { id: "settings", label: "Settings", icon: <SlidersHorizontal size={20} />, href: paths.settings() },

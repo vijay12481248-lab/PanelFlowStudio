@@ -77,10 +77,10 @@ async function mountShell(path: string, state: EngineState) {
   return { ...view, router, cleanup: async () => { await view.cleanup(); client.clear(); } };
 }
 
-test("the shell has six dock destinations and marks the current one", async () => {
+test("the shell has seven dock destinations (Team added with the Studio Team) and marks the current one", async () => {
   const view = await mountShell("/jobs", engine());
   const links = [...view.document.querySelectorAll('nav[aria-label="Main"] a')];
-  assert.deepEqual(links.map((a) => a.textContent), ["Home", "Projects", "Create", "Jobs", "Library", "Settings"]);
+  assert.deepEqual(links.map((a) => a.textContent), ["Home", "Projects", "Create", "Team", "Jobs", "Library", "Settings"]);
   const current = view.document.querySelectorAll('nav[aria-label="Main"] [aria-current="page"]');
   assert.equal(current.length, 1);
   assert.equal(current[0].textContent, "Jobs");

@@ -3267,6 +3267,42 @@ export class PanelFlowApiClient {
       }),
     });
   }
+
+  // --- Studio Team (manager surface). Keys are write-only: no response carries one, `has_key` is the only trace. ---
+
+  teamBriefs(): Promise<TeamBriefRow[]> { return this.request<TeamBriefRow[]>("/api/team/briefs"); }
+  teamBrief(id: string): Promise<TeamBriefBoard> { return this.request<TeamBriefBoard>(`/api/team/briefs/${encodeURIComponent(id)}`); }
+  teamSubmitBrief(body: { channel_id: string; topic: string; brief?: string; budget_usd?: number; length_s?: number }): Promise<{ id: string; status: string; job_id: string | null }> {
+    return this.request("/api/team/briefs", { method: "POST", body: JSON.stringify({ format: "short_stickman", ...body }) });
+  }
+  teamRedo(briefId: string, stage: string, note?: string): Promise<{ id: string; reset_stages: number }> {
+    return this.request(`/api/team/briefs/${encodeURIComponent(briefId)}/redo`, { method: "POST", body: JSON.stringify({ stage, client: "desktop", note: note || "redo requested" }) });
+  }
+  teamUploadPrivate(briefId: string): Promise<{ video_id: string | null; privacy: string }> {
+    return this.request(`/api/team/briefs/${encodeURIComponent(briefId)}/upload-private`, { method: "POST", body: JSON.stringify({ client: "desktop", confirm: true }) });
+  }
+  teamInbox(state: string = "pending"): Promise<TeamCardSummary[]> { return this.request<TeamCardSummary[]>(`/api/team/inbox?state=${encodeURIComponent(state)}`); }
+  teamCard(id: number): Promise<TeamCard> { return this.request<TeamCard>(`/api/team/inbox/${id}`); }
+  teamDecide(id: number, decision: "approved" | "rejected" | "redo", ownerStatement?: string, note?: string): Promise<TeamCard> {
+    return this.request<TeamCard>(`/api/team/inbox/${id}/decide`, { method: "POST", body: JSON.stringify({ decision, client: "desktop", owner_statement: ownerStatement || undefined, note: note || undefined }) });
+  }
+  teamOverride(id: number, gateIds: string[], reason: string): Promise<TeamCard> {
+    return this.request<TeamCard>(`/api/team/inbox/${id}/override`, { method: "POST", body: JSON.stringify({ gate_ids: gateIds, reason, client: "desktop" }) });
+  }
+  teamAgents(): Promise<TeamAgentRow[]> { return this.request<TeamAgentRow[]>("/api/team/agents"); }
+  teamBudget(): Promise<TeamBudget> { return this.request<TeamBudget>("/api/team/budget"); }
+  teamChannels(): Promise<TeamChannel[]> { return this.request<TeamChannel[]>("/api/team/channels"); }
+  teamProviders(): Promise<TeamProvider[]> { return this.request<TeamProvider[]>("/api/team/providers"); }
+  teamPutProvider(id: string, body: { kind: string; endpoint: string; models: string[]; local: boolean; api_key?: string }): Promise<TeamProvider> {
+    return this.request<TeamProvider>(`/api/team/providers/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(body) });
+  }
+  teamTestProvider(id: string): Promise<{ ok: boolean; latency_ms: number; error: string | null }> {
+    return this.request(`/api/team/providers/${encodeURIComponent(id)}/test`, { method: "POST", body: "{}" });
+  }
+  teamProfiles(): Promise<TeamProfile[]> { return this.request<TeamProfile[]>("/api/team/profiles"); }
+  teamPutProfile(profile: TeamProfile): Promise<TeamProfile> {
+    return this.request<TeamProfile>(`/api/team/profiles/${encodeURIComponent(profile.agent_id)}`, { method: "PUT", body: JSON.stringify(profile) });
+  }
 }
 
 export interface MotionBankStatusResponse {
@@ -3511,6 +3547,32 @@ export interface AudioCritiqueReportResponse {
   issues: AudioCritiqueIssue[];
   remediations: AudioRemediation[];
 }
+
+// --- Studio Team types ---
+export interface TeamBriefRow { id: string; channel_id: string; template: string; status: string; topic: string | null; progress: string; created_at: number }
+export interface TeamStage { key: string; role: string; status: string; attempts: number; error: string | null; result: unknown }
+export interface TeamBriefBoard {
+  id: string; channel_id: string; template: string; status: string; error: string | null; topic: string | null; spec_slug: string | null;
+  progress: string; budget_usd: number | null; stages: TeamStage[]; cards: Array<{ id: number; kind: string; state: string; title: string }>;
+}
+export interface TeamCardSummary {
+  id: number; kind: string; title: string; state: string; work_order_id: string | null; requires_human_prompt: boolean; requested_by: string;
+  created_at: number; decision_source: string | null; blockers: string[]; ready_effective: boolean;
+}
+export interface TeamGate { gate_id: string; status: string; summary: string; redo?: Array<{ role: string; what: string }>; not_verified?: string[] }
+export interface TeamCard extends TeamCardSummary {
+  payload: { gates?: TeamGate[]; overrides?: Array<{ gate_id: string; reason: string; source: string }>; models?: Array<{ model_id: string; name: string; status: string; note: string }>; question?: string; video?: string; verdict?: string; [key: string]: unknown };
+  owner_statement: string | null; note: string | null;
+}
+export interface TeamAgentRow { role: string; title: string; job: string; tier: string; brain: { backend: string; model: string } | null; allow_cloud: boolean; calls: number; tokens: number; cost_usd: string; last_activity: number | null }
+export interface TeamBudget {
+  summary: { calls: number; tokens_in: number; tokens_out: number; cost_usd: string; frontier_share: number; by_tier: Record<string, number> };
+  by_role: Record<string, { tokens: number; calls: number; cost_usd: string }>;
+  finished_videos: number; tokens_per_finished_video: number | null; baseline: { status: string; [key: string]: unknown };
+}
+export interface TeamChannel { id: string; name: string; connected: boolean; configured: boolean; profile: { look: string; format_targets: string[]; default_privacy: string } }
+export interface TeamProvider { provider_id: string; kind: string; endpoint: string; models: string[]; local: boolean; has_key: boolean }
+export interface TeamProfile { agent_id: string; tier: number; targets: Array<{ backend: string; model: string; provider_id?: string | null }>; escalation: unknown[]; allow_cloud: boolean; max_tokens: number; budget_usd: string | null }
 
 export const api = new PanelFlowApiClient();
 

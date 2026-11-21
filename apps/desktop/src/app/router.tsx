@@ -33,6 +33,7 @@ export const appRoutes: RouteObject[] = [
       { path: "create/chronoflow", ...legacy("ChronoFlowRoute") },
       { path: "create/chronoflow/job/:jobId", ...legacy("ChronoFlowRoute") },
       { path: "create/chronoflow/:projectId", ...legacy("ChronoFlowRoute") },
+      { path: "team", ...screen(() => import("../features/team/TeamScreen"), "TeamScreen") },
       { path: "jobs", ...screen(() => import("../features/jobs/JobsPage"), "JobsPage") },
       { path: "library", ...screen(() => import("../features/library/LibraryPage"), "LibraryPage") },
       { path: "library/*", ...screen(() => import("../features/library/LibraryPage"), "LibraryPage") },
