@@ -60,13 +60,24 @@ def build_prompt(topic: str, brief: str, length_s: int) -> str:
         "Write a funny or touching 9:16 stick-figure Short of about "
         f"{length_s} seconds as JSON. Topic: {topic}. " + (f"Extra brief from the owner: {brief} " if brief else "")
         + f"Exactly {SCENES} scenes. Formula: relatable situation, escalation, twist or emotional payoff, comment bait in the last line. "
-        "Each scene: img = ONE picture described in one sentence (who is where, what the body does, the camera), repeating the character "
-        "sheet's looks every time, no writing, no letters and no speech bubbles in any picture; act = the one thing that moves; "
+        "Each scene: img = ONE picture described in one sentence: who is where and what the body does, with objects that matter to the joke "
+        "drawn big and clear. Say 'the guy' or 'the girl', never repeat the looks of the character sheet (the picture tool adds it itself), "
+        "and never write the word camera or any film terms (close-up, low angle, zoom): the picture tool would draw a real camera. "
+        "No writing, no letters and no speech bubbles in any picture. Draw only ONE person unless the joke needs two. act = the one thing that moves; "
         f"line = what the narrator says, one short sentence of at most {MAX_LINE} characters. hook = 2-6 capital-letter words for the first "
         "second. chars = a short look sheet of the stick-figure characters (clothes, hair). palette = the background colour mood. "
         "tags = 5-7 hashtags starting with #shorts. mood = comedy or warm. narrator = male or female. "
         f"Example scene: {json.dumps(_EXAMPLE)}"
     )
+
+
+_FILM_TERMS = re.compile(r"[,;]?\s*(?<![A-Za-z])(?:camera|close[- ]up|low[- ]angle|high[- ]angle|zoomed?(?: in)?|eye[- ]level|wide shot|pans?|panning)(?![A-Za-z])[^.,;]*", re.IGNORECASE)
+
+
+def clean_img(text: str) -> str:
+    """Film directions in a picture description make the picture model draw a literal camera: drop those clauses."""
+    out = _FILM_TERMS.sub("", text).strip(" ,;")
+    return out if len(out) >= 12 else text
 
 
 def spec_from_answer(data: Optional[dict], slug: str) -> dict:
@@ -84,6 +95,7 @@ def spec_from_answer(data: Optional[dict], slug: str) -> dict:
         if not isinstance(sc, dict):
             raise SpecRejected("a scene is not an object")
         item = {k: " ".join(str(sc.get(k, "")).split()) for k in ("img", "act", "line")}
+        item["img"] = clean_img(item["img"])
         if len(item["line"]) > MAX_LINE:
             raise SpecRejected(f"a narration line is longer than {MAX_LINE} characters")
         clean_scenes.append(item)

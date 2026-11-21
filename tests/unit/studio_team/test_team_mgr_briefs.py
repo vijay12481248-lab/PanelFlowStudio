@@ -116,3 +116,35 @@ def test_redo_resets_and_requeues(clean):
     assert ap.get(card)["state"] == "redo" and ap.get(card)["decision_source"] == "desktop"
     with pytest.raises(briefs.BriefError):
         briefs.redo(out["id"], "nope", source="desktop", approvals=ap)
+
+
+def test_helper_process_failure_is_named_without_folders():
+    import subprocess
+
+    from engine.studio_team.shorts.stages import _run
+    from engine.studio_team.workorders import StageError
+
+    def boom():
+        raise subprocess.CalledProcessError(1, [r"D:\Tools\Qwen3-TTS\.venv\Scripts\python.exe", r"D:\Tools\Qwen3-TTS\runner.py", "batch"])
+
+    with pytest.raises(StageError) as exc:
+        _run(boom)
+    assert "runner.py" in str(exc.value) and "exited with code 1" in str(exc.value) and "Tools" not in str(exc.value)
+
+
+def test_redo_also_closes_stuck_stage_cards(clean):
+    out = briefs.submit_brief(channel_id="c1", fmt="short_stickman", topic="Lost socks", channels=CHANNELS)
+    ap = ApprovalStore()
+    card = ap.submit(kind="stuck_stage", channel_id="c1", title="stuck", payload={}, requested_by="producer", work_order_id=out["id"])
+    WorkOrderStore().set_status(out["id"], "waiting_manager")
+    briefs.redo(out["id"], "narration", source="desktop", approvals=ap)
+    assert ap.get(card)["state"] == "redo"
+
+
+def test_clean_img_drops_film_terms_that_draw_a_real_camera():
+    from engine.studio_team.shorts.director import clean_img
+
+    assert clean_img("the guy holds a sock up in a laundry room, camera close up on his shocked eyes.") == "the guy holds a sock up in a laundry room."
+    assert clean_img("the guy kneels on the floor with a flashlight, camera low angle looking up") == "the guy kneels on the floor with a flashlight"
+    assert clean_img("the guy hugs a sock") == "the guy hugs a sock"
+    assert "never write the word camera" in director.build_prompt("t", "", 25) and "never repeat the looks" in director.build_prompt("t", "", 25)

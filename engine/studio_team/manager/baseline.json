@@ -1,0 +1,13 @@
+{
+  "status": "estimated",
+  "what": "Frontier-model tokens one Claude Code session spent making the 10-reel viral batch of 2026-11-13/14 (tools/reels, driving the 96-tool MCP by hand).",
+  "source": "usage fields of that session's own transcript (bd74a3b4...jsonl), summed over its 113 assistant turns; nothing was spent to measure it",
+  "session_totals": {"assistant_turns": 113, "output_tokens": 112934, "cache_written_tokens": 440029, "fresh_input_tokens": 256, "cache_read_tokens": 24276411},
+  "reels_in_session": 10,
+  "tokens_per_video": 55322,
+  "tokens_per_video_note": "output + cache-written + fresh input, divided by 10 reels. Cache-read tokens (about 2.4 million per reel, the context re-read on every turn) are not counted here but are what a long frontier session mostly pays for.",
+  "caveats": [
+    "The session also BUILT the reel pipeline, so a repeat Short done the old way would cost less than this per video.",
+    "Like-for-like (same brief, old way) was not run: it needs the owner's say and frontier spend."
+  ]
+}

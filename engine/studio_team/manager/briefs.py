@@ -89,7 +89,7 @@ def list_briefs(*, store: Optional[WorkOrderStore] = None, limit: int = 50) -> L
 
 def redo(wo_id: str, stage: str, *, source: str, approvals: Any, enqueue: Optional[Enqueue] = None,
          store: Optional[WorkOrderStore] = None, note: str = "redo requested") -> dict:
-    """The manager asks for a stage (and everything after it) to run again. Pending finished-video cards of this order are closed
+    """The manager asks for a stage (and everything after it) to run again. Pending finished-video and stuck-stage cards of this order are closed
     as `redo` (their evidence is of the old run); finished stages before ``stage`` never run again."""
     store = store or WorkOrderStore()
     try:
@@ -98,9 +98,10 @@ def redo(wo_id: str, stage: str, *, source: str, approvals: Any, enqueue: Option
         raise BriefError(str(exc.args[0])) from None
     except ValueError as exc:
         raise BriefError(str(exc)) from None
-    for card in approvals.list(state="pending", kind="finished_video"):
-        if card["work_order_id"] == wo_id:
-            approvals.decide(card["id"], "redo", source=source, note=note[:1000])
+    for kind in ("finished_video", "stuck_stage"):
+        for card in approvals.list(state="pending", kind=kind):
+            if card["work_order_id"] == wo_id:
+                approvals.decide(card["id"], "redo", source=source, note=note[:1000])
     job_id = None
     if enqueue is not None:
         _, job_id = enqueue(wo_id)

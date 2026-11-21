@@ -3,8 +3,10 @@ per-reel function of tools/reels/make_reel.py and returns small JSON (file names
 Handlers are synchronous: the work order runs them in a worker thread."""
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Callable, Dict
 import re
+import subprocess
 
 from ..workorders import StageContext, StageError
 from .reel_api import load_reel, out_dir, reel_module
@@ -21,11 +23,21 @@ def reel_of(ctx: StageContext) -> dict:
         raise StageError(str(exc)) from None
 
 
+def _program(cmd) -> str:
+    """The script or program name of a failed command line (the second word when the first is just python), never a folder."""
+    parts = [str(c) for c in cmd] if isinstance(cmd, (list, tuple)) else str(cmd).split()
+    pick = parts[1] if len(parts) > 1 and Path(parts[0]).stem.lower().startswith("python") else (parts[0] if parts else "?")
+    return Path(pick).name
+
+
 def _run(fn: Callable, *args, **kwargs) -> dict:
     """Map the script's stage error to a deliberate StageError (its text is shown to the owner); a missing model is an engine problem."""
     mod = reel_module()
     try:
         return fn(*args, **kwargs)
+    except subprocess.CalledProcessError as exc:
+        # A helper program (TTS, ffmpeg, ...) failed. Its own output went to the engine log; the card only says which one and its exit code.
+        raise StageError(f"a helper program ({_program(exc.cmd)}) exited with code {exc.returncode}; see the engine log") from None
     except mod.ReelStageError as exc:
         text = re.sub(r"[A-Za-z]:[/\\][^\s'\"\]]+", lambda m: re.split(r"[/\\]", m.group(0))[-1], str(exc))  # file names only, no folders
         raise StageError(text, "engine_defect" if ("not found" in text or "preflight" in text) else "generic") from None
