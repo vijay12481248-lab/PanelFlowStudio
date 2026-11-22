@@ -221,15 +221,24 @@ class DirectorAgent:
         char_a = script.characters[0] if script.characters else None
         char_b = script.characters[1] if len(script.characters) > 1 else None
 
-        # Framing progression based on dramatic intensity
+        # Framing progression based on dramatic intensity and format
         intensity = scene.dramatic_intensity
-        if intensity <= 4:
-            primary_framing = Framing.WIDE if not is_reel else Framing.MEDIUM
+        if is_reel:
+            framing_cycle = [Framing.MEDIUM, Framing.MEDIUM_CLOSE, Framing.CLOSE_UP, Framing.WIDE, Framing.EXTREME_CLOSE_UP]
+            primary_framing = framing_cycle[(scene.scene_number - 1) % len(framing_cycle)]
+            movement_cycle = [CameraMovement.STATIC, CameraMovement.SLOW_PUSH_IN, CameraMovement.STATIC, CameraMovement.SLOW_PULL_OUT, CameraMovement.SLOW_PUSH_IN]
+            movement = movement_cycle[(scene.scene_number - 1) % len(movement_cycle)]
+            angle_cycle = [CameraAngle.EYE_LEVEL, CameraAngle.LOW_ANGLE, CameraAngle.EYE_LEVEL, CameraAngle.DUTCH_ANGLE, CameraAngle.LOW_ANGLE]
+            camera_angle = angle_cycle[(scene.scene_number - 1) % len(angle_cycle)]
+            lens_cycle = ["35mm f/1.8 street wide", "50mm f/1.4 perspective", "85mm f/1.2 portrait bokeh", "24mm f/2.8 environmental", "105mm macro close-up"]
+            lens = lens_cycle[(scene.scene_number - 1) % len(lens_cycle)]
+        elif intensity <= 4:
+            primary_framing = Framing.WIDE
             camera_angle = CameraAngle.EYE_LEVEL
             movement = CameraMovement.STATIC
-            lens = "28mm f/2.8" if not is_reel else "35mm f/1.8"
+            lens = "28mm f/2.8"
         elif intensity <= 7:
-            primary_framing = Framing.MEDIUM if not is_reel else Framing.MEDIUM_CLOSE
+            primary_framing = Framing.MEDIUM
             camera_angle = CameraAngle.LOW_ANGLE
             movement = CameraMovement.SLOW_PUSH_IN
             lens = "50mm f/1.4 natural perspective"

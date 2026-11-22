@@ -274,15 +274,29 @@ class ScriptwriterAgent:
 
         if brief.target_format == TargetFormat.VERTICAL_REEL_SHORT:
             # High-relatability character for shorts/reels
+            char_style = "modern stylized 2D digital character illustration, expressive anime-inspired eyes, clean bold ink contours"
+            if brief.visual_style and "stick" not in brief.visual_style.lower():
+                char_style = f"{brief.visual_style}, expressive detailed face, dynamic clean linework"
+            elif "stick" in words or (brief.visual_style and "stick" in brief.visual_style.lower()):
+                char_style = "simple stickman style, expressive dot eyes, red oversized hoodie, messy hair"
+
+            char_name = "Alex"
+            if "marcus" in words:
+                char_name = "Marcus"
+            elif "lucia" in words:
+                char_name = "Lucia"
+            elif "jason" in words:
+                char_name = "Jason"
+
             return [
                 CharacterDossier(
                     id="protagonist",
-                    name="Alex",
+                    name=char_name,
                     archetype="Overwhelmed Everyday Protagonist",
                     dramatic_want="Survive the escalating absurdity of the moment",
                     internal_need="Learn to laugh at the chaos of life",
                     fatal_flaw="Chronic overthinking",
-                    visual_signature="simple stickman style, expressive dot eyes, red oversized hoodie, messy hair",
+                    visual_signature=char_style,
                     voice_profile="Quick-paced, self-deprecating, dry comedic delivery",
                     body_language_profile="Hunched shoulders, exaggerated eye-widenings, comic panic posture",
                 )
@@ -459,10 +473,7 @@ class ScriptwriterAgent:
     ) -> str:
         if position == "start":
             if brief.target_format == TargetFormat.VERTICAL_REEL_SHORT:
-                return (
-                    f"{char_a.name.upper()} stands frozen, eyes wide as saucers. "
-                    f"{beat.action_summary}."
-                )
+                return f"{beat.action_summary}. {char_a.name.upper()} reacts with vivid dynamic expression."
             return (
                 f"{char_a.name.upper()} ({char_a.visual_signature}) steps into the frame from the left. "
                 f"His breath forms faint vapor in the cold air. {beat.action_summary}."

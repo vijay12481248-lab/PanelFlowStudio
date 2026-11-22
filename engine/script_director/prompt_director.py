@@ -150,7 +150,28 @@ class PromptDirectorAgent:
         target_format: TargetFormat,
     ) -> FourTierStyleAnchor:
         """Compiles the invariant 4-tier visual style anchor."""
-        if target_format == TargetFormat.VERTICAL_REEL_SHORT:
+        vs = (visual_style or "").lower()
+
+        # 1. Custom Comic / Graphic Novel / Vice City / Stylized Art
+        if "comic" in vs or "graphic novel" in vs or "vice city" in vs or "illustration" in vs:
+            return FourTierStyleAnchor(
+                tier1_medium=visual_style or "stylized graphic novel illustration, modern comic art",
+                tier2_line_geometry="bold stylized ink outlines, dynamic graphic novel contours, expressive detailed facial anatomy",
+                tier3_palette=color_palette or "saturated neon magenta, electric cyan, warm sunset gold accents",
+                tier4_lighting_physics="dramatic sunset neon rim lighting, rich volumetric backlight, high-contrast atmospheric shading",
+            )
+
+        # 2. Anime / Manga
+        if "anime" in vs or "manga" in vs or "cel" in vs:
+            return FourTierStyleAnchor(
+                tier1_medium=visual_style or "high-end 2D anime illustration, modern theatrical feature art",
+                tier2_line_geometry="crisp anime cel outlines, expressive detailed eyes, clean modern character geometry",
+                tier3_palette=color_palette or "vibrant anime color palette, rich pastel contrasts",
+                tier4_lighting_physics="soft cinematic anime lighting, delicate lens flare, gentle studio shadows",
+            )
+
+        # 3. Explicit stickman short (only if requested or default vertical short with no style specified)
+        if target_format == TargetFormat.VERTICAL_REEL_SHORT and ("stick" in vs or not visual_style):
             return FourTierStyleAnchor(
                 tier1_medium="clean graphic hand-drawn cartoon doodle, simple stick-figure character illustration",
                 tier2_line_geometry="thick black marker outlines, smooth round head contours, expressive dot eyes",
@@ -158,8 +179,8 @@ class PromptDirectorAgent:
                 tier4_lighting_physics="bright flat even illumination, zero realistic shadows, clean uncluttered space",
             )
 
-        # Cinematic / Anime
-        is_cyber = "cyber" in genre.lower() or "tech" in visual_style.lower()
+        # 4. Cinematic / Cyberpunk
+        is_cyber = "cyber" in genre.lower() or "tech" in vs
         if is_cyber:
             return FourTierStyleAnchor(
                 tier1_medium="cinematic 35mm Panavision anamorphic film capture, natural organic film grain",
@@ -169,7 +190,7 @@ class PromptDirectorAgent:
             )
 
         return FourTierStyleAnchor(
-            tier1_medium="cinematic 35mm widescreen film photograph, authentic film emulsion texture",
+            tier1_medium=visual_style or "cinematic 35mm widescreen film photograph, authentic film emulsion texture",
             tier2_line_geometry="precise optical sharpness on the primary subject with smooth spherical falloff",
             tier3_palette=color_palette or "rich amber gold, weathered charcoal, deep forest shadows, warm candlelight rim",
             tier4_lighting_physics="directional Rembrandt key lighting, soft volumetric atmospheric haze, natural bokeh",
