@@ -328,3 +328,154 @@ test("ScriptDirectorScreen triggers collaboration and renders all 5 output tabs"
 
   await view.cleanup();
 });
+
+test("ScriptDirectorScreen handles Executive Producer Human-in-the-Loop session stepping", async () => {
+  let startCalled = false;
+  let advanceCalled = false;
+
+  const mockSessionBrief = {
+    session_id: "sess_prod_101",
+    created_at: 1700000000,
+    updated_at: 1700000001,
+    current_gate: "brief",
+    next_expected_action: "review_brief",
+    raw_input: {
+      raw_copy: "A retired cybernetic bounty hunter discovers rogue android",
+      target_format: "cinematic_short_film",
+      target_duration_s: 30,
+    },
+    constraints: {},
+    brief: {
+      brief_id: "brief_101",
+      title: "The Neon Greenhouse",
+      high_concept: "A bounty hunter discovers a rogue android saving extinct seeds.",
+      dramatic_question: "Will he claim the bounty or preserve life?",
+      theme: "Preservation vs Profit",
+      target_format: "cinematic_short_film",
+      genre: "cyberpunk",
+      tone_and_mood: "Melancholic neon noir",
+      visual_style: "Neon Noir",
+      color_palette: "Emerald, deep obsidian, amber",
+      aspect_ratio: "16:9",
+      target_duration_s: 30,
+      directorial_vision_statement: "Contrast organic green leaves with rusted titanium chrome.",
+    },
+    turns: [
+      {
+        turn_number: 1,
+        sender: "prompt_director",
+        recipient: "director",
+        stage: "technical_constraints",
+        summary: "Established constraints",
+        content_payload: {},
+      },
+      {
+        turn_number: 2,
+        sender: "director",
+        recipient: "executive_producer",
+        stage: "directorial_brief",
+        summary: "Pitched brief",
+        content_payload: {},
+      },
+    ],
+    producer_history: [],
+    is_complete: false,
+  };
+
+  const mockSessionTreatment = {
+    ...mockSessionBrief,
+    current_gate: "treatment",
+    treatment: {
+      title: "The Neon Greenhouse",
+      logline: "An old hunter must choose between his final pension and the last blooming orchid.",
+      characters: [
+        {
+          id: "hunter",
+          name: "CALLUM",
+          archetype: "Weathered Enforcer",
+          dramatic_want: "Retire with dignity",
+          fatal_flaw: "Cynical emotional detachment",
+          visual_signature: "Heavy trench coat over rusted cyber-arm",
+        },
+      ],
+    },
+  };
+
+  A.startProducerSession = async (params: any) => {
+    startCalled = true;
+    return mockSessionBrief;
+  };
+
+  A.advanceProducerSession = async (sessionId: string, params: any) => {
+    advanceCalled = true;
+    assert.equal(sessionId, "sess_prod_101");
+    assert.ok(params.producer_notes.includes("suffocating humidity"));
+    return mockSessionTreatment;
+  };
+
+  const view = await mountPage(<ScriptDirectorScreen />);
+  await view.settle();
+
+  // Switch to Executive Producer Mode
+  const modeBtn = [...view.document.querySelectorAll("button")].find((b) =>
+    b.textContent?.includes("Executive Producer"),
+  );
+  assert.ok(modeBtn, "Executive Producer Mode button should exist");
+  await view.click(modeBtn!);
+  await view.settle();
+
+  // Populate prompt using Idea 1
+  const sampleBtn = [...view.document.querySelectorAll("button")].find((b) =>
+    b.textContent?.includes("cybernetic"),
+  );
+  assert.ok(sampleBtn);
+  await view.click(sampleBtn!);
+  await view.settle();
+
+  // Click Launch Executive Producer Session
+  const launchBtn = [...view.document.querySelectorAll("button")].find((b) =>
+    b.textContent?.includes("Launch Executive Producer Session"),
+  );
+  assert.ok(launchBtn, "Launch button should exist in producer mode");
+  await view.click(launchBtn!);
+  await view.settle();
+
+  assert.ok(startCalled, "startProducerSession should have been called");
+
+  // Verify Producer Review Gate is rendered
+  const gateText = view.document.body.textContent ?? "";
+  assert.ok(gateText.includes("Executive Producer Review Gate"));
+  assert.ok(gateText.includes("GATE: BRIEF"));
+  assert.ok(gateText.includes("The Neon Greenhouse"));
+  assert.ok(gateText.includes("Preservation vs Profit"));
+  assert.ok(gateText.includes("Approve & Advance Gate"));
+
+  // Type producer notes into the mandate textarea
+  const textareas = [...view.document.querySelectorAll("textarea")];
+  const mandateTextarea = textareas[textareas.length - 1];
+  assert.ok(mandateTextarea, "Mandates textarea should exist");
+  const win = view.document.defaultView!;
+  Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")!.set!.call(
+    mandateTextarea,
+    "Focus on the suffocating humidity and dripping moisture.",
+  );
+  mandateTextarea.dispatchEvent(new win.Event("input", { bubbles: true }));
+  await view.settle();
+
+  // Click Approve & Advance Gate
+  const advanceBtn = [...view.document.querySelectorAll("button")].find((b) =>
+    b.textContent?.includes("Approve & Advance Gate"),
+  );
+  assert.ok(advanceBtn);
+  await view.click(advanceBtn!);
+  await view.settle();
+
+  assert.ok(advanceCalled, "advanceProducerSession should have been called with producer notes");
+
+  const treatmentText = view.document.body.textContent ?? "";
+  assert.ok(treatmentText.includes("GATE: TREATMENT"));
+  assert.ok(treatmentText.includes("CALLUM"));
+  assert.ok(treatmentText.includes("Weathered Enforcer"));
+
+  await view.cleanup();
+});

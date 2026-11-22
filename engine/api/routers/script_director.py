@@ -10,6 +10,7 @@ from engine.script_director import (
     DirectorAgent,
     DirectorialBrief,
     DirectorialNotes,
+    InteractiveSessionState,
     MasterProductionAssetBundle,
     ProductionPackage,
     PromptDirectorAgent,
@@ -21,6 +22,7 @@ from engine.script_director import (
     ShotBlueprint,
     TargetFormat,
     TechnicalConstraints,
+    producer_session_manager,
 )
 
 log = logging.getLogger("panelflow.api.script_director")
@@ -63,6 +65,24 @@ class CompileBundleRequest(BaseModel):
     blueprint: List[ShotBlueprint]
     brief: DirectorialBrief
     constraints: Optional[TechnicalConstraints] = None
+
+
+class StartSessionRequest(BaseModel):
+    raw_copy: str
+    target_format: str = "cinematic_short_film"
+    genre: Optional[str] = None
+    visual_style: Optional[str] = None
+    target_duration_s: float = 30.0
+    session_id: Optional[str] = None
+
+
+class AdvanceSessionRequest(BaseModel):
+    producer_notes: Optional[str] = None
+    overrides: Optional[Dict[str, Any]] = None
+
+
+class ReviseSessionRequest(BaseModel):
+    revision_directives: str
 
 
 @router.post("/collaborate", response_model=ProductionPackage)
@@ -183,3 +203,67 @@ def get_supported_formats() -> Dict[str, Any]:
             "A solitary botanist on an icy exoplanet discovers the first blooming flower inside an abandoned reactor core.",
         ],
     }
+
+
+# -----------------------------------------------------------------------------
+# Option 3: Executive Producer Human-in-the-Loop Endpoints
+# -----------------------------------------------------------------------------
+@router.post("/session/start", response_model=InteractiveSessionState)
+def start_producer_session(req: StartSessionRequest) -> InteractiveSessionState:
+    """Initializes an interactive human-in-the-loop session and executes up to Brief gate."""
+    try:
+        return producer_session_manager.start_session(
+            raw_copy=req.raw_copy,
+            target_format=req.target_format,
+            genre=req.genre,
+            visual_style=req.visual_style,
+            target_duration_s=req.target_duration_s,
+            session_id=req.session_id,
+        )
+    except Exception as exc:
+        log.exception("Failed to start producer session: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.get("/session/{session_id}", response_model=InteractiveSessionState)
+def get_producer_session(session_id: str) -> InteractiveSessionState:
+    """Retrieves current state, transcript turns, and next expected review gate."""
+    try:
+        return producer_session_manager.get_session(session_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found.")
+    except Exception as exc:
+        log.exception("Failed to get producer session: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.post("/session/{session_id}/advance", response_model=InteractiveSessionState)
+def advance_producer_session(session_id: str, req: AdvanceSessionRequest) -> InteractiveSessionState:
+    """Approves the current gate with executive producer notes and advances to next stage."""
+    try:
+        return producer_session_manager.advance_gate(
+            session_id=session_id,
+            producer_notes=req.producer_notes,
+            overrides=req.overrides,
+        )
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found.")
+    except Exception as exc:
+        log.exception("Failed to advance producer session: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.post("/session/{session_id}/revise", response_model=InteractiveSessionState)
+def revise_producer_session(session_id: str, req: ReviseSessionRequest) -> InteractiveSessionState:
+    """Demands a revision of the current stage with executive directives."""
+    try:
+        return producer_session_manager.revise_gate(
+            session_id=session_id,
+            revision_directives=req.revision_directives,
+        )
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Session '{session_id}' not found.")
+    except Exception as exc:
+        log.exception("Failed to revise producer session: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+

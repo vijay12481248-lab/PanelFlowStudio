@@ -24,6 +24,12 @@ from .models import (
     ShotBlueprint,
     TargetFormat,
 )
+from .interactive_session import (
+    ExecutiveProducerSessionManager,
+    InteractiveSessionState,
+    ProducerGate,
+    producer_session_manager,
+)
 from .presentation import (
     format_courier_screenplay,
     format_executive_presentation,
@@ -61,15 +67,18 @@ __all__ = [
     "DirectorialBrief",
     "DirectorialNotes",
     "ElementType",
+    "ExecutiveProducerSessionManager",
     "FourTierStyleAnchor",
     "Framing",
     "Genre",
     "ImageEngineModel",
+    "InteractiveSessionState",
     "MasterProductionAssetBundle",
     "ModelReactionDirective",
     "MusicEngineModel",
     "NarrativeBeat",
     "Pacing",
+    "ProducerGate",
     "ProductionPackage",
     "PromptDirectorAgent",
     "RawCopyInput",
@@ -87,5 +96,6 @@ __all__ = [
     "format_courier_screenplay",
     "format_executive_presentation",
     "format_fountain_screenplay",
+    "producer_session_manager",
     "sanitize_image_prompt",
 ]

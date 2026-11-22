@@ -1,5 +1,10 @@
 import React from "react";
-import { api, type ScriptDirectorPackage } from "@panelflow/api-client";
+import {
+  api,
+  type ScriptDirectorPackage,
+  type InteractiveSessionState,
+  type ProducerGate,
+} from "@panelflow/api-client";
 import { Button, GlassPanel, PageHeader } from "@panelflow/ui-v2";
 import {
   Clapperboard,
@@ -18,6 +23,11 @@ import {
   Image as ImageIcon,
   Check,
   Play,
+  Crown,
+  RotateCcw,
+  ArrowRight,
+  MessageSquare,
+  ShieldAlert,
 } from "lucide-react";
 
 const SAMPLE_PROMPTS = [
@@ -37,21 +47,72 @@ export const ScriptDirectorScreen: React.FC = () => {
   const [pkg, setPkg] = React.useState<ScriptDirectorPackage | null>(null);
   const [activeTab, setActiveTab] = React.useState<"screenplay" | "characters" | "blueprint" | "prompts" | "transcript">("screenplay");
   const [copied, setCopied] = React.useState(false);
+  const [workflowMode, setWorkflowMode] = React.useState<"autonomous" | "producer">("autonomous");
+  const [session, setSession] = React.useState<InteractiveSessionState | null>(null);
+  const [producerNotes, setProducerNotes] = React.useState("");
+  const [revisionDirectives, setRevisionDirectives] = React.useState("");
+  const [showRevisionInput, setShowRevisionInput] = React.useState(false);
 
   const handleRun = async () => {
     if (!rawCopy.trim()) return;
     setBusy(true);
     setError(null);
     try {
-      const result = await api.scriptDirectorCollaborate({
-        raw_copy: rawCopy.trim(),
-        target_format: targetFormat,
-        genre,
-        target_duration_s: duration,
-      });
-      setPkg(result);
+      if (workflowMode === "producer") {
+        const res = await api.startProducerSession({
+          raw_copy: rawCopy.trim(),
+          target_format: targetFormat,
+          genre,
+          target_duration_s: duration,
+        });
+        setSession(res);
+      } else {
+        const result = await api.scriptDirectorCollaborate({
+          raw_copy: rawCopy.trim(),
+          target_format: targetFormat,
+          genre,
+          target_duration_s: duration,
+        });
+        setPkg(result);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Collaboration failed");
+      setError(err instanceof Error ? err.message : "Operation failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAdvanceGate = async () => {
+    if (!session) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api.advanceProducerSession(session.session_id, {
+        producer_notes: producerNotes.trim() || undefined,
+      });
+      setSession(res);
+      setProducerNotes("");
+      if (res.is_complete && res.production_package) {
+        setPkg(res.production_package);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to advance gate");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleReviseGate = async () => {
+    if (!session || !revisionDirectives.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api.reviseProducerSession(session.session_id, revisionDirectives.trim());
+      setSession(res);
+      setRevisionDirectives("");
+      setShowRevisionInput(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to revise gate");
     } finally {
       setBusy(false);
     }
@@ -87,6 +148,42 @@ export const ScriptDirectorScreen: React.FC = () => {
 
       {/* 1. Intake Card */}
       <GlassPanel className="flex flex-col gap-4 p-5">
+        {/* Mode Selector */}
+        <div className="flex items-center justify-between border-b border-edge pb-3">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wider text-fg-dim">Collaboration Mode:</span>
+            <div className="flex rounded-lg border border-edge bg-glass p-0.5 text-xs font-medium">
+              <button
+                type="button"
+                onClick={() => setWorkflowMode("autonomous")}
+                className={`flex items-center gap-1.5 rounded-md px-3 py-1 transition-colors ${
+                  workflowMode === "autonomous"
+                    ? "bg-accent text-white shadow-sm"
+                    : "text-fg-dim hover:text-fg"
+                }`}
+              >
+                <Sparkles size={13} /> Autonomous 1-Click
+              </button>
+              <button
+                type="button"
+                onClick={() => setWorkflowMode("producer")}
+                className={`flex items-center gap-1.5 rounded-md px-3 py-1 transition-colors ${
+                  workflowMode === "producer"
+                    ? "bg-amber-500 text-black font-semibold shadow-sm"
+                    : "text-fg-dim hover:text-fg"
+                }`}
+              >
+                <Crown size={13} /> Executive Producer (Human-in-the-Loop)
+              </button>
+            </div>
+          </div>
+          {workflowMode === "producer" && (
+            <span className="text-xs text-amber-400 font-medium flex items-center gap-1.5">
+              <Crown size={14} /> You have final greenlight authority at every milestone
+            </span>
+          )}
+        </div>
+
         <div className="flex flex-col gap-2">
           <label className="text-xs font-semibold uppercase tracking-wider text-fg-dim">
             Raw Copy / Story Concept
@@ -180,7 +277,11 @@ export const ScriptDirectorScreen: React.FC = () => {
             className="flex items-center gap-2"
           >
             <Clapperboard size={16} />
-            {busy ? "Collaborating Across Agents..." : "Run 3-Tier Collaboration"}
+            {busy
+              ? "Collaborating Across Agents..."
+              : workflowMode === "producer"
+              ? "Launch Executive Producer Session"
+              : "Run 3-Tier Collaboration"}
           </Button>
         </div>
 
@@ -190,6 +291,234 @@ export const ScriptDirectorScreen: React.FC = () => {
           </div>
         )}
       </GlassPanel>
+
+      {/* 2. Executive Producer Review Station (Interactive Mode) */}
+      {session && !pkg && (
+        <GlassPanel className="flex flex-col gap-6 p-6 border-amber-500/30 bg-amber-500/5">
+          {/* Header */}
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-edge pb-4">
+            <div className="flex items-center gap-3">
+              <div className="grid h-10 w-10 place-items-center rounded-lg bg-amber-500/20 text-amber-400">
+                <Crown size={22} />
+              </div>
+              <div>
+                <h2 className="font-display text-lg font-bold text-fg flex items-center gap-2">
+                  Executive Producer Review Gate
+                  <span className="rounded bg-amber-500/20 px-2.5 py-0.5 text-xs font-mono font-semibold text-amber-300">
+                    GATE: {session.current_gate.toUpperCase()}
+                  </span>
+                </h2>
+                <p className="text-xs text-fg-dim">
+                  Review agent deliverables, issue executive mandates, or approve to advance to the next creative stage.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 text-xs text-fg-dim">
+              <span>Session: <strong className="font-mono text-fg">{session.session_id}</strong></span>
+              <span>&bull;</span>
+              <span>Turns: <strong className="text-amber-300">{session.turns.length}</strong></span>
+            </div>
+          </div>
+
+          {/* Stepper Pipeline */}
+          <div className="grid grid-cols-2 gap-2 text-xs md:grid-cols-6">
+            {(["brief", "treatment", "directorial_notes", "screenplay", "blueprint", "greenlit"] as ProducerGate[]).map((g, idx) => {
+              const isCurrent = session.current_gate === g;
+              const isPast =
+                (["brief", "treatment", "directorial_notes", "screenplay", "blueprint", "greenlit"] as ProducerGate[]).indexOf(session.current_gate) > idx;
+              return (
+                <div
+                  key={g}
+                  className={`flex flex-col gap-1 rounded-lg border p-2.5 transition-colors ${
+                    isCurrent
+                      ? "border-amber-500 bg-amber-500/20 font-bold text-amber-300"
+                      : isPast
+                      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
+                      : "border-edge bg-glass text-fg-faint"
+                  }`}
+                >
+                  <span className="text-[10px] uppercase tracking-wider text-fg-dim">Stage {idx + 1}</span>
+                  <span className="capitalize">{g.replace("_", " ")}</span>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Gate Deliverable Inspection View */}
+          <div className="rounded-xl border border-edge bg-black/40 p-5">
+            {session.current_gate === "brief" && session.brief && (
+              <div className="flex flex-col gap-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-display text-base font-bold text-fg">{session.brief.title}</h3>
+                  <span className="rounded bg-accent/20 px-2 py-0.5 text-xs text-accent font-semibold">
+                    {session.brief.genre} &bull; {session.brief.aspect_ratio}
+                  </span>
+                </div>
+                <div className="grid gap-2 text-xs">
+                  <div>
+                    <span className="font-bold text-fg-dim">High Concept: </span>
+                    <span className="text-fg">{session.brief.high_concept}</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-fg-dim">Dramatic Theme: </span>
+                    <span className="text-amber-300">{session.brief.theme}</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-fg-dim">Visual Style & Palette: </span>
+                    <span className="text-fg">{session.brief.visual_style} ({session.brief.color_palette})</span>
+                  </div>
+                  <div className="mt-2 rounded bg-black/30 p-3 italic text-zinc-300">
+                    &ldquo;{session.brief.directorial_vision_statement}&rdquo;
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {session.current_gate === "treatment" && session.treatment && (
+              <div className="flex flex-col gap-4">
+                <div>
+                  <h3 className="font-display text-base font-bold text-fg">Treatment: {session.treatment.title}</h3>
+                  <p className="text-xs text-amber-300 mt-1 italic">&ldquo;{session.treatment.logline}&rdquo;</p>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {(session.treatment.characters || []).map((c: any) => (
+                    <div key={c.id || c.name} className="rounded border border-edge bg-black/30 p-3 text-xs flex flex-col gap-1">
+                      <div className="flex items-center justify-between font-bold text-fg">
+                        <span>{c.name}</span>
+                        <span className="text-accent">{c.archetype}</span>
+                      </div>
+                      <p className="text-fg-dim"><strong className="text-fg">Want:</strong> {c.dramatic_want}</p>
+                      <p className="text-fg-dim"><strong className="text-fg">Flaw:</strong> {c.fatal_flaw}</p>
+                      <p className="text-amber-400 font-mono text-[11px] mt-1">{c.visual_signature}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {session.current_gate === "directorial_notes" && session.directorial_notes && (
+              <div className="flex flex-col gap-3 text-xs">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-display text-base font-bold text-fg">Directorial Critique & Notes</h3>
+                  <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-xs text-emerald-400 font-bold uppercase">
+                    {session.directorial_notes.overall_verdict}
+                  </span>
+                </div>
+                <div>
+                  <span className="font-bold text-fg-dim">Pacing Critique: </span>
+                  <span className="text-fg">{session.directorial_notes.pacing_critique}</span>
+                </div>
+                <div>
+                  <span className="font-bold text-fg-dim">Actionable Mandates:</span>
+                  <ul className="list-disc pl-5 mt-1 space-y-1 text-zinc-300">
+                    {(session.directorial_notes.actionable_revision_requests || []).map((r: string, idx: number) => (
+                      <li key={idx}>{r}</li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            )}
+
+            {session.current_gate === "screenplay" && session.screenplay && (
+              <div className="flex flex-col gap-3">
+                <div className="flex items-center justify-between text-xs text-fg-dim">
+                  <span className="font-bold text-fg">Screenplay Draft: {session.screenplay.title}</span>
+                  <span>{session.screenplay.scenes?.length || 0} Scenes</span>
+                </div>
+                <pre className="max-h-[300px] overflow-auto rounded bg-black/50 p-3 font-mono text-xs leading-relaxed text-zinc-200">
+                  {session.screenplay.formatted_courier_text || session.screenplay.fountain_text || "Drafting in progress..."}
+                </pre>
+              </div>
+            )}
+
+            {session.current_gate === "blueprint" && session.blueprint && (
+              <div className="flex flex-col gap-3 text-xs">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-display text-base font-bold text-fg">Director's Shot Blueprint</h3>
+                  <span>{session.blueprint.length} Shots Planned</span>
+                </div>
+                <div className="grid gap-2 max-h-[300px] overflow-auto pr-1">
+                  {session.blueprint.map((shot: any) => (
+                    <div key={shot.shot_id} className="rounded border border-edge bg-black/30 p-2.5 flex flex-col gap-1">
+                      <div className="flex items-center justify-between font-bold text-accent">
+                        <span>{shot.shot_id} &bull; {shot.framing}</span>
+                        <span className="text-fg-dim">{shot.lens_choice}</span>
+                      </div>
+                      <p className="text-zinc-300 italic">&ldquo;{shot.dialogue_or_voiceover}&rdquo;</p>
+                      <p className="font-mono text-[10px] text-zinc-400 truncate">{shot.image_prompt}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Producer Mandate / Review Controls */}
+          <div className="flex flex-col gap-3 border-t border-edge pt-4">
+            <div className="flex flex-col gap-1.5">
+              <label className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
+                <MessageSquare size={13} /> Executive Producer Mandates & Directives (Optional):
+              </label>
+              <textarea
+                rows={2}
+                value={producerNotes}
+                onChange={(e) => setProducerNotes(e.target.value)}
+                placeholder="Give notes to the next creative agent (e.g., 'Make the pacing faster', 'Heighten dramatic stakes', 'Focus on eye close-ups')..."
+                className="w-full rounded-ctl border border-edge bg-glass px-3 py-2 text-xs text-fg placeholder:text-fg-faint focus:border-amber-400 focus:outline-none"
+              />
+            </div>
+
+            {showRevisionInput && (
+              <div className="flex flex-col gap-1.5 rounded-lg border border-red-500/40 bg-red-500/10 p-3">
+                <label className="text-xs font-bold text-red-400 flex items-center gap-1.5">
+                  <ShieldAlert size={14} /> Creative Revision Directives:
+                </label>
+                <textarea
+                  rows={2}
+                  value={revisionDirectives}
+                  onChange={(e) => setRevisionDirectives(e.target.value)}
+                  placeholder="Specify exact creative revisions required before advancing..."
+                  className="w-full rounded-ctl border border-red-500/30 bg-black/40 px-3 py-2 text-xs text-fg focus:border-red-400 focus:outline-none"
+                />
+                <div className="flex justify-end gap-2 mt-1">
+                  <Button variant="ghost" size="sm" onClick={() => setShowRevisionInput(false)}>Cancel</Button>
+                  <Button
+                    size="sm"
+                    disabled={!revisionDirectives.trim() || busy}
+                    loading={busy}
+                    onClick={handleReviseGate}
+                    className="bg-red-500 text-white hover:bg-red-600"
+                  >
+                    Submit Revision Directives
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between pt-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowRevisionInput(!showRevisionInput)}
+                className="text-xs text-fg-dim hover:text-red-400 flex items-center gap-1.5"
+              >
+                <RotateCcw size={13} /> Request Creative Revision
+              </Button>
+
+              <Button
+                size="sm"
+                disabled={busy}
+                loading={busy}
+                onClick={handleAdvanceGate}
+                className="bg-amber-500 text-black font-bold hover:bg-amber-400 flex items-center gap-1.5"
+              >
+                <span>Approve & Advance Gate</span>
+                <ArrowRight size={14} />
+              </Button>
+            </div>
+          </div>
+        </GlassPanel>
+      )}
 
       {/* 2. Results Section */}
       {pkg && (

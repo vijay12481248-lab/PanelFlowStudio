@@ -542,6 +542,63 @@ export interface ScriptDirectorPackage {
   };
 }
 
+export type ProducerGate =
+  | "initial"
+  | "constraints"
+  | "brief"
+  | "treatment"
+  | "directorial_notes"
+  | "screenplay"
+  | "blueprint"
+  | "greenlit";
+
+export interface InteractiveSessionState {
+  session_id: string;
+  created_at: number;
+  updated_at: number;
+  current_gate: ProducerGate;
+  next_expected_action: string;
+  raw_input: {
+    raw_copy: string;
+    target_format: string;
+    genre?: string;
+    visual_style?: string;
+    target_duration_s: number;
+  };
+  constraints?: Record<string, any>;
+  brief?: {
+    brief_id: string;
+    title: string;
+    high_concept: string;
+    dramatic_question: string;
+    theme: string;
+    target_format: string;
+    genre: string;
+    tone_and_mood: string;
+    visual_style: string;
+    color_palette: string;
+    aspect_ratio: string;
+    target_duration_s: number;
+    directorial_vision_statement: string;
+  };
+  treatment?: Record<string, any>;
+  directorial_notes?: Record<string, any>;
+  screenplay?: Record<string, any>;
+  blueprint?: Array<Record<string, any>>;
+  compiled_bundle?: Record<string, any>;
+  turns: Array<{
+    turn_number: number;
+    sender: string;
+    recipient: string;
+    stage: string;
+    summary: string;
+    content_payload: Record<string, any>;
+  }>;
+  producer_history: Array<Record<string, any>>;
+  is_complete: boolean;
+  production_package?: ScriptDirectorPackage;
+}
+
 export interface OriginalSeries {
   id: string;
   name: string;
@@ -2933,6 +2990,44 @@ export class PanelFlowApiClient {
 
   async getScriptDirectorFormats(): Promise<{ formats: string[]; default_format: string; sample_prompts: string[] }> {
     return this.request("/api/script-director/formats");
+  }
+
+  async startProducerSession(params: {
+    raw_copy: string;
+    target_format?: string;
+    genre?: string;
+    visual_style?: string;
+    target_duration_s?: number;
+    session_id?: string;
+  }): Promise<InteractiveSessionState> {
+    return this.request<InteractiveSessionState>("/api/script-director/session/start", {
+      method: "POST",
+      body: JSON.stringify(params),
+    });
+  }
+
+  async getProducerSession(sessionId: string): Promise<InteractiveSessionState> {
+    return this.request<InteractiveSessionState>(`/api/script-director/session/${encodeURIComponent(sessionId)}`);
+  }
+
+  async advanceProducerSession(
+    sessionId: string,
+    params?: {
+      producer_notes?: string;
+      overrides?: Record<string, any>;
+    },
+  ): Promise<InteractiveSessionState> {
+    return this.request<InteractiveSessionState>(`/api/script-director/session/${encodeURIComponent(sessionId)}/advance`, {
+      method: "POST",
+      body: JSON.stringify(params ?? {}),
+    });
+  }
+
+  async reviseProducerSession(sessionId: string, revisionDirectives: string): Promise<InteractiveSessionState> {
+    return this.request<InteractiveSessionState>(`/api/script-director/session/${encodeURIComponent(sessionId)}/revise`, {
+      method: "POST",
+      body: JSON.stringify({ revision_directives: revisionDirectives }),
+    });
   }
 
   getOriginalPanelImageUrl(slug: string, panelId: string, episode?: string, candidate?: number): string {
