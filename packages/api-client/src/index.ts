@@ -388,6 +388,160 @@ export interface SceneFeedbackInput {
   note: string;
 }
 
+export interface ScriptDirectorPackage {
+  package_id: string;
+  created_at: number;
+  raw_user_input: {
+    raw_copy: string;
+    target_format: string;
+    genre?: string;
+    visual_style?: string;
+    target_duration_s: number;
+  };
+  directorial_brief: {
+    brief_id: string;
+    title: string;
+    high_concept: string;
+    dramatic_question: string;
+    theme: string;
+    target_format: string;
+    genre: string;
+    tone_and_mood: string;
+    visual_style: string;
+    color_palette: string;
+    aspect_ratio: string;
+    target_duration_s: number;
+    directorial_vision_statement: string;
+  };
+  treatment: {
+    title: string;
+    logline: string;
+    dramatic_premise: string;
+    theme_statement: string;
+    characters: Array<{
+      id: string;
+      name: string;
+      archetype: string;
+      dramatic_want: string;
+      internal_need: string;
+      fatal_flaw: string;
+      visual_signature: string;
+      voice_profile: string;
+      body_language_profile: string;
+    }>;
+  };
+  directorial_notes: {
+    overall_verdict: string;
+    strengths: string[];
+    pacing_critique: string;
+    visual_storytelling_critique: string;
+    model_performance_critique: string;
+    actionable_revision_requests: string[];
+  };
+  screenplay: {
+    title: string;
+    author: string;
+    logline: string;
+    theme: string;
+    draft_version: string;
+    formatted_courier_text: string;
+    fountain_text: string;
+    revision_log: string[];
+    scenes: Array<{
+      scene_number: number;
+      slugline: string;
+      setting_description: string;
+      elements: Array<{
+        type: string;
+        content: string;
+        character_name?: string;
+        subtext?: string;
+        model_reaction?: {
+          facial_micro_expression: string;
+          breath_and_chest: string;
+          body_posture_dynamics: string;
+          emotional_subtext: string;
+        };
+      }>;
+    }>;
+  };
+  shot_blueprint: Array<{
+    shot_id: string;
+    scene_number: number;
+    shot_number: number;
+    framing: string;
+    camera_angle: string;
+    camera_movement: string;
+    lens_choice: string;
+    lighting_and_atmosphere: string;
+    subject_blocking: string;
+    dialogue_or_voiceover: string;
+    sound_effects: string[];
+    music_accent: string;
+    image_prompt: string;
+    video_motion_prompt: string;
+    duration_seconds: number;
+    actor_model_reaction: {
+      facial_micro_expression: string;
+      breath_and_chest: string;
+      body_posture_dynamics: string;
+      emotional_subtext: string;
+    };
+  }>;
+  collaboration_transcript: {
+    session_id: string;
+    turns: Array<{
+      turn_number: number;
+      sender: string;
+      recipient: string;
+      stage: string;
+      summary: string;
+      content_payload: Record<string, any>;
+    }>;
+  };
+  executive_presentation_markdown: string;
+  reel_spec?: Record<string, any>;
+  original_story?: Record<string, any>;
+  compiled_bundle?: {
+    bundle_id: string;
+    audit_report: Record<string, any>;
+    shots: Array<{
+      shot_id: string;
+      duration_seconds: number;
+      image: {
+        workflow_id: string;
+        positive_prompt: string;
+        resolution: [number, number];
+      };
+      video: {
+        engine_id: string;
+        motion_prompt: string;
+      };
+      audio: {
+        engine_id: string;
+        voice_id?: string;
+        spoken_line: string;
+        word_count: number;
+        wps_pace: number;
+        is_pace_compliant: boolean;
+        duration_budget_s?: number;
+        estimated_audio_duration_s?: number;
+        phonetic_markup?: string;
+      };
+      music: {
+        engine_id: string;
+        prompt: string;
+        bpm: number;
+        musical_key: string;
+      };
+      sfx: Array<{
+        cue_name: string;
+        prompt: string;
+      }>;
+    }>;
+  };
+}
+
 export interface OriginalSeries {
   id: string;
   name: string;
@@ -2761,6 +2915,24 @@ export class PanelFlowApiClient {
 
   async sceneKnowledgeStats(): Promise<Record<string, unknown>> {
     return this.request<Record<string, unknown>>("/api/original/scene/knowledge/stats");
+  }
+
+  async scriptDirectorCollaborate(params: {
+    raw_copy: string;
+    target_format?: string;
+    genre?: string;
+    visual_style?: string;
+    target_duration_s?: number;
+    session_id?: string;
+  }): Promise<ScriptDirectorPackage> {
+    return this.request<ScriptDirectorPackage>("/api/script-director/collaborate", {
+      method: "POST",
+      body: JSON.stringify(params),
+    });
+  }
+
+  async getScriptDirectorFormats(): Promise<{ formats: string[]; default_format: string; sample_prompts: string[] }> {
+    return this.request("/api/script-director/formats");
   }
 
   getOriginalPanelImageUrl(slug: string, panelId: string, episode?: string, candidate?: number): string {

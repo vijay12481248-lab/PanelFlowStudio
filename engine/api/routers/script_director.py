@@ -1,0 +1,185 @@
+"""FastAPI Router for the Scriptwriter & Director Agentic Collaboration System."""
+from __future__ import annotations
+
+import logging
+from typing import Any, Dict, List, Optional
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+from engine.script_director import (
+    DirectorAgent,
+    DirectorialBrief,
+    DirectorialNotes,
+    MasterProductionAssetBundle,
+    ProductionPackage,
+    PromptDirectorAgent,
+    RawCopyInput,
+    Screenplay,
+    ScriptDirectorCollaborator,
+    ScriptTreatment,
+    ScriptwriterAgent,
+    ShotBlueprint,
+    TargetFormat,
+    TechnicalConstraints,
+)
+
+log = logging.getLogger("panelflow.api.script_director")
+
+router = APIRouter()
+
+
+class CollaborateRequest(BaseModel):
+    raw_copy: str = Field(description="Raw user story idea, concept, or copy")
+    target_format: str = Field(default="cinematic_short_film")
+    genre: Optional[str] = None
+    visual_style: Optional[str] = None
+    target_duration_s: float = Field(default=30.0)
+    session_id: Optional[str] = None
+
+
+class TreatmentRequest(BaseModel):
+    brief: DirectorialBrief
+    raw_copy: str
+
+
+class CritiqueRequest(BaseModel):
+    treatment: ScriptTreatment
+    brief: DirectorialBrief
+
+
+class ScreenplayRequest(BaseModel):
+    treatment: ScriptTreatment
+    brief: DirectorialBrief
+    notes: Optional[DirectorialNotes] = None
+
+
+class BlueprintRequest(BaseModel):
+    screenplay: Screenplay
+    brief: DirectorialBrief
+
+
+class CompileBundleRequest(BaseModel):
+    screenplay: Screenplay
+    blueprint: List[ShotBlueprint]
+    brief: DirectorialBrief
+    constraints: Optional[TechnicalConstraints] = None
+
+
+@router.post("/collaborate", response_model=ProductionPackage)
+def collaborate_script_director(req: CollaborateRequest) -> ProductionPackage:
+    """Runs full bilateral collaboration between Scriptwriter and Director to produce a master production package."""
+    try:
+        collab = ScriptDirectorCollaborator()
+        package = collab.collaborate(
+            raw_copy=req.raw_copy,
+            target_format=req.target_format,
+            genre=req.genre,
+            visual_style=req.visual_style,
+            target_duration_s=req.target_duration_s,
+            session_id=req.session_id,
+        )
+        return package
+    except Exception as exc:
+        log.exception("Collaboration failed: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.post("/brief", response_model=DirectorialBrief)
+def create_directorial_brief(req: RawCopyInput) -> DirectorialBrief:
+    """Director evaluates raw copy and issues the Directorial Brief."""
+    try:
+        director = DirectorAgent()
+        return director.create_brief(req)
+    except Exception as exc:
+        log.exception("Brief generation failed: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.post("/pitch", response_model=ScriptTreatment)
+def create_script_treatment(req: TreatmentRequest) -> ScriptTreatment:
+    """Scriptwriter drafts treatment and high-concept pitch from the Directorial Brief."""
+    try:
+        scriptwriter = ScriptwriterAgent()
+        raw_in = RawCopyInput(raw_copy=req.raw_copy, target_format=req.brief.target_format)
+        return scriptwriter.create_treatment(req.brief, raw_in)
+    except Exception as exc:
+        log.exception("Treatment formulation failed: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.post("/critique", response_model=DirectorialNotes)
+def critique_treatment(req: CritiqueRequest) -> DirectorialNotes:
+    """Director reviews the Scriptwriter's treatment and issues directorial notes & revision demands."""
+    try:
+        director = DirectorAgent()
+        return director.critique_treatment(req.treatment, req.brief)
+    except Exception as exc:
+        log.exception("Critique generation failed: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.post("/screenplay", response_model=Screenplay)
+def write_screenplay(req: ScreenplayRequest) -> Screenplay:
+    """Scriptwriter writes the master production screenplay, incorporating all directorial notes."""
+    try:
+        scriptwriter = ScriptwriterAgent()
+        return scriptwriter.write_screenplay(req.treatment, req.brief, req.notes)
+    except Exception as exc:
+        log.exception("Screenplay drafting failed: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.post("/blueprint", response_model=List[ShotBlueprint])
+def create_shot_blueprint(req: BlueprintRequest) -> List[ShotBlueprint]:
+    """Director creates cinematography breakdown and AI generative prompts from the screenplay."""
+    try:
+        director = DirectorAgent()
+        return director.create_shot_blueprint(req.screenplay, req.brief)
+    except Exception as exc:
+        log.exception("Blueprint generation failed: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.post("/prompt-director/constraints", response_model=TechnicalConstraints)
+def establish_technical_constraints(req: RawCopyInput) -> TechnicalConstraints:
+    """Prompt Director (Showrunner) establishes technical bounding box and engine specs."""
+    try:
+        pd = PromptDirectorAgent()
+        return pd.establish_constraints(req)
+    except Exception as exc:
+        log.exception("Constraint determination failed: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.post("/prompt-director/compile", response_model=MasterProductionAssetBundle)
+def compile_production_bundle(req: CompileBundleRequest) -> MasterProductionAssetBundle:
+    """Prompt Director compiles precision-tuned prompts for Image, Video, Voice, Music, and SFX engines."""
+    try:
+        pd = PromptDirectorAgent()
+        constraints = req.constraints or pd.establish_constraints(
+            RawCopyInput(raw_copy=req.screenplay.title, target_format=req.brief.target_format)
+        )
+        return pd.compile_master_bundle(
+            screenplay=req.screenplay,
+            shot_blueprint=req.blueprint,
+            brief=req.brief,
+            constraints=constraints,
+        )
+    except Exception as exc:
+        log.exception("Bundle compilation failed: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.get("/formats")
+def get_supported_formats() -> Dict[str, Any]:
+    """Returns supported formats, genres, and preset configurations."""
+    return {
+        "formats": [f.value for f in TargetFormat],
+        "default_format": TargetFormat.CINEMATIC_SHORT_FILM.value,
+        "sample_prompts": [
+            "A hardboiled detective realizes the android he has been hunting is actually his late daughter's digital ghost.",
+            "POV: You try to sleep at 2 AM but your brain reminds you of an embarrassing thing you did in 2014.",
+            "An ancient warrior returns to his ruined temple to shatter his cursed blade before it claims his mind.",
+            "A solitary botanist on an icy exoplanet discovers the first blooming flower inside an abandoned reactor core.",
+        ],
+    }

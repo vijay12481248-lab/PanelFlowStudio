@@ -48,7 +48,7 @@ export function prevStage(stage: Stage): Stage | null {
   return STAGES[STAGES.indexOf(stage) - 1] ?? null;
 }
 
-export type CreateKind = "new" | "stories" | "anime" | "chronoflow" | "image" | "scene" | "inspector";
+export type CreateKind = "new" | "stories" | "anime" | "chronoflow" | "image" | "scene" | "inspector" | "script-director";
 export type SettingsSection = "engine" | "models" | "providers" | "youtube" | "diagnostics";
 
 const id = encodeURIComponent;
@@ -60,6 +60,7 @@ export const paths = {
   stage: (projectId: string, stage: Stage) => `/projects/${id(projectId)}/${stage}`,
   editor: (projectId: string) => `/editor/${id(projectId)}`,
   create: (kind?: CreateKind) => (kind ? `/create/${kind}` : "/create"),
+  scriptDirector: () => "/create/script-director",
   chronoflow: ({ projectId, jobId }: { projectId?: string; jobId?: string }) =>
     jobId ? `/create/chronoflow/job/${id(jobId)}` : projectId ? `/create/chronoflow/${id(projectId)}` : "/create/chronoflow",
   scene: (runId?: string) => (runId ? `/create/scene?run=${id(runId)}` : "/create/scene"),

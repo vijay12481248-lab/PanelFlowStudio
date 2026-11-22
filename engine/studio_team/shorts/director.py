@@ -149,11 +149,29 @@ def spec_from_answer(data: Optional[dict], slug: str, plan: Optional[craft.Direc
     return reel
 
 
-async def write_spec(*, topic: str, brief: str, length_s: int, slug: str, brief_id: str, channel_id: str, router: Any = None) -> dict:
+async def write_spec(*, topic: str, brief: str, length_s: int, slug: str, brief_id: str, channel_id: str, router: Any = None, collaborative: bool = False) -> dict:
     """Ask the Director's brain for a spec, validate, save, register. One retry: a bad spec gets a second try,
-    and the second try is told the plan again plus what was wrong with the first answer."""
+    and the second try is told the plan again plus what was wrong with the first answer.
+    When ``collaborative`` is True, runs the Scriptwriter & Director bilateral collaboration engine."""
     router = router or ROUTER_FACTORY()
     plan = craft.build_plan(topic, brief, length_s, SCENES)
+    if collaborative:
+        from engine.script_director import ScriptDirectorCollaborator  # noqa: PLC0415
+        collab = ScriptDirectorCollaborator(brain_router=router)
+        pkg = collab.collaborate(
+            raw_copy=f"{topic}. {brief}".strip(),
+            target_format="vertical_reel_short",
+            target_duration_s=float(length_s),
+        )
+        if pkg.reel_spec:
+            pkg.reel_spec["slug"] = slug
+            reel = spec_from_answer(pkg.reel_spec, slug, plan)
+            path = custom_spec_path(slug)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(reel, indent=2, ensure_ascii=False), encoding="utf-8")
+            register_spec(reel)
+            return reel
+
     last: Optional[Exception] = None
     reel: Optional[dict] = None
     for attempt in range(2):
@@ -183,6 +201,7 @@ def ensure_spec(ctx: StageContext) -> bool:
     brief = ctx.params.get("brief")
     if not isinstance(slug, str) or has_spec(slug) or not isinstance(brief, dict):
         return False
+    collaborative = bool(ctx.params.get("collaborative", False))
     asyncio.run(write_spec(topic=str(brief.get("topic", "")), brief=str(brief.get("text", "")), length_s=int(ctx.params.get("length_s", 25)),
-                           slug=slug, brief_id=ctx.work_order_id, channel_id=ctx.channel_id))
+                           slug=slug, brief_id=ctx.work_order_id, channel_id=ctx.channel_id, collaborative=collaborative))
     return True

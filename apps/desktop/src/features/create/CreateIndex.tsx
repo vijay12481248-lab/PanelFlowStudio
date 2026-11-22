@@ -10,6 +10,7 @@ const STUDIOS: Array<{ kind: CreateKind; title: string; subtitle: string; initia
   { kind: "chronoflow", title: "ChronoFlow", subtitle: "Chain H3 clips into a long video", initials: "CF", imageUrl: "/assets/studios/chronoflow.webp" },
   { kind: "image", title: "Create an image", subtitle: "Generate art for a project", initials: "GI", imageUrl: "/assets/studios/create_image.webp" },
   { kind: "scene", title: "Scene Director", subtitle: "Plan a scene, see the AI judges, review it", initials: "SD", imageUrl: "/assets/studios/scene_director.webp" },
+  { kind: "script-director", title: "Script & Director", subtitle: "3-tier studio: script, direct & compile prompts", initials: "SD", imageUrl: "/assets/studios/original_stories.webp" },
   { kind: "inspector", title: "Quality Inspector", subtitle: "Inspect & auto-repair images and videos", initials: "QI", imageUrl: "/assets/studios/create_image.webp" },
 ];
 

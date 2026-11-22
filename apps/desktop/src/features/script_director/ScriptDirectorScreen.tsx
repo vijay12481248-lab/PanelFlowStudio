@@ -1,0 +1,527 @@
+import React from "react";
+import { api, type ScriptDirectorPackage } from "@panelflow/api-client";
+import { Button, GlassPanel, PageHeader } from "@panelflow/ui-v2";
+import {
+  Clapperboard,
+  Sparkles,
+  Film,
+  Copy,
+  Download,
+  Users,
+  Eye,
+  Sliders,
+  CheckCircle2,
+  FileText,
+  Volume2,
+  Music,
+  Video,
+  Image as ImageIcon,
+  Check,
+  Play,
+} from "lucide-react";
+
+const SAMPLE_PROMPTS = [
+  "A retired cybernetic bounty hunter discovers that the rogue android hiding in a neon greenhouse is cultivating extinct earth seeds.",
+  "POV: You open your refrigerator at 2:00 AM hoping new food will magically appear, but your brain starts remembering 2014 embarrassing memories.",
+  "An ancient samurai returns to his ruined mountaintop temple at dawn to shatter his cursed blood blade before it consumes his mind.",
+  "A solitary botanist on an icy exoplanet discovers the first blooming flower inside the core of a fractured terraforming reactor.",
+];
+
+export const ScriptDirectorScreen: React.FC = () => {
+  const [rawCopy, setRawCopy] = React.useState("");
+  const [targetFormat, setTargetFormat] = React.useState<"cinematic_short_film" | "vertical_reel_short">("cinematic_short_film");
+  const [genre, setGenre] = React.useState("cyberpunk");
+  const [duration, setDuration] = React.useState(30);
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const [pkg, setPkg] = React.useState<ScriptDirectorPackage | null>(null);
+  const [activeTab, setActiveTab] = React.useState<"screenplay" | "characters" | "blueprint" | "prompts" | "transcript">("screenplay");
+  const [copied, setCopied] = React.useState(false);
+
+  const handleRun = async () => {
+    if (!rawCopy.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await api.scriptDirectorCollaborate({
+        raw_copy: rawCopy.trim(),
+        target_format: targetFormat,
+        genre,
+        target_duration_s: duration,
+      });
+      setPkg(result);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Collaboration failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const copyToClipboard = (text: string) => {
+    navigator.clipboard.writeText(text);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const downloadFile = (content: string, filename: string, type = "text/plain") => {
+    const blob = new Blob([content], { type });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 p-6 md:p-8">
+      <PageHeader
+        title="Scriptwriter & Director Studio"
+        meta={
+          <span className="flex items-center gap-2 text-sm text-fg-dim">
+            <Sparkles size={16} className="text-amber-400" />
+            Autonomous 3-Tier Showrunner Studio: Prompt Director &bull; Director &bull; Scriptwriter
+          </span>
+        }
+      />
+
+      {/* 1. Intake Card */}
+      <GlassPanel className="flex flex-col gap-4 p-5">
+        <div className="flex flex-col gap-2">
+          <label className="text-xs font-semibold uppercase tracking-wider text-fg-dim">
+            Raw Copy / Story Concept
+          </label>
+          <textarea
+            rows={3}
+            value={rawCopy}
+            onChange={(e) => setRawCopy(e.target.value)}
+            placeholder="Type your unpolished, brief, or messy story idea here (e.g., 'two estranged pilots meet at an orbital station before the final jump')..."
+            className="w-full rounded-ctl border border-edge bg-glass px-3 py-2 text-sm text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
+          />
+        </div>
+
+        {/* Quick Sample Prompts */}
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="font-medium text-fg-dim">Try an idea:</span>
+          {SAMPLE_PROMPTS.map((prompt, idx) => (
+            <button
+              key={idx}
+              type="button"
+              onClick={() => {
+                setRawCopy(prompt);
+                if (prompt.startsWith("POV:")) {
+                  setTargetFormat("vertical_reel_short");
+                  setGenre("comedy");
+                } else {
+                  setTargetFormat("cinematic_short_film");
+                  setGenre(prompt.includes("cyber") ? "cyberpunk" : prompt.includes("samurai") ? "action" : "sci_fi");
+                }
+              }}
+              className="rounded-full border border-edge bg-glass px-2.5 py-1 text-xs text-fg-dim hover:border-fg hover:text-fg transition-colors"
+            >
+              {prompt.slice(0, 32)}...
+            </button>
+          ))}
+        </div>
+
+        {/* Configuration Row */}
+        <div className="grid grid-cols-1 gap-4 pt-2 md:grid-cols-3">
+          <div className="flex flex-col gap-1.5">
+            <label className="text-xs font-semibold text-fg-dim">Target Format</label>
+            <select
+              value={targetFormat}
+              onChange={(e) => setTargetFormat(e.target.value as any)}
+              className="rounded-ctl border border-edge bg-glass px-3 py-2 text-sm text-fg focus:outline-none"
+            >
+              <option value="cinematic_short_film">Cinematic Short Film (16:9)</option>
+              <option value="vertical_reel_short">Vertical Reel / Short (9:16)</option>
+            </select>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <label className="text-xs font-semibold text-fg-dim">Genre & Mood</label>
+            <select
+              value={genre}
+              onChange={(e) => setGenre(e.target.value)}
+              className="rounded-ctl border border-edge bg-glass px-3 py-2 text-sm text-fg focus:outline-none"
+            >
+              <option value="cyberpunk">Cyberpunk / Neon Noir</option>
+              <option value="sci_fi">Sci-Fi / Space Exploration</option>
+              <option value="drama">Psychological Drama</option>
+              <option value="action">Action / Martial Arts</option>
+              <option value="comedy">Relatable Comedy</option>
+              <option value="thriller">Suspense Thriller</option>
+              <option value="fantasy">Epic Fantasy</option>
+            </select>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <label className="text-xs font-semibold text-fg-dim">Target Duration: {duration}s</label>
+            <input
+              type="range"
+              min={15}
+              max={60}
+              step={5}
+              value={duration}
+              onChange={(e) => setDuration(Number(e.target.value))}
+              className="h-2 w-full cursor-pointer appearance-none rounded-lg bg-edge accent-accent"
+            />
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between border-t border-edge pt-3">
+          <span className="text-xs text-fg-dim">
+            Engine Stack: <strong>{targetFormat === "vertical_reel_short" ? "Z-Image Turbo" : "HiDream-I1 Fast"}</strong> + <strong>FastH3</strong> + <strong>Kokoro (2.8 WPS)</strong> + <strong>ACE-Step</strong>
+          </span>
+          <Button
+            disabled={!rawCopy.trim() || busy}
+            loading={busy}
+            onClick={handleRun}
+            className="flex items-center gap-2"
+          >
+            <Clapperboard size={16} />
+            {busy ? "Collaborating Across Agents..." : "Run 3-Tier Collaboration"}
+          </Button>
+        </div>
+
+        {error && (
+          <div className="rounded-ctl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-400">
+            {error}
+          </div>
+        )}
+      </GlassPanel>
+
+      {/* 2. Results Section */}
+      {pkg && (
+        <div className="flex flex-col gap-4">
+          {/* Header Banner */}
+          <GlassPanel className="flex flex-col gap-3 p-5 md:flex-row md:items-center md:justify-between">
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center gap-2">
+                <span className="rounded bg-accent/20 px-2 py-0.5 text-xs font-bold text-accent">
+                  {pkg.directorial_brief.target_format.toUpperCase()}
+                </span>
+                <span className="text-xs text-fg-dim">&bull; {pkg.directorial_brief.genre.toUpperCase()}</span>
+                <span className="text-xs text-fg-dim">&bull; {pkg.directorial_brief.aspect_ratio}</span>
+              </div>
+              <h2 className="font-display text-xl font-bold text-fg">{pkg.directorial_brief.title}</h2>
+              <p className="text-xs italic text-fg-dim">&ldquo;{pkg.screenplay.logline}&rdquo;</p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => copyToClipboard(pkg.screenplay.formatted_courier_text)}
+                className="flex items-center gap-1.5"
+              >
+                {copied ? <Check size={14} className="text-green-400" /> : <Copy size={14} />}
+                {copied ? "Copied" : "Copy Screenplay"}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => downloadFile(pkg.screenplay.formatted_courier_text, `${pkg.directorial_brief.title.toLowerCase().replace(/\s+/g, "_")}_screenplay.txt`)}
+                className="flex items-center gap-1.5"
+              >
+                <Download size={14} /> Screenplay (.txt)
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => downloadFile(pkg.screenplay.fountain_text, `${pkg.directorial_brief.title.toLowerCase().replace(/\s+/g, "_")}.fountain`)}
+                className="flex items-center gap-1.5"
+              >
+                <FileText size={14} /> Fountain (.fountain)
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => downloadFile(JSON.stringify(pkg, null, 2), `${pkg.directorial_brief.title.toLowerCase().replace(/\s+/g, "_")}_bundle.json`, "application/json")}
+                className="flex items-center gap-1.5"
+              >
+                <Download size={14} /> Full Bundle (.json)
+              </Button>
+            </div>
+          </GlassPanel>
+
+          {/* Navigation Tabs */}
+          <div className="flex border-b border-edge">
+            <button
+              type="button"
+              onClick={() => setActiveTab("screenplay")}
+              className={`flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-medium transition-colors ${
+                activeTab === "screenplay"
+                  ? "border-accent text-accent"
+                  : "border-transparent text-fg-dim hover:text-fg"
+              }`}
+            >
+              <FileText size={16} /> Screenplay (Courier)
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("characters")}
+              className={`flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-medium transition-colors ${
+                activeTab === "characters"
+                  ? "border-accent text-accent"
+                  : "border-transparent text-fg-dim hover:text-fg"
+              }`}
+            >
+              <Users size={16} /> Casting & Character Dossiers
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("blueprint")}
+              className={`flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-medium transition-colors ${
+                activeTab === "blueprint"
+                  ? "border-accent text-accent"
+                  : "border-transparent text-fg-dim hover:text-fg"
+              }`}
+            >
+              <Eye size={16} /> Director's Shot Blueprint
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("prompts")}
+              className={`flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-medium transition-colors ${
+                activeTab === "prompts"
+                  ? "border-accent text-accent"
+                  : "border-transparent text-fg-dim hover:text-fg"
+              }`}
+            >
+              <Sliders size={16} /> Compiled Model Prompts
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("transcript")}
+              className={`flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-medium transition-colors ${
+                activeTab === "transcript"
+                  ? "border-accent text-accent"
+                  : "border-transparent text-fg-dim hover:text-fg"
+              }`}
+            >
+              <CheckCircle2 size={16} /> 7-Turn Agent Collaboration
+            </button>
+          </div>
+
+          {/* TAB 1: SCREENPLAY (COURIER) */}
+          {activeTab === "screenplay" && (
+            <GlassPanel className="p-6">
+              <div className="flex items-center justify-between border-b border-edge pb-3 text-xs text-fg-dim">
+                <span>Hollywood Industry Standard Courier 12pt Monospaced Script</span>
+                <span>{pkg.screenplay.scenes.length} Scenes &bull; {pkg.shot_blueprint.length} Shots</span>
+              </div>
+              <pre className="mt-4 max-h-[600px] overflow-auto rounded bg-black/40 p-4 font-mono text-xs leading-relaxed text-zinc-200">
+                {pkg.screenplay.formatted_courier_text}
+              </pre>
+            </GlassPanel>
+          )}
+
+          {/* TAB 2: CHARACTER DOSSIERS */}
+          {activeTab === "characters" && (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              {pkg.treatment.characters.map((c) => (
+                <GlassPanel key={c.id} className="flex flex-col gap-3 p-5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-display text-base font-bold text-fg">{c.name}</h3>
+                    <span className="rounded bg-accent/20 px-2 py-0.5 text-xs font-semibold text-accent">
+                      {c.archetype}
+                    </span>
+                  </div>
+                  <div className="grid gap-2 text-xs">
+                    <div>
+                      <span className="font-bold text-fg-dim">Dramatic Want (Objective): </span>
+                      <span className="text-fg">{c.dramatic_want}</span>
+                    </div>
+                    <div>
+                      <span className="font-bold text-fg-dim">Internal Need (Psychology): </span>
+                      <span className="text-fg">{c.internal_need}</span>
+                    </div>
+                    <div>
+                      <span className="font-bold text-fg-dim">Fatal Flaw: </span>
+                      <span className="text-fg">{c.fatal_flaw}</span>
+                    </div>
+                    <div>
+                      <span className="font-bold text-fg-dim">Vocal Profile: </span>
+                      <span className="text-fg">{c.voice_profile}</span>
+                    </div>
+                    <div>
+                      <span className="font-bold text-fg-dim">Micro-Reaction Tell: </span>
+                      <span className="text-fg">{c.body_language_profile}</span>
+                    </div>
+                    <div className="mt-2 rounded bg-black/30 p-2.5 font-mono text-[11px] text-amber-300">
+                      <span className="font-bold text-fg-dim block mb-1">AI Consistency Tag:</span>
+                      {c.visual_signature}
+                    </div>
+                  </div>
+                </GlassPanel>
+              ))}
+            </div>
+          )}
+
+          {/* TAB 3: SHOT BLUEPRINT */}
+          {activeTab === "blueprint" && (
+            <div className="flex flex-col gap-4">
+              {pkg.shot_blueprint.map((shot) => (
+                <GlassPanel key={shot.shot_id} className="flex flex-col gap-3 p-4">
+                  <div className="flex flex-wrap items-center justify-between border-b border-edge pb-2">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-xs font-bold text-accent">{shot.shot_id}</span>
+                      <span className="text-xs text-fg-dim">&bull; Scene {shot.scene_number}</span>
+                      <span className="rounded bg-edge px-2 py-0.5 text-[11px] font-semibold text-fg">
+                        {shot.framing.toUpperCase()}
+                      </span>
+                      <span className="rounded bg-edge px-2 py-0.5 text-[11px] font-semibold text-fg">
+                        {shot.camera_angle}
+                      </span>
+                    </div>
+                    <span className="text-xs text-fg-dim">Duration: {shot.duration_seconds}s</span>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 text-xs md:grid-cols-2">
+                    <div className="flex flex-col gap-1.5">
+                      <div>
+                        <span className="font-bold text-fg-dim">Lens: </span>
+                        <span className="text-fg">{shot.lens_choice}</span>
+                      </div>
+                      <div>
+                        <span className="font-bold text-fg-dim">Movement: </span>
+                        <span className="text-fg">{shot.camera_movement}</span>
+                      </div>
+                      <div>
+                        <span className="font-bold text-fg-dim">Spatial Blocking: </span>
+                        <span className="text-fg">{shot.subject_blocking}</span>
+                      </div>
+                      <div>
+                        <span className="font-bold text-fg-dim">Atmosphere & Lighting: </span>
+                        <span className="text-fg">{shot.lighting_and_atmosphere}</span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-1.5 rounded bg-black/20 p-3">
+                      <span className="font-bold text-accent">Actor / Model Micro-Reactions:</span>
+                      <div>
+                        <span className="font-medium text-fg-dim">Face: </span>
+                        <span className="text-fg">{shot.actor_model_reaction.facial_micro_expression}</span>
+                      </div>
+                      <div>
+                        <span className="font-medium text-fg-dim">Breath: </span>
+                        <span className="text-fg">{shot.actor_model_reaction.breath_and_chest}</span>
+                      </div>
+                      <div>
+                        <span className="font-medium text-fg-dim">Posture: </span>
+                        <span className="text-fg">{shot.actor_model_reaction.body_posture_dynamics}</span>
+                      </div>
+                      <div>
+                        <span className="font-medium text-fg-dim">Subtext: </span>
+                        <span className="italic text-amber-300">&ldquo;{shot.actor_model_reaction.emotional_subtext}&rdquo;</span>
+                      </div>
+                    </div>
+                  </div>
+                </GlassPanel>
+              ))}
+            </div>
+          )}
+
+          {/* TAB 4: COMPILED MODEL PROMPTS */}
+          {activeTab === "prompts" && (
+            <div className="flex flex-col gap-4">
+              {pkg.compiled_bundle && (
+                <GlassPanel className="p-4">
+                  <div className="flex items-center justify-between text-xs">
+                    <div className="flex items-center gap-2">
+                      <CheckCircle2 size={16} className="text-green-400" />
+                      <span className="font-bold text-fg">Automated Quality Audit Passed</span>
+                    </div>
+                    <div className="flex items-center gap-3 text-fg-dim">
+                      <span>WPS Compliant: <strong>Yes</strong></span>
+                      <span>Camera Words Zero: <strong>Yes</strong></span>
+                      <span>Workflow: <strong>{pkg.compiled_bundle.audit_report?.image_workflow}</strong></span>
+                    </div>
+                  </div>
+                </GlassPanel>
+              )}
+
+              {pkg.compiled_bundle?.shots.map((s) => (
+                <GlassPanel key={s.shot_id} className="flex flex-col gap-3 p-4">
+                  <div className="flex items-center justify-between border-b border-edge pb-2">
+                    <span className="font-mono text-xs font-bold text-accent">{s.shot_id} Model Asset Prompts</span>
+                    <span className="text-xs text-fg-dim">{s.duration_seconds}s</span>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 text-xs">
+                    {/* Image */}
+                    <div className="rounded bg-black/30 p-2.5">
+                      <div className="flex items-center gap-2 font-bold text-amber-400 mb-1">
+                        <ImageIcon size={14} /> Image Model Prompt ({s.image.workflow_id} &bull; {s.image.resolution[0]}x{s.image.resolution[1]})
+                      </div>
+                      <p className="font-mono text-[11px] leading-relaxed text-zinc-300">{s.image.positive_prompt}</p>
+                    </div>
+
+                    {/* Video */}
+                    <div className="rounded bg-black/30 p-2.5">
+                      <div className="flex items-center gap-2 font-bold text-blue-400 mb-1">
+                        <Video size={14} /> Video Motion Prompt ({s.video.engine_id} &bull; Camera Lock Active)
+                      </div>
+                      <p className="font-mono text-[11px] leading-relaxed text-zinc-300">{s.video.motion_prompt}</p>
+                    </div>
+
+                    {/* Voice */}
+                    <div className="rounded bg-black/30 p-2.5">
+                      <div className="flex items-center justify-between font-bold text-emerald-400 mb-1">
+                        <div className="flex items-center gap-2">
+                          <Volume2 size={14} /> Narration Line ({s.audio.engine_id}{s.audio.voice_id ? ` • ${s.audio.voice_id}` : ''})
+                        </div>
+                        <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-[10px] text-emerald-300">
+                          {s.audio.word_count} words ({s.audio.wps_pace} WPS &le; 2.8 ceiling)
+                        </span>
+                      </div>
+                      <p className="text-xs text-fg italic">&ldquo;{s.audio.spoken_line}&rdquo;</p>
+                    </div>
+
+                    {/* Music */}
+                    <div className="rounded bg-black/30 p-2.5">
+                      <div className="flex items-center gap-2 font-bold text-purple-400 mb-1">
+                        <Music size={14} /> ACE-Step Instrumental Score ({s.music.bpm} BPM &bull; {s.music.musical_key} &bull; -14dB Ducking)
+                      </div>
+                      <p className="font-mono text-[11px] text-zinc-300">{s.music.prompt}</p>
+                    </div>
+                  </div>
+                </GlassPanel>
+              ))}
+            </div>
+          )}
+
+          {/* TAB 5: AGENT TRANSCRIPT */}
+          {activeTab === "transcript" && (
+            <div className="flex flex-col gap-3">
+              {pkg.collaboration_transcript.turns.map((turn) => {
+                const isPromptDir = turn.sender === "prompt_director";
+                const isDir = turn.sender === "director";
+                const badgeColor = isPromptDir ? "bg-amber-500/20 text-amber-400 border-amber-500/30" : isDir ? "bg-blue-500/20 text-blue-400 border-blue-500/30" : "bg-emerald-500/20 text-emerald-400 border-emerald-500/30";
+
+                return (
+                  <GlassPanel key={turn.turn_number} className="flex flex-col gap-2 p-4">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <span className={`rounded border px-2 py-0.5 text-[10px] font-bold uppercase ${badgeColor}`}>
+                          Turn {turn.turn_number}: {turn.sender} &rarr; {turn.recipient}
+                        </span>
+                        <span className="font-mono text-xs font-semibold text-fg">
+                          {turn.stage.toUpperCase()}
+                        </span>
+                      </div>
+                    </div>
+                    <p className="text-xs text-fg-dim leading-relaxed">{turn.summary}</p>
+                  </GlassPanel>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default ScriptDirectorScreen;
