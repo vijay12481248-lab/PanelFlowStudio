@@ -599,6 +599,40 @@ export interface InteractiveSessionState {
   production_package?: ScriptDirectorPackage;
 }
 
+export interface TurnaroundView {
+  view_name: string;
+  relative_angle_deg: number;
+  image_path: string;
+  image_url: string;
+  width: number;
+  height: number;
+}
+
+export interface CharacterTurnaroundPackage {
+  character_id: string;
+  character_name: string;
+  archetype: string;
+  full_sheet_path: string;
+  full_sheet_url: string;
+  views: Record<string, TurnaroundView>;
+  positive_prompt: string;
+  negative_prompt: string;
+  seed: number;
+  workflow_id: string;
+  consistency_tags: string[];
+  color_palette_swatches: string[];
+  created_at: number;
+}
+
+export interface MultiCharacterTurnaroundManifest {
+  manifest_id: string;
+  package_id?: string;
+  created_at: number;
+  workflow_id: string;
+  characters: CharacterTurnaroundPackage[];
+  total_characters: number;
+}
+
 export interface OriginalSeries {
   id: string;
   name: string;
@@ -3028,6 +3062,36 @@ export class PanelFlowApiClient {
       method: "POST",
       body: JSON.stringify({ revision_directives: revisionDirectives }),
     });
+  }
+
+  async generateCharacterTurnaround(params: {
+    character: Record<string, any>;
+    visual_style?: string;
+    color_palette?: string;
+    workflow_id?: string;
+    seed?: number;
+  }): Promise<CharacterTurnaroundPackage> {
+    return this.request<CharacterTurnaroundPackage>("/api/script-director/characters/turnaround", {
+      method: "POST",
+      body: JSON.stringify(params),
+    });
+  }
+
+  async generateBatchCharacterTurnarounds(params: {
+    characters: Array<Record<string, any>>;
+    visual_style?: string;
+    color_palette?: string;
+    workflow_id?: string;
+    package_id?: string;
+  }): Promise<MultiCharacterTurnaroundManifest> {
+    return this.request<MultiCharacterTurnaroundManifest>("/api/script-director/characters/batch-turnaround", {
+      method: "POST",
+      body: JSON.stringify(params),
+    });
+  }
+
+  async getCharacterTurnaround(characterId: string): Promise<CharacterTurnaroundPackage> {
+    return this.request<CharacterTurnaroundPackage>(`/api/script-director/characters/${encodeURIComponent(characterId)}/turnaround`);
   }
 
   getOriginalPanelImageUrl(slug: string, panelId: string, episode?: string, candidate?: number): string {

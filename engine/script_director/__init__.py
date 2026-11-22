@@ -52,11 +52,24 @@ from .prompt_director_models import (
     VoiceEngineModel,
 )
 from .scriptwriter import ScriptwriterAgent
+from .turnaround import (
+    CharacterTurnaroundGenerator,
+    build_turnaround_prompt,
+    slice_turnaround_sheet,
+    turnaround_generator,
+)
+from .turnaround_models import (
+    CharacterTurnaroundPackage,
+    MultiCharacterTurnaroundManifest,
+    TurnaroundView,
+)
 
 __all__ = [
     "CameraAngle",
     "CameraMovement",
     "CharacterDossier",
+    "CharacterTurnaroundGenerator",
+    "CharacterTurnaroundPackage",
     "CompiledAudioPrompt",
     "CompiledImagePrompt",
     "CompiledMusicPrompt",
@@ -75,6 +88,7 @@ __all__ = [
     "InteractiveSessionState",
     "MasterProductionAssetBundle",
     "ModelReactionDirective",
+    "MultiCharacterTurnaroundManifest",
     "MusicEngineModel",
     "NarrativeBeat",
     "Pacing",
@@ -91,11 +105,15 @@ __all__ = [
     "ShotBlueprint",
     "TargetFormat",
     "TechnicalConstraints",
+    "TurnaroundView",
     "VideoEngineModel",
     "VoiceEngineModel",
+    "build_turnaround_prompt",
     "format_courier_screenplay",
     "format_executive_presentation",
     "format_fountain_screenplay",
     "producer_session_manager",
     "sanitize_image_prompt",
+    "slice_turnaround_sheet",
+    "turnaround_generator",
 ]

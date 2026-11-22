@@ -479,3 +479,128 @@ test("ScriptDirectorScreen handles Executive Producer Human-in-the-Loop session 
 
   await view.cleanup();
 });
+
+test("ScriptDirectorScreen generates 4-view character turnaround sheets and switches views", async () => {
+  let turnaroundCalled = false;
+
+  const mockTurnaroundPackage = {
+    character_id: "val",
+    character_name: "VAL",
+    archetype: "Cynical Net-Runner",
+    full_sheet_path: "/mock/val_full_turnaround.png",
+    full_sheet_url: "/api/script-director/characters/val/sheet",
+    views: {
+      front: {
+        view_name: "front",
+        relative_angle_deg: 0,
+        image_path: "/mock/val_front.png",
+        image_url: "/api/script-director/characters/val/view/front",
+        width: 384,
+        height: 768,
+      },
+      three_quarter: {
+        view_name: "three_quarter",
+        relative_angle_deg: 45,
+        image_path: "/mock/val_three_quarter.png",
+        image_url: "/api/script-director/characters/val/view/three_quarter",
+        width: 384,
+        height: 768,
+      },
+      profile: {
+        view_name: "profile",
+        relative_angle_deg: 90,
+        image_path: "/mock/val_profile.png",
+        image_url: "/api/script-director/characters/val/view/profile",
+        width: 384,
+        height: 768,
+      },
+      back: {
+        view_name: "back",
+        relative_angle_deg: 180,
+        image_path: "/mock/val_back.png",
+        image_url: "/api/script-director/characters/val/view/back",
+        width: 384,
+        height: 768,
+      },
+    },
+    positive_prompt: "Professional character turnaround model sheet of VAL...",
+    negative_prompt: "",
+    seed: 4242,
+    workflow_id: "zimage_turbo",
+    consistency_tags: ["char_val", "cynical_net_runner", "cyan_pilot_suit"],
+    color_palette_swatches: ["#00F0FF", "#0B0B0C", "#FF3366"],
+    created_at: 1700000000,
+  };
+
+  A.scriptDirectorCollaborate = async () => samplePackage;
+  A.generateCharacterTurnaround = async (params: any) => {
+    turnaroundCalled = true;
+    assert.equal(params.character.id, "val");
+    return mockTurnaroundPackage;
+  };
+
+  const view = await mountPage(<ScriptDirectorScreen />);
+  await view.settle();
+
+  // Populate prompt and run collaboration
+  const sampleBtn = [...view.document.querySelectorAll("button")].find((b) =>
+    b.textContent?.includes("cybernetic"),
+  );
+  assert.ok(sampleBtn);
+  await view.click(sampleBtn!);
+  await view.settle();
+
+  const runBtn = [...view.document.querySelectorAll("button")].find((b) =>
+    b.textContent?.includes("Run 3-Tier Collaboration"),
+  );
+  assert.ok(runBtn);
+  await view.click(runBtn!);
+  await view.settle();
+
+  // Switch to Characters tab
+  const castingTab = [...view.document.querySelectorAll("button")].find((b) =>
+    b.textContent?.includes("Casting & Character Dossiers"),
+  );
+  assert.ok(castingTab);
+  await view.click(castingTab!);
+  await view.settle();
+
+  const charText = view.document.body.textContent ?? "";
+  assert.ok(charText.includes("Multi-Character Turnaround Model Sheets"));
+  assert.ok(charText.includes("Generate All Turnaround Sheets"));
+
+  // Find Generate Turnaround button for VAL
+  const genButtons = [...view.document.querySelectorAll("button")].filter((b) =>
+    b.textContent?.includes("Generate Turnaround"),
+  );
+  assert.ok(genButtons.length > 0, "Per-character Generate Turnaround button should exist");
+  await view.click(genButtons[0]);
+  await view.settle();
+
+  assert.ok(turnaroundCalled, "generateCharacterTurnaround should have been called");
+
+  // Verify turnaround sheet elements render
+  const postGenText = view.document.body.textContent ?? "";
+  assert.ok(postGenText.includes("4-View Orthographic Model Sheet"));
+  assert.ok(postGenText.includes("All Views (4)"));
+  assert.ok(postGenText.includes("Front 0°"));
+  assert.ok(postGenText.includes("3/4 45°"));
+  assert.ok(postGenText.includes("Profile 90°"));
+  assert.ok(postGenText.includes("Back 180°"));
+  assert.ok(postGenText.includes("Palette:"));
+  assert.ok(postGenText.includes("char_val"));
+
+  // Click Front 0° view pill
+  const frontPill = [...view.document.querySelectorAll("button")].find((b) =>
+    b.textContent?.trim() === "Front 0°",
+  );
+  assert.ok(frontPill, "Front 0° view filter pill should exist");
+  await view.click(frontPill!);
+  await view.settle();
+
+  const img = view.document.querySelector("img[alt*='VAL front view']") as HTMLImageElement;
+  assert.ok(img, "Front view crop image should be rendered");
+  assert.ok(img.src.includes("/api/script-director/characters/val/view/front"));
+
+  await view.cleanup();
+});

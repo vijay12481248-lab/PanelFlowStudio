@@ -4,6 +4,8 @@ import {
   type ScriptDirectorPackage,
   type InteractiveSessionState,
   type ProducerGate,
+  type CharacterTurnaroundPackage,
+  type MultiCharacterTurnaroundManifest,
 } from "@panelflow/api-client";
 import { Button, GlassPanel, PageHeader } from "@panelflow/ui-v2";
 import {
@@ -28,6 +30,10 @@ import {
   ArrowRight,
   MessageSquare,
   ShieldAlert,
+  Layers,
+  Palette,
+  Compass,
+  UserCheck,
 } from "lucide-react";
 
 const SAMPLE_PROMPTS = [
@@ -52,6 +58,50 @@ export const ScriptDirectorScreen: React.FC = () => {
   const [producerNotes, setProducerNotes] = React.useState("");
   const [revisionDirectives, setRevisionDirectives] = React.useState("");
   const [showRevisionInput, setShowRevisionInput] = React.useState(false);
+  const [turnarounds, setTurnarounds] = React.useState<Record<string, CharacterTurnaroundPackage>>({});
+  const [generatingTurnarounds, setGeneratingTurnarounds] = React.useState<Record<string, boolean>>({});
+  const [batchGeneratingTurnarounds, setBatchGeneratingTurnarounds] = React.useState(false);
+  const [activeViewFilter, setActiveViewFilter] = React.useState<Record<string, string>>({});
+
+  const handleGenerateTurnaround = async (character: any) => {
+    setGeneratingTurnarounds((prev) => ({ ...prev, [character.id]: true }));
+    try {
+      const res = await api.generateCharacterTurnaround({
+        character,
+        visual_style: pkg?.directorial_brief.visual_style || "cinematic film aesthetic",
+        color_palette: pkg?.directorial_brief.color_palette || "neutral studio lighting",
+        workflow_id: targetFormat === "vertical_reel_short" ? "zimage_turbo" : "hidream_i1_fast",
+      });
+      setTurnarounds((prev) => ({ ...prev, [character.id]: res }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to generate turnaround");
+    } finally {
+      setGeneratingTurnarounds((prev) => ({ ...prev, [character.id]: false }));
+    }
+  };
+
+  const handleBatchTurnarounds = async () => {
+    if (!pkg?.treatment.characters.length) return;
+    setBatchGeneratingTurnarounds(true);
+    try {
+      const res = await api.generateBatchCharacterTurnarounds({
+        characters: pkg.treatment.characters,
+        visual_style: pkg.directorial_brief.visual_style,
+        color_palette: pkg.directorial_brief.color_palette,
+        workflow_id: targetFormat === "vertical_reel_short" ? "zimage_turbo" : "hidream_i1_fast",
+        package_id: pkg.package_id,
+      });
+      const map: Record<string, CharacterTurnaroundPackage> = {};
+      for (const charPkg of res.characters) {
+        map[charPkg.character_id] = charPkg;
+      }
+      setTurnarounds((prev) => ({ ...prev, ...map }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to generate batch turnarounds");
+    } finally {
+      setBatchGeneratingTurnarounds(false);
+    }
+  };
 
   const handleRun = async () => {
     if (!rawCopy.trim()) return;
@@ -646,45 +696,185 @@ export const ScriptDirectorScreen: React.FC = () => {
             </GlassPanel>
           )}
 
-          {/* TAB 2: CHARACTER DOSSIERS */}
+          {/* TAB 2: CHARACTER DOSSIERS & TURNAROUND SHEETS */}
           {activeTab === "characters" && (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              {pkg.treatment.characters.map((c) => (
-                <GlassPanel key={c.id} className="flex flex-col gap-3 p-5">
-                  <div className="flex items-center justify-between">
-                    <h3 className="font-display text-base font-bold text-fg">{c.name}</h3>
-                    <span className="rounded bg-accent/20 px-2 py-0.5 text-xs font-semibold text-accent">
-                      {c.archetype}
-                    </span>
+            <div className="flex flex-col gap-5">
+              {/* Turnaround Master Toolbar */}
+              <GlassPanel className="flex flex-wrap items-center justify-between gap-4 p-4 border-accent/20 bg-accent/5">
+                <div className="flex items-center gap-3">
+                  <div className="grid h-9 w-9 place-items-center rounded-lg bg-accent/20 text-accent">
+                    <Compass size={20} />
                   </div>
-                  <div className="grid gap-2 text-xs">
-                    <div>
-                      <span className="font-bold text-fg-dim">Dramatic Want (Objective): </span>
-                      <span className="text-fg">{c.dramatic_want}</span>
-                    </div>
-                    <div>
-                      <span className="font-bold text-fg-dim">Internal Need (Psychology): </span>
-                      <span className="text-fg">{c.internal_need}</span>
-                    </div>
-                    <div>
-                      <span className="font-bold text-fg-dim">Fatal Flaw: </span>
-                      <span className="text-fg">{c.fatal_flaw}</span>
-                    </div>
-                    <div>
-                      <span className="font-bold text-fg-dim">Vocal Profile: </span>
-                      <span className="text-fg">{c.voice_profile}</span>
-                    </div>
-                    <div>
-                      <span className="font-bold text-fg-dim">Micro-Reaction Tell: </span>
-                      <span className="text-fg">{c.body_language_profile}</span>
-                    </div>
-                    <div className="mt-2 rounded bg-black/30 p-2.5 font-mono text-[11px] text-amber-300">
-                      <span className="font-bold text-fg-dim block mb-1">AI Consistency Tag:</span>
-                      {c.visual_signature}
-                    </div>
+                  <div>
+                    <h3 className="font-display text-sm font-bold text-fg flex items-center gap-2">
+                      Multi-Character Turnaround Model Sheets
+                      <span className="rounded bg-accent/20 px-2 py-0.5 text-[10px] font-semibold text-accent uppercase">
+                        Orthographic Visual Lock
+                      </span>
+                    </h3>
+                    <p className="text-xs text-fg-dim">
+                      Generate 4-view canonical rotation sheets (Front 0&deg;, 3/4 45&deg;, Profile 90&deg;, Back 180&deg;) to lock character facial and wardrobe identity across scenes.
+                    </p>
                   </div>
-                </GlassPanel>
-              ))}
+                </div>
+
+                <Button
+                  size="sm"
+                  disabled={batchGeneratingTurnarounds}
+                  loading={batchGeneratingTurnarounds}
+                  onClick={handleBatchTurnarounds}
+                  className="flex items-center gap-2 bg-accent text-white font-semibold shadow-sm"
+                >
+                  <Layers size={14} />
+                  {batchGeneratingTurnarounds ? "Generating All Cast Turnarounds..." : "Generate All Turnaround Sheets"}
+                </Button>
+              </GlassPanel>
+
+              {/* Character Dossier Cards */}
+              <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+                {pkg.treatment.characters.map((c) => {
+                  const t = turnarounds[c.id];
+                  const currentView = activeViewFilter[c.id] || "all";
+                  const isGenerating = !!generatingTurnarounds[c.id];
+
+                  return (
+                    <GlassPanel key={c.id} className="flex flex-col gap-4 p-5">
+                      <div className="flex items-center justify-between border-b border-edge pb-3">
+                        <div className="flex items-center gap-2">
+                          <h3 className="font-display text-base font-bold text-fg">{c.name}</h3>
+                          <span className="rounded bg-accent/20 px-2 py-0.5 text-xs font-semibold text-accent">
+                            {c.archetype}
+                          </span>
+                        </div>
+                        <Button
+                          variant={t ? "ghost" : "secondary"}
+                          size="sm"
+                          disabled={isGenerating || batchGeneratingTurnarounds}
+                          loading={isGenerating}
+                          onClick={() => handleGenerateTurnaround(c)}
+                          className="flex items-center gap-1.5 text-xs"
+                        >
+                          <Compass size={13} />
+                          {t ? "Regenerate Turnaround" : "Generate Turnaround"}
+                        </Button>
+                      </div>
+
+                      {/* Character Details */}
+                      <div className="grid gap-2 text-xs">
+                        <div>
+                          <span className="font-bold text-fg-dim">Dramatic Want (Objective): </span>
+                          <span className="text-fg">{c.dramatic_want}</span>
+                        </div>
+                        <div>
+                          <span className="font-bold text-fg-dim">Internal Need (Psychology): </span>
+                          <span className="text-fg">{c.internal_need}</span>
+                        </div>
+                        <div>
+                          <span className="font-bold text-fg-dim">Fatal Flaw: </span>
+                          <span className="text-fg">{c.fatal_flaw}</span>
+                        </div>
+                        <div>
+                          <span className="font-bold text-fg-dim">Vocal Profile: </span>
+                          <span className="text-fg">{c.voice_profile}</span>
+                        </div>
+                        <div>
+                          <span className="font-bold text-fg-dim">Micro-Reaction Tell: </span>
+                          <span className="text-fg">{c.body_language_profile}</span>
+                        </div>
+                        <div className="mt-1 rounded bg-black/30 p-2.5 font-mono text-[11px] text-amber-300">
+                          <span className="font-bold text-fg-dim block mb-1">AI Consistency Tag:</span>
+                          {c.visual_signature}
+                        </div>
+                      </div>
+
+                      {/* Turnaround Sheet Display */}
+                      {t && (
+                        <div className="mt-2 flex flex-col gap-3 rounded-lg border border-edge bg-black/40 p-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-edge/60 pb-2">
+                            <span className="text-[11px] font-bold uppercase tracking-wider text-accent flex items-center gap-1">
+                              <Compass size={13} /> 4-View Orthographic Model Sheet
+                            </span>
+
+                            {/* View Filter Switcher */}
+                            <div className="flex rounded border border-edge bg-glass p-0.5 text-[10px]">
+                              {[
+                                { key: "all", label: "All Views (4)" },
+                                { key: "front", label: "Front 0°" },
+                                { key: "three_quarter", label: "3/4 45°" },
+                                { key: "profile", label: "Profile 90°" },
+                                { key: "back", label: "Back 180°" },
+                              ].map((v) => (
+                                <button
+                                  key={v.key}
+                                  type="button"
+                                  onClick={() => setActiveViewFilter((prev) => ({ ...prev, [c.id]: v.key }))}
+                                  className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                                    currentView === v.key
+                                      ? "bg-accent text-white"
+                                      : "text-fg-dim hover:text-fg"
+                                  }`}
+                                >
+                                  {v.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          {/* Image Render */}
+                          <div className="relative overflow-hidden rounded bg-black/60 flex items-center justify-center min-h-[160px]">
+                            {currentView === "all" ? (
+                              <img
+                                src={t.full_sheet_url}
+                                alt={`${c.name} Turnaround Model Sheet`}
+                                className="w-full object-contain max-h-[220px]"
+                              />
+                            ) : t.views[currentView] ? (
+                              <img
+                                src={t.views[currentView].image_url}
+                                alt={`${c.name} ${currentView} view`}
+                                className="h-[220px] object-contain"
+                              />
+                            ) : (
+                              <span className="text-xs text-fg-dim">View crop unavailable</span>
+                            )}
+                          </div>
+
+                          {/* Palette & Tokens */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
+                            {/* Color Swatches */}
+                            <div className="flex items-center gap-1.5">
+                              <Palette size={12} className="text-fg-dim" />
+                              <span className="font-semibold text-fg-dim">Palette:</span>
+                              <div className="flex items-center gap-1">
+                                {t.color_palette_swatches.map((hex, sIdx) => (
+                                  <span
+                                    key={sIdx}
+                                    title={hex}
+                                    style={{ backgroundColor: hex }}
+                                    className="inline-block h-4 w-4 rounded-full border border-edge shadow-sm"
+                                  />
+                                ))}
+                              </div>
+                            </div>
+
+                            {/* Consistency Tokens */}
+                            <div className="flex items-center gap-1 flex-wrap">
+                              {t.consistency_tags.slice(0, 3).map((tag, tagIdx) => (
+                                <span
+                                  key={tagIdx}
+                                  className="rounded bg-edge/60 px-1.5 py-0.5 font-mono text-[9px] text-zinc-300"
+                                >
+                                  {tag}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </GlassPanel>
+                  );
+                })}
+              </div>
             </div>
           )}
 

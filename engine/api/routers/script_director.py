@@ -4,14 +4,19 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
+from pathlib import Path
 
 from engine.script_director import (
+    CharacterDossier,
+    CharacterTurnaroundPackage,
     DirectorAgent,
     DirectorialBrief,
     DirectorialNotes,
     InteractiveSessionState,
     MasterProductionAssetBundle,
+    MultiCharacterTurnaroundManifest,
     ProductionPackage,
     PromptDirectorAgent,
     RawCopyInput,
@@ -23,6 +28,7 @@ from engine.script_director import (
     TargetFormat,
     TechnicalConstraints,
     producer_session_manager,
+    turnaround_generator,
 )
 
 log = logging.getLogger("panelflow.api.script_director")
@@ -83,6 +89,22 @@ class AdvanceSessionRequest(BaseModel):
 
 class ReviseSessionRequest(BaseModel):
     revision_directives: str
+
+
+class CharacterTurnaroundRequest(BaseModel):
+    character: CharacterDossier
+    visual_style: str = "cinematic film aesthetic"
+    color_palette: str = "neutral studio lighting"
+    workflow_id: str = "zimage_turbo"
+    seed: Optional[int] = None
+
+
+class BatchCharacterTurnaroundRequest(BaseModel):
+    characters: List[CharacterDossier]
+    visual_style: str = "cinematic film aesthetic"
+    color_palette: str = "neutral studio lighting"
+    workflow_id: str = "zimage_turbo"
+    package_id: Optional[str] = None
 
 
 @router.post("/collaborate", response_model=ProductionPackage)
@@ -266,4 +288,71 @@ def revise_producer_session(session_id: str, req: ReviseSessionRequest) -> Inter
     except Exception as exc:
         log.exception("Failed to revise producer session: %s", exc)
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+# -----------------------------------------------------------------------------
+# Option 4: Multi-Character Turnaround Sheet Endpoints
+# -----------------------------------------------------------------------------
+@router.post("/characters/turnaround", response_model=CharacterTurnaroundPackage)
+def generate_character_turnaround(req: CharacterTurnaroundRequest) -> CharacterTurnaroundPackage:
+    """Generates an orthographic 4-view turnaround model sheet for a single character."""
+    try:
+        return turnaround_generator.generate_single_turnaround(
+            character=req.character,
+            visual_style=req.visual_style,
+            color_palette=req.color_palette,
+            workflow_id=req.workflow_id,
+            seed=req.seed,
+        )
+    except Exception as exc:
+        log.exception("Turnaround generation failed: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.post("/characters/batch-turnaround", response_model=MultiCharacterTurnaroundManifest)
+def generate_batch_character_turnarounds(req: BatchCharacterTurnaroundRequest) -> MultiCharacterTurnaroundManifest:
+    """Generates turnaround model sheets for an entire ensemble cast."""
+    try:
+        return turnaround_generator.generate_batch_turnarounds(
+            characters=req.characters,
+            visual_style=req.visual_style,
+            color_palette=req.color_palette,
+            workflow_id=req.workflow_id,
+            package_id=req.package_id,
+        )
+    except Exception as exc:
+        log.exception("Batch turnaround generation failed: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.get("/characters/{character_id}/turnaround", response_model=CharacterTurnaroundPackage)
+def get_character_turnaround(character_id: str) -> CharacterTurnaroundPackage:
+    """Retrieves saved turnaround package metadata for a character."""
+    pkg_path = turnaround_generator.storage_dir / character_id / f"{character_id}_package.json"
+    if not pkg_path.exists():
+        raise HTTPException(status_code=404, detail=f"Turnaround sheet for character '{character_id}' not found.")
+    try:
+        return CharacterTurnaroundPackage.model_validate_json(pkg_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        log.exception("Failed to read turnaround package: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.get("/characters/{character_id}/sheet")
+def get_character_sheet_image(character_id: str):
+    """Serves full 4-view model sheet image."""
+    sheet_path = turnaround_generator.storage_dir / character_id / f"{character_id}_full_turnaround.png"
+    if not sheet_path.exists():
+        raise HTTPException(status_code=404, detail=f"Model sheet image for character '{character_id}' not found.")
+    return FileResponse(str(sheet_path), media_type="image/png")
+
+
+@router.get("/characters/{character_id}/view/{view_name}")
+def get_character_view_image(character_id: str, view_name: str):
+    """Serves individual sliced orthographic view ('front', 'three_quarter', 'profile', 'back')."""
+    view_path = turnaround_generator.storage_dir / character_id / f"{character_id}_view_{view_name}.png"
+    if not view_path.exists():
+        raise HTTPException(status_code=404, detail=f"View '{view_name}' for character '{character_id}' not found.")
+    return FileResponse(str(view_path), media_type="image/png")
+
 
