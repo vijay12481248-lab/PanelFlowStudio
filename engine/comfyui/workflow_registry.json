@@ -1458,6 +1458,81 @@
     }
   },
   {
+    "id": "wan21_14b_i2v_fast",
+    "purpose": "image_to_video",
+    "filename": "wan21_14b_i2v_fast.api.json",
+    "sha256": "da443cfe95719b6d049ed09650b5e32946f93b1b3354352d93a408851d3b7961",
+    "requires_gpu": true,
+    "gpu_vram_mb": 14000,
+    "model_files": [
+      "wan2.1_i2v_480p_14B_fp8_scaled.safetensors",
+      "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+      "wan_2.1_vae.safetensors",
+      "CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors",
+      "lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16.safetensors"
+    ],
+    "required_nodes": [
+      "CLIPLoader",
+      "CLIPTextEncode",
+      "CLIPVisionEncode",
+      "CLIPVisionLoader",
+      "CreateVideo",
+      "KSampler",
+      "LoadImage",
+      "LoraLoaderModelOnly",
+      "ModelSamplingSD3",
+      "SaveVideo",
+      "UNETLoader",
+      "VAEDecode",
+      "VAELoader",
+      "WanImageToVideo"
+    ],
+    "patch_slots": {
+      "reference_image": {
+        "node_id": "6",
+        "input": "image",
+        "class_type": "LoadImage"
+      },
+      "prompt": {
+        "node_id": "8",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "negative_prompt": {
+        "node_id": "9",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "seed": {
+        "node_id": "11",
+        "input": "seed",
+        "class_type": "KSampler"
+      },
+      "filename_prefix": {
+        "node_id": "14",
+        "input": "filename_prefix",
+        "class_type": "SaveVideo"
+      },
+      "width": {
+        "node_id": "10",
+        "input": "width",
+        "class_type": "WanImageToVideo"
+      },
+      "height": {
+        "node_id": "10",
+        "input": "height",
+        "class_type": "WanImageToVideo"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 2048,
+      "multiple_of": 16
+    },
+    "notes": "Wan 2.1 I2V 480p + lightx2v 4-step cfg/step distill LoRA (both Apache-2.0): 4 steps, cfg 1, lcm, shift 5, 49 frames. For commercial game sprites."
+  },
+  {
     "id": "wan_animate_2",
     "purpose": "character_animation",
     "filename": "wan_animate_2.api.json",

@@ -122,3 +122,48 @@ def test_mcp_tool_registered():
     tool = registry.get_tool("panelflow_animate_image")
     assert tool is not None
     assert tool.input_schema["required"] == ["picture", "out_clip", "prompt", "seed"]
+
+
+def test_fast_wan_graph_is_registered_with_the_4_step_lora():
+    reg = json.loads((COMFY / "workflow_registry.json").read_text(encoding="utf-8"))
+    entry = next(e for e in reg if e["id"] == animate.WAN21_I2V_FAST_ID)
+    graph = json.loads((COMFY / "workflows" / entry["filename"]).read_text(encoding="utf-8"))
+    import hashlib
+    assert hashlib.sha256((COMFY / "workflows" / entry["filename"]).read_bytes()).hexdigest() == entry["sha256"]
+    lora = [n for n in graph.values() if n["class_type"] == "LoraLoaderModelOnly"]
+    assert lora and lora[0]["inputs"]["lora_name"] == "lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16.safetensors"
+    sampler = next(n for n in graph.values() if n["class_type"] == "KSampler")
+    assert sampler["inputs"]["steps"] == 4 and sampler["inputs"]["cfg"] == 1.0
+    assert "lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16.safetensors" in entry["model_files"]
+    assert {n["class_type"] for n in graph.values()} == set(entry["required_nodes"])
+
+
+def test_animate_image_accepts_the_fast_wan_graph(tmp_path, fake_comfy):
+    pic = tmp_path / "frog.png"
+    pic.write_bytes(b"png")
+    res = animate.animate_image(pic, tmp_path / "o.mp4", "p", seed=3, workflow_id=animate.WAN21_I2V_FAST_ID, client=FakeClient())
+    assert res["workflow"] == animate.WAN21_I2V_FAST_ID
+
+
+def test_route_passes_the_workflow_and_rejects_h3(tmp_path, monkeypatch):
+    from engine.api.routers import game_assets
+
+    pic = tmp_path / "f.png"
+    pic.write_bytes(b"png")
+    seen = {}
+    monkeypatch.setattr(animate, "animate_image", lambda *a, **k: seen.update(k) or {"workflow": k["workflow_id"]})
+    app = FastAPI()
+    app.include_router(game_assets.router)
+    c = TestClient(app)
+    body = {"picture": str(pic), "out_clip": str(tmp_path / "o.mp4"), "prompt": "p", "seed": 1}
+    assert c.post("/api/game-assets/animate-image", json=dict(body, workflow="wan21_14b_i2v_fast")).status_code == 200
+    assert seen["workflow_id"] == "wan21_14b_i2v_fast"
+    assert c.post("/api/game-assets/animate-image", json=dict(body, workflow="fastvideo_h3_i2v")).status_code == 422
+
+
+def test_mcp_tool_offers_the_workflow_choice():
+    import engine.mcp.tools  # noqa: F401
+    from engine.mcp.registry import registry
+
+    props = registry.get_tool("panelflow_animate_image").input_schema["properties"]
+    assert props["workflow"]["enum"] == ["wan21_14b_i2v_fast", "wan21_14b_i2v"]

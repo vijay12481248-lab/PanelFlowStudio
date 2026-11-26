@@ -26,12 +26,15 @@ LONG_JOB_S = 3600.0
             "seconds": {"type": "number", "description": "Clip length 1-8 s (default 3.6)"},
             "width": {"type": "integer", "description": "Frame width (default 832)"},
             "height": {"type": "integer", "description": "Frame height (default 480)"},
+            "workflow": {"type": "string", "enum": ["wan21_14b_i2v_fast", "wan21_14b_i2v"],
+                         "description": "wan21_14b_i2v_fast (default: + lightx2v 4-step LoRA, 49 frames) or wan21_14b_i2v (20 steps, 81 frames, ~30 min here)"},
         },
         "required": ["picture", "out_clip", "prompt", "seed"],
     },
     domain="game_assets",
 )
 async def panelflow_animate_image(picture: str, out_clip: str, prompt: str, seed: int, seconds: float = 3.6,
-                                  width: int = 832, height: int = 480) -> dict[str, Any]:
-    payload = {"picture": picture, "out_clip": out_clip, "prompt": prompt, "seed": seed, "seconds": seconds, "width": width, "height": height}
+                                  width: int = 832, height: int = 480, workflow: str = "wan21_14b_i2v_fast") -> dict[str, Any]:
+    payload = {"picture": picture, "out_clip": out_clip, "prompt": prompt, "seed": seed, "seconds": seconds, "width": width, "height": height,
+               "workflow": workflow}
     return await bridge.post("/api/game-assets/animate-image", payload, timeout_s=LONG_JOB_S)

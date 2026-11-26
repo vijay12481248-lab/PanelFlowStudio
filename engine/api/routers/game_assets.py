@@ -18,6 +18,7 @@ class AnimateImageRequest(BaseModel):
     seconds: float = Field(default=3.6)
     width: int = 832
     height: int = 480
+    workflow: str = "wan21_14b_i2v_fast"
 
 
 @router.post("/animate-image")
@@ -30,10 +31,12 @@ async def animate_image_endpoint(req: AnimateImageRequest) -> dict:
     picture = Path(req.picture)
     if not picture.is_file():
         raise HTTPException(status_code=422, detail=f"picture not found: {picture}")
+    if req.workflow not in animate_mod.GAME_VIDEO_IDS:
+        raise HTTPException(status_code=422, detail=f"workflow must be one of {', '.join(animate_mod.GAME_VIDEO_IDS)} (licence-clean for games)")
     if Path(req.out_clip).suffix.lower() != ".mp4":
         raise HTTPException(status_code=422, detail="out_clip must end in .mp4")
     try:
         return await asyncio.to_thread(animate_mod.animate_image, picture, Path(req.out_clip), req.prompt, seed=req.seed,
-                                       seconds=req.seconds, width=req.width, height=req.height)
+                                       seconds=req.seconds, width=req.width, height=req.height, workflow_id=req.workflow)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

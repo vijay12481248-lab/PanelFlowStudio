@@ -23,6 +23,8 @@ from engine.original.prompt import UNIVERSAL_VIDEO_NEGATIVE_PROMPT
 from engine.original.shotspec import ShotSpec
 
 WAN21_I2V_ID = "wan21_14b_i2v"
+WAN21_I2V_FAST_ID = "wan21_14b_i2v_fast"  # + lightx2v 4-step LoRA
+GAME_VIDEO_IDS = (WAN21_I2V_ID, WAN21_I2V_FAST_ID)  # Apache-2.0 graphs allowed for commercial game assets
 FAST_H3_ID = "fastvideo_h3_i2v"
 WAN_ANIMATE2_ID = "wan_animate_2"
 DEFAULT_WORKFLOW_ID = WAN21_I2V_ID
@@ -343,8 +345,8 @@ def animate_image(picture: Path, out_clip: Path, prompt: str, *, workflow_id: st
                   client: ComfyUIClient | None = None, timeout: float = 1800.0) -> dict:
     """Animate one picture (first frame) into `out_clip` with Wan 2.1 I2V - for game assets, outside any story.
     Only `wan21_14b_i2v` is accepted: its Apache-2.0 licence allows selling what it makes worldwide (MiniMax H3 excludes territories)."""
-    if workflow_id != WAN21_I2V_ID:
-        raise ValueError(f"animate_image only runs {WAN21_I2V_ID} (licence-clean for commercial games), got {workflow_id}")
+    if workflow_id not in GAME_VIDEO_IDS:
+        raise ValueError(f"animate_image only runs {', '.join(GAME_VIDEO_IDS)} (licence-clean for commercial games), got {workflow_id}")
     picture, out_clip = Path(picture), Path(out_clip)
     if not picture.is_file():
         raise FileNotFoundError(f"picture not found: {picture}")
