@@ -21,6 +21,7 @@ from engine.api.routers import projects, pages, panels, ocr, jobs, adapters, sys
 from engine.api.routers import chronoflow_library, chronoflow_timeline, history, backgrounds, packaging, autopilot, series, browser_bridge, anime, anime_review, original, youtube, motion_graphics, narration, chronoflow, creative, chronoflow_nle, chronoflow_stories, scene, anatomy, reels, motion_bank, chronoflow_motion, video_watermark, inspector, team, team_manager
 from engine.api.routers import audio_library, audio_studio, script_director
 from engine.api.routers import locations as locations_router
+from engine.api.routers import game_assets
 from starlette.staticfiles import StaticFiles
 from engine.chronoflow.pipeline import STUDIO_OUTPUT_DIR, COMFY_INPUT_DIR
 from engine.chronoflow.supervisor import JobSupervisor
@@ -158,6 +159,7 @@ def create_app(
     app.include_router(team.router)
     app.include_router(team_manager.router)
     app.include_router(script_director.router, prefix="/api/script-director", tags=["script-director"])
+    app.include_router(game_assets.router)
 
     @app.get("/chronoflow/ui")
     @app.get("/chronoflow")

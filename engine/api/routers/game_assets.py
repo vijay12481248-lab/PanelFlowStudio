@@ -1,0 +1,39 @@
+"""Game-asset helpers: animate one picture with Wan 2.1 (licence-clean for commercial games)."""
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+router = APIRouter(prefix="/api/game-assets", tags=["game-assets"])
+
+
+class AnimateImageRequest(BaseModel):
+    picture: str
+    out_clip: str
+    prompt: str
+    seed: int
+    seconds: float = Field(default=3.6)
+    width: int = 832
+    height: int = 480
+
+
+@router.post("/animate-image")
+async def animate_image_endpoint(req: AnimateImageRequest) -> dict:
+    """Animate `picture` (absolute path, first frame) into `out_clip` (absolute .mp4 path) with wan21_14b_i2v."""
+    from engine.original import animate as animate_mod
+
+    if not 1.0 <= req.seconds <= 8.0:
+        raise HTTPException(status_code=422, detail="seconds must be between 1 and 8")
+    picture = Path(req.picture)
+    if not picture.is_file():
+        raise HTTPException(status_code=422, detail=f"picture not found: {picture}")
+    if Path(req.out_clip).suffix.lower() != ".mp4":
+        raise HTTPException(status_code=422, detail="out_clip must end in .mp4")
+    try:
+        return await asyncio.to_thread(animate_mod.animate_image, picture, Path(req.out_clip), req.prompt, seed=req.seed,
+                                       seconds=req.seconds, width=req.width, height=req.height)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc

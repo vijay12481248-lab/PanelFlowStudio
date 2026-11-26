@@ -238,13 +238,7 @@ def animate_beats(story: OriginalStory, ws: Path, beat_ids: list[str] | None = N
         if any(_driver_for(i, driver) is None for i in ids):
             raise ValueError(f"no driving clip for some beats: {[i for i in ids if _driver_for(i, driver) is None]}")
     client = client or ComfyUIClient()
-    registry = ComfyWorkflowRegistry(client)
-    pre = registry.preflight(workflow_id)
-    if not pre["ready"]:
-        raise ComfyImageGenerationError(f"ComfyUI workflow preflight failed: missing nodes={pre['missing_nodes']}, missing models={pre['missing_models']}")
-    workflow, sha = registry.load(workflow_id)
-    slots = registry.metadata(workflow_id)["patch_slots"]
-    engine = ArtEngine(client, registry)
+    workflow, sha, slots, engine = _prepare(client, workflow_id)
     from engine.comfyui.service import _history_videos
 
     neg_prompt = negative_prompt if negative_prompt is not None else UNIVERSAL_VIDEO_NEGATIVE_PROMPT
@@ -331,3 +325,39 @@ def animate_beats(story: OriginalStory, ws: Path, beat_ids: list[str] | None = N
         "workflow_sha256": sha,
         "seconds_each": [log[b]["elapsed_s"] for b in done],
     }
+
+
+def _prepare(client: ComfyUIClient, workflow_id: str):
+    """Preflight and load a video workflow: returns (graph, sha256, patch_slots, ArtEngine)."""
+    registry = ComfyWorkflowRegistry(client)
+    pre = registry.preflight(workflow_id)
+    if not pre["ready"]:
+        raise ComfyImageGenerationError(f"ComfyUI workflow preflight failed: missing nodes={pre['missing_nodes']}, missing models={pre['missing_models']}")
+    workflow, sha = registry.load(workflow_id)
+    slots = registry.metadata(workflow_id)["patch_slots"]
+    return workflow, sha, slots, ArtEngine(client, registry)
+
+
+def animate_image(picture: Path, out_clip: Path, prompt: str, *, workflow_id: str = WAN21_I2V_ID, seconds: float = DEFAULT_SECONDS,
+                  width: int = DEFAULT_WIDTH, height: int = DEFAULT_HEIGHT, seed: int, negative_prompt: str | None = None,
+                  client: ComfyUIClient | None = None, timeout: float = 1800.0) -> dict:
+    """Animate one picture (first frame) into `out_clip` with Wan 2.1 I2V - for game assets, outside any story.
+    Only `wan21_14b_i2v` is accepted: its Apache-2.0 licence allows selling what it makes worldwide (MiniMax H3 excludes territories)."""
+    if workflow_id != WAN21_I2V_ID:
+        raise ValueError(f"animate_image only runs {WAN21_I2V_ID} (licence-clean for commercial games), got {workflow_id}")
+    picture, out_clip = Path(picture), Path(out_clip)
+    if not picture.is_file():
+        raise FileNotFoundError(f"picture not found: {picture}")
+    client = client or ComfyUIClient()
+    workflow, sha, slots, engine = _prepare(client, workflow_id)
+    from engine.comfyui.service import _history_videos
+
+    release_ollama()
+    started = time.monotonic()
+    patched = _patch_workflow(workflow, slots, prompt, negative_prompt if negative_prompt is not None else UNIVERSAL_VIDEO_NEGATIVE_PROMPT,
+                              width, height, seed, f"video/game_{out_clip.stem}", reference_image=client.upload_image(picture), duration=seconds)
+    raw, prompt_id, _ = engine.run(patched, timeout=timeout, collect=_history_videos)
+    out_clip.parent.mkdir(parents=True, exist_ok=True)
+    out_clip.write_bytes(raw)
+    return {"clip": str(out_clip), "seed": seed, "workflow": workflow_id, "workflow_sha256": sha, "prompt_id": prompt_id,
+            "elapsed_s": round(time.monotonic() - started, 1)}
