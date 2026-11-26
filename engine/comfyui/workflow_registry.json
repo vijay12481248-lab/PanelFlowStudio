@@ -1461,7 +1461,7 @@
     "id": "wan21_14b_i2v_fast",
     "purpose": "image_to_video",
     "filename": "wan21_14b_i2v_fast.api.json",
-    "sha256": "da443cfe95719b6d049ed09650b5e32946f93b1b3354352d93a408851d3b7961",
+    "sha256": "1fc84947393fc39261200b02036060c87485fb2dfc55726be0bfb7ddb94ea845",
     "requires_gpu": true,
     "gpu_vram_mb": 14000,
     "model_files": [
