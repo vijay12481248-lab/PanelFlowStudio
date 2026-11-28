@@ -24,9 +24,10 @@ from engine.original.shotspec import ShotSpec
 
 WAN21_I2V_ID = "wan21_14b_i2v"
 WAN21_I2V_FAST_ID = "wan21_14b_i2v_fast"  # + lightx2v 4-step LoRA
-GAME_VIDEO_IDS = (WAN21_I2V_ID, WAN21_I2V_FAST_ID)  # Apache-2.0 graphs allowed for commercial game assets
 FAST_H3_ID = "fastvideo_h3_i2v"
 WAN_ANIMATE2_ID = "wan_animate_2"
+# Apache-2.0 graphs allowed for commercial game assets (Wan2.2-Animate-14B upstream is Apache-2.0 as well)
+GAME_VIDEO_IDS = (WAN21_I2V_ID, WAN21_I2V_FAST_ID, WAN_ANIMATE2_ID)
 DEFAULT_WORKFLOW_ID = WAN21_I2V_ID
 STATIC_CAMERA = "nothing; it is a Static Shot, fixed on a tripod, with no zoom, no pan and no tilt"  # the default: a push-in is opt-in per panel (Panel.camera)
 DEFAULT_SECONDS = 3.6  # default duration in seconds; video.py ping-pongs clips to the narration
@@ -342,24 +343,37 @@ def _prepare(client: ComfyUIClient, workflow_id: str):
 
 def animate_image(picture: Path, out_clip: Path, prompt: str, *, workflow_id: str = WAN21_I2V_ID, seconds: float = DEFAULT_SECONDS,
                   width: int = DEFAULT_WIDTH, height: int = DEFAULT_HEIGHT, seed: int, negative_prompt: str | None = None,
-                  client: ComfyUIClient | None = None, timeout: float = 1800.0) -> dict:
-    """Animate one picture (first frame) into `out_clip` with Wan 2.1 I2V - for game assets, outside any story.
-    Only `wan21_14b_i2v` is accepted: its Apache-2.0 licence allows selling what it makes worldwide (MiniMax H3 excludes territories)."""
+                  client: ComfyUIClient | None = None, timeout: float = 1800.0, driver: Path | None = None,
+                  pose_prompt: str | None = None) -> dict:
+    """Animate one picture into `out_clip` for game assets, outside any story. Only Apache-2.0 graphs are accepted (GAME_VIDEO_IDS):
+    Wan 2.1 I2V (the picture is the first frame, `prompt` describes the motion) or Wan Animate 2 (motion transfer: the picture is the
+    character, `driver` is the clip whose motion is copied, `prompt` describes looks only and `pose_prompt` names the motion)."""
     if workflow_id not in GAME_VIDEO_IDS:
         raise ValueError(f"animate_image only runs {', '.join(GAME_VIDEO_IDS)} (licence-clean for commercial games), got {workflow_id}")
     picture, out_clip = Path(picture), Path(out_clip)
     if not picture.is_file():
         raise FileNotFoundError(f"picture not found: {picture}")
+    if workflow_id == WAN_ANIMATE2_ID:
+        if driver is None or not Path(driver).is_file():
+            raise ValueError(f"Wan Animate 2 needs a driving clip whose motion is copied onto the picture (driver={driver})")
+        if Path(driver).suffix.lower() not in DRIVER_SUFFIXES:
+            raise ValueError(f"driving clip must be one of {DRIVER_SUFFIXES}")
+        seconds = ANIMATE2_SECONDS
     client = client or ComfyUIClient()
+    driver_name = client.upload_video(Path(driver)) if workflow_id == WAN_ANIMATE2_ID else None
     workflow, sha, slots, engine = _prepare(client, workflow_id)
     from engine.comfyui.service import _history_videos
 
     release_ollama()
     started = time.monotonic()
     patched = _patch_workflow(workflow, slots, prompt, negative_prompt if negative_prompt is not None else UNIVERSAL_VIDEO_NEGATIVE_PROMPT,
-                              width, height, seed, f"video/game_{out_clip.stem}", reference_image=client.upload_image(picture), duration=seconds)
+                              width, height, seed, f"video/game_{out_clip.stem}", reference_image=client.upload_image(picture), duration=seconds,
+                              pose_image=driver_name, pose_prompt=pose_prompt if driver_name else None)
     raw, prompt_id, _ = engine.run(patched, timeout=timeout, collect=_history_videos)
     out_clip.parent.mkdir(parents=True, exist_ok=True)
     out_clip.write_bytes(raw)
-    return {"clip": str(out_clip), "seed": seed, "workflow": workflow_id, "workflow_sha256": sha, "prompt_id": prompt_id,
-            "elapsed_s": round(time.monotonic() - started, 1)}
+    out = {"clip": str(out_clip), "seed": seed, "workflow": workflow_id, "workflow_sha256": sha, "prompt_id": prompt_id,
+           "elapsed_s": round(time.monotonic() - started, 1)}
+    if driver_name:
+        out.update({"driver": str(driver), "pose_prompt": pose_prompt})
+    return out

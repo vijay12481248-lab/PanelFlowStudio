@@ -166,4 +166,64 @@ def test_mcp_tool_offers_the_workflow_choice():
     from engine.mcp.registry import registry
 
     props = registry.get_tool("panelflow_animate_image").input_schema["properties"]
-    assert props["workflow"]["enum"] == ["wan21_14b_i2v_fast", "wan21_14b_i2v"]
+    assert props["workflow"]["enum"] == ["wan21_14b_i2v_fast", "wan21_14b_i2v", "wan_animate_2"]
+    assert "driver" in props and "pose_prompt" in props
+
+
+# --- Wan Animate 2 motion transfer for game sprites (picture = character, driver = clip whose motion is copied) -------------------
+ENTRY_A2 = next(e for e in json.loads((COMFY / "workflow_registry.json").read_text(encoding="utf-8")) if e["id"] == animate.WAN_ANIMATE2_ID)
+GRAPH_A2 = json.loads((COMFY / "workflows" / ENTRY_A2["filename"]).read_text(encoding="utf-8"))
+
+
+class FakeVideoClient(FakeClient):
+    def __init__(self):
+        super().__init__()
+        self.videos = []
+
+    def upload_video(self, path):
+        self.videos.append(Path(path).name)
+        return "upv_" + Path(path).name
+
+
+def test_animate_image_runs_wan_animate2_with_a_driver(tmp_path, fake_comfy, monkeypatch):
+    pic = tmp_path / "hero.png"
+    pic.write_bytes(b"png")
+    drv = tmp_path / "walk.mp4"
+    drv.write_bytes(b"mp4")
+    client = FakeVideoClient()
+    monkeypatch.setattr(animate, "ComfyWorkflowRegistry", type("R", (), {
+        "__init__": lambda self, c: None, "preflight": lambda self, w: {"ready": True, "missing_nodes": [], "missing_models": []},
+        "load": lambda self, w: (GRAPH_A2, "a2_sha"), "metadata": lambda self, w: ENTRY_A2}))
+    res = animate.animate_image(pic, tmp_path / "o.mp4", "Character Description: a knight", seed=5, workflow_id=animate.WAN_ANIMATE2_ID,
+                                driver=drv, pose_prompt="a person walking in place", client=client)
+    assert res["workflow"] == animate.WAN_ANIMATE2_ID and res["driver"] == str(drv)
+    graph = fake_comfy[-1].graphs[-1]
+    slots = ENTRY_A2["patch_slots"]
+    assert graph[slots["pose_image"]["node_id"]]["inputs"][slots["pose_image"]["input"]] == "upv_walk.mp4"
+    assert graph[slots["pose_prompt"]["node_id"]]["inputs"][slots["pose_prompt"]["input"]] == "a person walking in place"
+    assert client.uploads == ["hero.png"] and client.videos == ["walk.mp4"]
+
+
+def test_animate_image_wan_animate2_needs_a_driver(tmp_path, fake_comfy):
+    pic = tmp_path / "hero.png"
+    pic.write_bytes(b"png")
+    with pytest.raises(ValueError, match="driving clip"):
+        animate.animate_image(pic, tmp_path / "o.mp4", "p", seed=1, workflow_id=animate.WAN_ANIMATE2_ID, client=FakeVideoClient())
+
+
+def test_route_passes_driver_for_wan_animate2(tmp_path, monkeypatch):
+    from engine.api.routers import game_assets
+
+    pic = tmp_path / "f.png"
+    pic.write_bytes(b"png")
+    drv = tmp_path / "walk.mp4"
+    drv.write_bytes(b"mp4")
+    seen = {}
+    monkeypatch.setattr(animate, "animate_image", lambda *a, **k: seen.update(k) or {"workflow": k["workflow_id"]})
+    app = FastAPI()
+    app.include_router(game_assets.router)
+    c = TestClient(app)
+    body = {"picture": str(pic), "out_clip": str(tmp_path / "o.mp4"), "prompt": "p", "seed": 1, "workflow": "wan_animate_2"}
+    assert c.post("/api/game-assets/animate-image", json=body).status_code == 422   # no driver
+    r = c.post("/api/game-assets/animate-image", json=dict(body, driver=str(drv), pose_prompt="a person walking"))
+    assert r.status_code == 200 and seen["driver"] == drv and seen["pose_prompt"] == "a person walking"
