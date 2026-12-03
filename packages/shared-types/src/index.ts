@@ -4,14 +4,16 @@ export type RightsStatus =
   | "CREATIVE_COMMONS"
   | "LICENSED"
   | "USER_OWNED"
-  | "EXPLICIT_PERMISSION";
+  | "EXPLICIT_PERMISSION"
+  | "COMMENTARY_REVIEW";
 
 export type SourceType =
   | "LOCAL_FOLDER"
   | "ZIP_ARCHIVE"
   | "AUTHORIZED_WEB"
   | "MANGA_SERIES"
-  | "VIDEO_FILE";
+  | "VIDEO_FILE"
+  | "CHRONOFLOW_AI";
 
 export type PipelineStage =
   | "NEW"
@@ -82,6 +84,7 @@ export interface Page {
   error_message: string | null;
   downloaded_at: string;
   image_url: string;
+  video_url?: string;
 }
 
 export type ReadingDirection = "ltr" | "rtl" | "vertical" | "auto" | "custom";
@@ -120,6 +123,7 @@ export interface Panel {
   manually_modified?: boolean;
   created_at: string;
   image_url: string;
+  video_url?: string;
 }
 
 export interface Job {
@@ -283,6 +287,7 @@ export interface TextRegion {
   speaker_confidence?: number | null;
   speaker_assignment_method?: SpeakerAssignmentMethod | string | null;
   image_url: string;
+  video_url?: string;
 }
 
 export interface CanonicalExportContract {
@@ -690,6 +695,149 @@ export interface MasterAudioTimeline {
   bgm_file_path?: string;
 }
 
+export interface NarrationReviewItem {
+  project_id: string;
+  project_title: string;
+  run_id: string;
+  reasons: string[];
+  line_ids: string[];
+  created: string;
+}
+
+export interface NarrationRunSummary {
+  run_id: string;
+  gate: string | null;
+  created: string;
+  steps: { step: string; status: string; seconds: number | null; model_calls: number | null }[];
+}
+
+export interface NarrationLineCheck {
+  rule: string;
+  passed: boolean;
+  severity: "block" | "warn";
+  reason: string;
+}
+
+export interface NarrationQaCheck {
+  rule: string;
+  passed: boolean;
+  severity: "block" | "warn";
+  reason: string;
+  repair: string; // what the reviewer can do about it
+}
+
+export interface NarrationQa {
+  passed: boolean;
+  checks: NarrationQaCheck[];
+  repairs: string[]; // the repairs the report suggests
+}
+
+export interface NarrationLine {
+  line_id: string;
+  panel_id: string;
+  text: string;
+  status: string;
+  kind: string;
+  speaker_id: string; // "narrator", or the id of the character who reads the line
+  speaker_name: string; // the display name of that speaker
+  checks: NarrationLineCheck[];
+  facts: string;
+  take: {
+    wer: number;
+    flagged: boolean;
+    stt_text: string;
+    voice_profile_id: string; // the cast profile that read the line
+    script_revision: number; // the script revision the words came from
+    direction_revision: number; // the direction revision the delivery came from
+    provider: string; // the TTS provider that produced the take
+  } | null;
+  outdated: boolean; // the take no longer matches the line: the text, the direction or the voice moved on
+  qa: NarrationQa | null; // the audio QA of the take, with the repairs it suggests
+}
+
+export interface NarrationOpenIssue {
+  kind: "line" | "voice" | "qa" | "outdated" | "music";
+  severity: "block" | "warn";
+  detail: string;
+  line_ids: string[];
+  character_ids: string[];
+}
+
+export interface NarrationReadiness {
+  ready: boolean;
+  issues: NarrationOpenIssue[];
+  lines_awaiting_review: string[];
+  characters_without_a_voice: string[];
+  failed_qa_lines: string[];
+  outdated_take_lines: string[];
+  music_tracks: number;
+}
+
+export interface NarrationStopPoint {
+  kind: "brief" | "voice" | "casting";
+  detail: string;
+  severity: "block" | "warn";
+  line_ids: string[];
+  character_ids: string[];
+  options: string[]; // what the owner can choose
+  resolution: string; // what the owner chose, once the stop point is settled
+}
+
+export interface NarrationRunDetail {
+  run: Record<string, unknown>;
+  lines: NarrationLine[];
+  beat_sheet: {
+    hook: string;
+    chapter_summary: string;
+    scenes: { scene_id: string; goal: string; first_panel_id: string; last_panel_id: string }[];
+  } | null;
+  casting: NarrationCast | null;
+  readiness: NarrationReadiness | null; // what is still open before the project renders
+  stop_points: NarrationStopPoint[]; // the decisions this run is waiting for
+  review: { run_id: string; project_id: string; series_key: string; run_dir: string; reasons: string[]; line_ids: string[]; status: "pending" | "approved" } | null;
+}
+
+export interface NarrationVoiceProfile {
+  id: string;
+  name: string;
+  voice: string;
+  gender: "female" | "male" | "neutral";
+  engine: string;
+}
+
+export interface NarrationCastAssignment {
+  character_id: string;
+  profile_id: string;
+  source: "assigned" | "recommended" | "narrator";
+}
+
+export interface NarrationCast {
+  series_key: string;
+  assignments: NarrationCastAssignment[];
+  uncast: string[];
+  recommendations: NarrationCastAssignment[];
+}
+
+export interface NarrationProjectCast {
+  series_key: string;
+  catalog: NarrationVoiceProfile[];
+  assigned: Record<string, string>;
+  cast: NarrationCastAssignment[];
+  recommendations: NarrationCastAssignment[];
+  uncast: string[];
+}
+
+export interface NarrationLineActionRequest {
+  action: "accept" | "edit" | "fallback" | "regenerate";
+  text?: string;
+  hint?: string;
+}
+
+export interface NarrationApproveResponse {
+  bible_version: number;
+  job_id: string | null;
+}
+
 export interface AudioTimelineResponse {
   warnings?: string[];
   id: string;
@@ -776,7 +924,9 @@ export type RenderStatus =
   | "VALIDATING"
   | "COMPLETE"
   | "FAILED"
-  | "CANCELLED";
+  | "CANCELLED"
+  /** A render the project has changed under since it was made. The engine sends it; it is history, not work. */
+  | "STALE";
 
 export interface YouTubeThumbnailResearch {
   aspect_ratio: "16:9" | "9:16" | "1:1";
@@ -1249,6 +1399,7 @@ export interface VisualLayer {
   source_page_id: string;
   source_panel_id?: string;
   image_url: string;
+  video_url?: string;
   page_sequence: number;
   crop: VisualLayerCrop;
   transform: VisualLayerTransform;

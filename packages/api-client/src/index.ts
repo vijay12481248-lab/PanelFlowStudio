@@ -66,6 +66,21 @@ import type {
   MotionPreviewResponse,
   MotionRenderRequest,
   MotionRenderResponse,
+  NarrationReviewItem,
+  NarrationRunSummary,
+  NarrationRunDetail,
+  NarrationLine,
+  NarrationLineActionRequest,
+  NarrationApproveResponse,
+  NarrationCast,
+  NarrationCastAssignment,
+  NarrationVoiceProfile,
+  NarrationProjectCast,
+  NarrationQa,
+  NarrationQaCheck,
+  NarrationReadiness,
+  NarrationOpenIssue,
+  NarrationStopPoint,
 } from "@panelflow/shared-types";
 
 export type {
@@ -97,6 +112,27 @@ export interface ComfyImageRequest {
   negative_prompt?: string;
   width?: number;
   height?: number;
+  seed?: number;
+  timeout_s?: number;
+}
+
+export interface ComfyInpaintRequest {
+  asset_id?: string;
+  image_data?: string;
+  mask_data: string;
+  prompt: string;
+  negative_prompt?: string;
+  seed?: number;
+  timeout_s?: number;
+}
+
+/** Edit a picture from a written instruction (MiniMax-H3-Image). */
+export interface ComfyEditRequest {
+  asset_id: string; // the picture to edit (pose transfer: the artwork whose characters and style are kept)
+  prompt?: string; // what the picture should become (pose transfer: optional note on who plays whom)
+  reference_asset_ids?: string[]; // other assets the instruction may refer to
+  pose_asset_id?: string; // pose and camera transfer: a project picture to take poses, camera angle and framing from
+  pose_image_data?: string; // pose and camera transfer: the pose picture uploaded as a data URL (stored as a project asset)
   seed?: number;
   timeout_s?: number;
 }
@@ -176,6 +212,307 @@ export interface CreateProjectParams {
 
 export class ApiRequestError extends Error {
   constructor(message: string, readonly status: number, readonly code?: string) { super(message); this.name = "ApiRequestError"; }
+}
+
+export interface AnimeChannelPreset {
+  id: string;
+  name: string;
+  voice: string;
+  voice_rate: number;
+  tone: string;
+  language: string;
+  target_video_sec: number;
+  music_path: string | null;
+  watermark_path: string | null;
+  extra_tags: string[];
+  description_footer: string;
+  burn_captions: boolean;
+}
+
+export interface AnimeQueueItem {
+  source: string;
+  title: string;
+  rights: { status: string; permission_notes?: string | null };
+  channel_id: string;
+}
+
+export interface OriginalEpisode {
+  number: number;
+  title: string;
+  summary: string;
+  publish_at: string | null;
+  status: string;
+  video: string | null;
+  pdf: string | null;
+  warnings: string[];
+  upload_status: string;
+  upload_error: string;
+  youtube_url: string | null;
+  youtube_privacy: string | null;
+}
+
+export interface YouTubeChannelProfile {
+  id: string;
+  name: string;
+  is_active: boolean;
+  connected: boolean;
+  configured: boolean;
+  created_at?: string;
+}
+
+export interface YouTubeAgentSettings {
+  enabled: boolean;
+  default_privacy: "private" | "unlisted" | "public";
+  publish_time?: string;
+  lead_time_min?: number;
+}
+
+export interface ToolLocation {
+  key: string;
+  label: string;
+  kind: "dir" | "file" | "url";
+  note: string;
+  value: string;
+  source: "saved" | "env" | "default";
+  default: string;
+  found: boolean;
+  restart: boolean;
+}
+
+export interface YouTubeStatus {
+  configured: boolean;
+  connected: boolean;
+  pending: boolean;
+  error: string | null;
+  active_channel_id?: string;
+  channels?: YouTubeChannelProfile[];
+  agent_settings?: YouTubeAgentSettings;
+  masked_client_id?: string;
+}
+
+export interface OriginalStorySummary {
+  slug: string;
+  title: string;
+  genre: string;
+  panels: number;
+  has_video: boolean;
+  video: string | null;
+  updated_at: number;
+}
+
+export interface ChronoFlowJobSummary {
+  id: string;
+  status: string;
+  prompt?: string;
+  chunks?: string[];
+  master_video?: string | null;
+  created_at?: number;
+}
+
+// ---- Scene Director: pictures waiting for the owner's review, the two-judge analysis and the owner's feedback (docs/SCENE_DIRECTOR.md) ----
+export type SceneItemStatus = "agreed" | "resolved" | "disputed" | "single" | "unjudged";
+
+export interface SceneJudgeItem {
+  key: string; // "camera" | "people" | "action:<i>"
+  status: SceneItemStatus;
+  value: string | null;
+  confidence: number;
+  answers: Record<string, { round1: string | null; round2: string | null; evidence: string }>;
+  suspect_flips: string[];
+}
+
+export interface SceneCrossCheck {
+  judges: string[];
+  items: SceneJudgeItem[];
+  single_judge: boolean;
+  seconds: number;
+}
+
+export interface SceneAnalysis {
+  id: string;
+  crosscheck: SceneCrossCheck | Record<string, never>;
+  judges: string[];
+  single_judge: boolean;
+  seconds: number;
+  error: string | null;
+  created_at: string | null;
+}
+
+export interface SceneFeedback {
+  liked: number;
+  agrees_with_ai: boolean;
+  good_tags: string[];
+  wrong_tags: string[];
+  item_verdicts?: Record<string, string>;
+  note: string;
+  created_at: string | null;
+}
+
+export type ScenePlanData = Record<string, any>;
+
+export interface SceneRun {
+  id: string;
+  project_id: string;
+  job_id: string | null;
+  brief: string;
+  scene_type: string;
+  plan: ScenePlanData;
+  image_path: string;
+  status: string;
+  system_review: { unmet?: string[]; unverified?: boolean; review?: unknown };
+  attempts: number;
+  seconds: number;
+  review_state: "pending" | "reviewed" | "dismissed";
+  created_at: string | null;
+  analysis?: SceneAnalysis | null;
+  feedback?: SceneFeedback | null;
+}
+
+export interface SceneRunList {
+  items: SceneRun[];
+  total_unreviewed: number;
+}
+
+export interface SceneProposal {
+  plan: ScenePlanData;
+  summary: string;
+  questions: { field: string; text: string; default: string }[];
+}
+
+export interface SceneFeedbackInput {
+  liked: number;
+  agrees_with_ai: boolean;
+  good_tags: string[];
+  wrong_tags: string[];
+  item_verdicts?: Record<string, string>; // the owner's own answer for items the judges disputed
+  note: string;
+}
+
+export interface OriginalSeries {
+  id: string;
+  name: string;
+  genre: string;
+  channel_id: string;
+  bible: { premise: { title: string; logline: string }; characters: { name: string; role: string }[] };
+  episodes: OriginalEpisode[];
+}
+
+export interface OriginalPanelInpaintRequest {
+  mask_png_base64?: string;
+  mask?: string;
+  prompt?: string;
+  negative_prompt?: string;
+  seed?: number;
+  episode?: string;
+}
+
+export interface OriginalPanelInpaintResponse {
+  panel_id: string;
+  candidate_file: string;
+  candidate_n: number;
+  seed: number;
+  sha256: string;
+  image?: string;
+  candidate?: Record<string, any>;
+  selected?: number;
+  prompt?: string;
+  iterations?: Array<Record<string, any>>;
+}
+
+export interface CandidateIteration {
+  n: number;
+  file: string;
+  sha256?: string;
+  kind?: "generate" | "repair" | "inpaint" | "imported" | "scale_2x" | string;
+  seed?: number;
+  score?: number | null;
+  match_score?: number | null;
+  prompt?: string;
+  negative?: string;
+  mask?: string;
+  bbox?: number[];
+  parent?: number | null;
+  created_at?: string;
+}
+
+export interface StoryboardBeatCard {
+  panel_id: string;
+  order: number;
+  shot: string;
+  angle: string;
+  action: string;
+  caption: string;
+  status: "accept" | "accept_low" | "needs_review" | "repaired" | "unverified" | string;
+  score: number | null;
+  audio_duration: number;
+  image_url: string;
+  candidate_count: number;
+  selected_candidate: number;
+  iterations: CandidateIteration[];
+  defects?: string[];
+  reasons?: string[];
+}
+
+export interface StoryboardWorkbenchData {
+  slug: string;
+  episode?: string;
+  title: string;
+  genre: string;
+  total_panels: number;
+  beats: StoryboardBeatCard[];
+}
+
+export interface OriginalPanelApproveRequest {
+  episode?: string;
+  reason?: string;
+}
+
+export interface OriginalPanelApproveResponse {
+  panel_id: string;
+  status: string;
+  message: string;
+}
+
+export interface OriginalPanelRerollRequest {
+  episode?: string;
+  seed?: number;
+  prompt?: string;
+}
+
+export interface OriginalPanelRerollResponse {
+  panel_id: string;
+  status: string;
+  seed: number;
+  candidate_file: string;
+  candidate_n: number;
+  iterations: CandidateIteration[];
+}
+
+export interface OriginalPanelScaleRequest {
+  episode?: string;
+  sigma?: number;
+  steps?: number;
+}
+
+export interface OriginalPanelScaleResponse {
+  panel_id: string;
+  status: string;
+  width: number;
+  height: number;
+  scale_info: Record<string, any>;
+}
+
+export interface OriginalStoryScaleRequest {
+  episode?: string;
+  sigma?: number;
+  steps?: number;
+}
+
+export interface OriginalStoryScaleResponse {
+  slug: string;
+  episode?: string;
+  scaled_panels: number;
+  results: OriginalPanelScaleResponse[];
 }
 
 export class PanelFlowApiClient {
@@ -506,6 +843,10 @@ export class PanelFlowApiClient {
     return this.resourceUrl(`/api/projects/${projectId}/pages/${pageId}/file`);
   }
 
+  getProjectCoverUrl(projectId: string): string {
+    return this.resourceUrl(`/api/projects/${projectId}/cover`);
+  }
+
   getNormalizedPageImageUrl(projectId: string, pageId: string): string {
     return this.resourceUrl(`/api/projects/${projectId}/pages/${pageId}/normalized-file`);
   }
@@ -650,7 +991,13 @@ export class PanelFlowApiClient {
   }
 
   getPanelImageUrl(projectId: string, panelId: string): string {
-    return this.resourceUrl(`/api/projects/${projectId}/panels/${panelId}/file`);
+    return this.resourceUrl(`/api/projects/${encodeURIComponent(projectId)}/panels/${encodeURIComponent(panelId)}/file`);
+  }
+
+  getNarrationTakeAudioUrl(projectId: string, runId: string, lineId: string): string {
+    return this.resourceUrl(
+      `/api/narration/runs/${encodeURIComponent(projectId)}/${encodeURIComponent(runId)}/takes/${encodeURIComponent(lineId)}/audio`
+    );
   }
 
   async getContentCleanupRules(projectId: string): Promise<{ enabled: boolean; labels: string[] }> {
@@ -800,7 +1147,7 @@ export class PanelFlowApiClient {
 
   async extractOCR(
     projectId: string,
-    engineId: string = "mock_ocr",
+    engineId?: string,
     language: string = "en"
   ): Promise<{ job_id: string; message: string }> {
     return this.request<{ job_id: string; message: string }>(
@@ -953,7 +1300,7 @@ export class PanelFlowApiClient {
   async ocrSingleRegion(
     projectId: string,
     regionId: string,
-    engineId: string = "mock_ocr",
+    engineId?: string,
     language: string = "en"
   ): Promise<TextRegion> {
     return this.request<TextRegion>(`/api/projects/${projectId}/text-regions/${regionId}/ocr`, {
@@ -1280,6 +1627,86 @@ export class PanelFlowApiClient {
   // ---------------------------------------------------------------------------
   // Audio Director (Milestone 6 & 8)
   // ---------------------------------------------------------------------------
+  async listNarrationReview(): Promise<NarrationReviewItem[]> {
+    return this.request<NarrationReviewItem[]>("/api/narration/review");
+  }
+
+  async listNarrationRuns(projectId: string): Promise<NarrationRunSummary[]> {
+    return this.request<NarrationRunSummary[]>(`/api/narration/runs/${encodeURIComponent(projectId)}`);
+  }
+
+  async getNarrationRun(projectId: string, runId: string): Promise<NarrationRunDetail> {
+    return this.request<NarrationRunDetail>(
+      `/api/narration/runs/${encodeURIComponent(projectId)}/${encodeURIComponent(runId)}`
+    );
+  }
+
+  async narrationLineAction(
+    projectId: string,
+    runId: string,
+    lineId: string,
+    body: NarrationLineActionRequest
+  ): Promise<NarrationLine | { job_id: string }> {
+    return this.request<NarrationLine | { job_id: string }>(
+      `/api/narration/runs/${encodeURIComponent(projectId)}/${encodeURIComponent(runId)}/lines/${encodeURIComponent(lineId)}`,
+      { method: "POST", body: JSON.stringify(body) }
+    );
+  }
+
+  async getNarrationCast(projectId: string): Promise<NarrationProjectCast> {
+    return this.request<NarrationProjectCast>(
+      `/api/narration/projects/${encodeURIComponent(projectId)}/cast`
+    );
+  }
+
+  async setNarrationCast(
+    projectId: string,
+    characterId: string,
+    profileId: string
+  ): Promise<{ series_key: string; assigned: Record<string, string> }> {
+    return this.request<{ series_key: string; assigned: Record<string, string> }>(
+      `/api/narration/projects/${encodeURIComponent(projectId)}/cast`,
+      { method: "POST", body: JSON.stringify({ character_id: characterId, profile_id: profileId }) }
+    );
+  }
+
+  async acceptNarrationCast(
+    projectId: string
+  ): Promise<{ series_key: string; assigned: Record<string, string> }> {
+    return this.request<{ series_key: string; assigned: Record<string, string> }>(
+      `/api/narration/projects/${encodeURIComponent(projectId)}/cast/accept`,
+      { method: "POST" }
+    );
+  }
+
+  async listNarrationStopPoints(
+    projectId: string,
+    runId: string
+  ): Promise<{ stop_points: NarrationStopPoint[] }> {
+    return this.request<{ stop_points: NarrationStopPoint[] }>(
+      `/api/narration/runs/${encodeURIComponent(projectId)}/${encodeURIComponent(runId)}/stop-points`
+    );
+  }
+
+  async answerNarrationStopPoint(
+    projectId: string,
+    runId: string,
+    kind: string,
+    choice: string
+  ): Promise<{ stop_points: NarrationStopPoint[] }> {
+    return this.request<{ stop_points: NarrationStopPoint[] }>(
+      `/api/narration/runs/${encodeURIComponent(projectId)}/${encodeURIComponent(runId)}/stop-points`,
+      { method: "POST", body: JSON.stringify({ kind, choice }) }
+    );
+  }
+
+  async approveNarrationRun(projectId: string, runId: string): Promise<NarrationApproveResponse> {
+    return this.request<NarrationApproveResponse>(
+      `/api/narration/runs/${encodeURIComponent(projectId)}/${encodeURIComponent(runId)}/approve`,
+      { method: "POST" }
+    );
+  }
+
   async getAudioTimeline(projectId: string): Promise<AudioTimelineResponse> {
     return this.request<AudioTimelineResponse>(`/api/projects/${projectId}/audio/timeline`);
   }
@@ -1569,6 +1996,32 @@ export class PanelFlowApiClient {
     return { approved: true, message: "Motion timeline approved" };
   }
 
+
+  async previewShotVideo(
+    projectId: string,
+    panelId: string,
+    cameraDirection: string = "push_in",
+    customPrompt?: string,
+    engine: string = "fast_h3",
+    intensity: string = "balanced",
+    fx: string = "none"
+  ): Promise<{ video_url: string; duration_sec: number; engine: string }> {
+    return this.request<{ video_url: string; duration_sec: number; engine: string }>(
+      `/api/projects/${projectId}/motion/preview-shot`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          panel_id: panelId,
+          camera_direction: cameraDirection,
+          custom_prompt: customPrompt || "",
+          engine,
+          intensity,
+          fx,
+        }),
+      }
+    );
+  }
+
   async approveMotionTimeline(projectId: string): Promise<{ approved: boolean; message: string }> {
     return this.approveMotion(projectId);
   }
@@ -1599,6 +2052,8 @@ export class PanelFlowApiClient {
       minPanelDuration?: number;
       panelZoomMode?: "fit" | "motion" | "cover";
       narrationSpeed?: number;
+      videoEngine?: string;
+      motionFx?: string;
     } = {}
   ): Promise<RenderJob> {
     return this.request<RenderJob>(`/api/projects/${projectId}/render/jobs`, {
@@ -1614,6 +2069,8 @@ export class PanelFlowApiClient {
         min_panel_duration: options.minPanelDuration ?? 4.0,
         panel_zoom_mode: options.panelZoomMode || "fit",
         narration_speed: options.narrationSpeed ?? 1.0,
+        video_engine: options.videoEngine || "fast_h3",
+        motion_fx: options.motionFx || "none",
       }),
     });
   }
@@ -1727,6 +2184,26 @@ export class PanelFlowApiClient {
     return this.request<{ opened: boolean; path: string }>("/api/system/open-path", {
       method: "POST",
       body: JSON.stringify({ path, select_file: selectFile }),
+    });
+  }
+
+  async getDependenciesStatus(): Promise<{
+    comfyui: { running: boolean; installed: boolean; root: string | null; endpoint: string; can_launch: boolean };
+    ollama: { running: boolean; endpoint: string; model: string };
+    ffmpeg: { installed: boolean; version: string | null; path: string | null };
+  }> {
+    return this.request("/api/system/dependencies/status");
+  }
+
+  async launchComfyUI(waitSeconds: number = 0): Promise<{
+    status: string;
+    running: boolean;
+    message?: string;
+    endpoint?: string;
+    pid?: number;
+  }> {
+    return this.request(`/api/system/dependencies/launch_comfyui?wait_seconds=${waitSeconds}`, {
+      method: "POST",
     });
   }
 
@@ -1950,6 +2427,70 @@ export class PanelFlowApiClient {
     });
   }
 
+  async inpaintComfyImage(projectId: string, request: ComfyInpaintRequest): Promise<{ job_id: string; status: string; workflow_id: string }> {
+    return this.request<{ job_id: string; status: string; workflow_id: string }>(`/api/projects/${projectId}/comfyui/inpaint`, {
+      method: "POST",
+      body: JSON.stringify(request),
+    });
+  }
+
+  /** Edit a picture from a written instruction, with the MiniMax-H3-Image workflow. */
+  async editComfyImage(projectId: string, request: ComfyEditRequest): Promise<{ job_id: string; status: string; workflow_id: string; pose_asset_id?: string | null }> {
+    return this.request<{ job_id: string; status: string; workflow_id: string; pose_asset_id?: string | null }>(`/api/projects/${projectId}/comfyui/edit`, {
+      method: "POST",
+      body: JSON.stringify(request),
+    });
+  }
+
+  /** Keep a picture edited by hand in the image studio (colour grade, cut and/or Fusion effects, rendered there) as a new project asset. */
+  async saveGradedImage(projectId: string, request: { image_data: string; source_asset_id: string; grade?: unknown; cut?: unknown; fusion?: unknown }): Promise<GeneratedAsset> {
+    return this.request<GeneratedAsset>(`/api/projects/${projectId}/assets/graded`, {
+      method: "POST",
+      body: JSON.stringify(request),
+    });
+  }
+
+  // ChronoFlow art generation (Qwen Image 2.1 with character-locked ref2image)
+  async listChronoFlowCharacters(): Promise<{ characters: Array<{ id: string; name: string; role: string; image: string; description: string }> }> {
+    return this.request<{ characters: Array<{ id: string; name: string; role: string; image: string; description: string }> }>("/api/chronoflow/characters");
+  }
+
+  async generateChronoFlowImage(request: {
+    prompt: string;
+    negative_prompt?: string;
+    width?: number;
+    height?: number;
+    seed?: number;
+    refine?: boolean;
+    ref_images?: string[];
+    character_ids?: string[];
+  }): Promise<{
+    success: boolean;
+    filename: string;
+    url: string;
+    character_lock?: { ref_images: string[]; characters: Array<{ id: string; name: string; image: string }> };
+    refine?: { status: string; generations: number; repaired?: boolean };
+  }> {
+    return this.request<{
+      success: boolean;
+      filename: string;
+      url: string;
+      character_lock?: { ref_images: string[]; characters: Array<{ id: string; name: string; image: string }> };
+      refine?: { status: string; generations: number; repaired?: boolean };
+    }>("/api/chronoflow/generate_image", {
+      method: "POST",
+      body: JSON.stringify(request),
+    });
+  }
+
+  async uploadChronoFlowReferenceImage(bytes: ArrayBuffer, filename: string): Promise<{ success: boolean; filename: string; url: string }> {
+    return this.request<{ success: boolean; filename: string; url: string }>("/api/chronoflow/upload_image", {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream", "x-filename": filename },
+      body: bytes as unknown as string,
+    });
+  }
+
   async listGeneratedAssets(projectId: string): Promise<{ assets: GeneratedAsset[] }> {
     return this.request<{ assets: GeneratedAsset[] }>(`/api/projects/${projectId}/assets`);
   }
@@ -2023,6 +2564,18 @@ export class PanelFlowApiClient {
   async provisionVoices(): Promise<{ success: boolean; voice_directory: string; copied_count: number; total_profiles: number; profiles: any[] }> {
     return this.request<{ success: boolean; voice_directory: string; copied_count: number; total_profiles: number; profiles: any[] }>("/api/system/provision-voices", {
       method: "POST",
+    });
+  }
+
+  async getToolLocations(): Promise<{ items: ToolLocation[] }> {
+    return this.request<{ items: ToolLocation[] }>("/api/system/locations");
+  }
+
+  /** value null or "" resets that item to the environment variable / built-in default. */
+  async saveToolLocations(values: Record<string, string | null>): Promise<{ items: ToolLocation[] }> {
+    return this.request<{ items: ToolLocation[] }>("/api/system/locations", {
+      method: "PUT",
+      body: JSON.stringify({ values }),
     });
   }
 
@@ -2121,8 +2674,926 @@ export class PanelFlowApiClient {
       body: JSON.stringify(req),
     });
   }
+
+  // Anime review workflow
+  async listAnimeChannels(): Promise<AnimeChannelPreset[]> {
+    return this.request<AnimeChannelPreset[]>("/api/anime/review/channels");
+  }
+
+  async saveAnimeChannel(preset: Partial<AnimeChannelPreset> & { name: string }): Promise<AnimeChannelPreset> {
+    return this.request<AnimeChannelPreset>("/api/anime/review/channels", { method: "PUT", body: JSON.stringify(preset) });
+  }
+
+  async queueAnimeReviews(items: AnimeQueueItem[]): Promise<{ title: string; project_id: string; job_id: string }[]> {
+    return this.request("/api/anime/review/queue", { method: "POST", body: JSON.stringify(items) });
+  }
+
+  async listAnimeReviewJobs(): Promise<Job[]> {
+    return this.request<Job[]>("/api/anime/review/jobs");
+  }
+
+  // Original story studio
+  async listOriginalSeries(): Promise<OriginalSeries[]> {
+    return this.request<OriginalSeries[]>("/api/original/series");
+  }
+
+  async createOriginalSeries(req: { name: string; genre: string; idea?: string; channel_id?: string }): Promise<OriginalSeries> {
+    return this.request<OriginalSeries>("/api/original/series", { method: "POST", body: JSON.stringify(req) });
+  }
+
+  async queueOriginalEpisodes(seriesId: string, req: { count: number; start_date?: string; scenes?: number; refine?: boolean; animate?: boolean; preview?: boolean }): Promise<{ episode: number; job_id: string }[]> {
+    return this.request(`/api/original/series/${encodeURIComponent(seriesId)}/episodes`, { method: "POST", body: JSON.stringify(req) });
+  }
+
+  async listOriginalStories(): Promise<OriginalStorySummary[]> {
+    return this.request<OriginalStorySummary[]>("/api/original/stories");
+  }
+
+  async openOriginalStory(slug: string, target: "folder" | "video"): Promise<{ opened: boolean; path: string }> {
+    return this.request(`/api/original/story/${encodeURIComponent(slug)}/open`, { method: "POST", body: JSON.stringify({ target }) });
+  }
+
+  async listChronoFlowJobs(): Promise<ChronoFlowJobSummary[]> {
+    const res = await this.request<{ jobs: ChronoFlowJobSummary[] }>("/api/chronoflow/jobs");
+    return res.jobs ?? [];
+  }
+
+  async listOriginalJobs(): Promise<Job[]> {
+    return this.request<Job[]>("/api/original/jobs");
+  }
+
+  async listSceneRuns(opts: { unreviewed?: boolean; limit?: number; offset?: number } = {}): Promise<SceneRunList> {
+    const params = new URLSearchParams();
+    if (opts.unreviewed) params.set("unreviewed", "true");
+    if (opts.limit !== undefined) params.set("limit", String(opts.limit));
+    if (opts.offset !== undefined) params.set("offset", String(opts.offset));
+    const qs = params.toString() ? `?${params.toString()}` : "";
+    return this.request<SceneRunList>(`/api/original/scene/runs${qs}`);
+  }
+
+  async getSceneRun(runId: string): Promise<SceneRun> {
+    return this.request<SceneRun>(`/api/original/scene/runs/${encodeURIComponent(runId)}`);
+  }
+
+  sceneRunImageUrl(runId: string): string {
+    return this.resourceUrl(`/api/original/scene/runs/${encodeURIComponent(runId)}/image`); // an <img> cannot send the token header
+  }
+
+  async submitSceneFeedback(runId: string, body: SceneFeedbackInput): Promise<SceneRun> {
+    return this.request<SceneRun>(`/api/original/scene/runs/${encodeURIComponent(runId)}/feedback`, { method: "POST", body: JSON.stringify(body) });
+  }
+
+  async dismissSceneRun(runId: string): Promise<SceneRun> {
+    return this.request<SceneRun>(`/api/original/scene/runs/${encodeURIComponent(runId)}/dismiss`, { method: "POST" });
+  }
+
+  async sceneProposal(brief: string, sceneType?: string): Promise<SceneProposal> {
+    return this.request<SceneProposal>("/api/original/scene/propose", { method: "POST", body: JSON.stringify({ brief, ...(sceneType ? { scene_type: sceneType } : {}) }) });
+  }
+
+  async sceneCorrect(plan: ScenePlanData, corrections: Record<string, string>): Promise<{ plan: ScenePlanData; summary: string }> {
+    return this.request("/api/original/scene/correct", { method: "POST", body: JSON.stringify({ plan, corrections }) });
+  }
+
+  async sceneGenerate(projectId: string, plan: ScenePlanData, seed?: number): Promise<{ job_id: string; status: string }> {
+    return this.request("/api/original/scene/generate", { method: "POST", body: JSON.stringify({ project_id: projectId, plan, ...(seed !== undefined ? { seed } : {}) }) });
+  }
+
+  async sceneKnowledgeStats(): Promise<Record<string, unknown>> {
+    return this.request<Record<string, unknown>>("/api/original/scene/knowledge/stats");
+  }
+
+  getOriginalPanelImageUrl(slug: string, panelId: string, episode?: string, candidate?: number): string {
+    const params = new URLSearchParams();
+    if (episode) params.set("episode", episode);
+    if (candidate !== undefined) params.set("candidate", String(candidate));
+    const qs = params.toString() ? `?${params.toString()}` : "";
+    return `${this.baseUrl}/api/original/story/${encodeURIComponent(slug)}/panel/${encodeURIComponent(panelId)}/file${qs}`;
+  }
+
+  async getOriginalStoryWorkbench(slug: string, episode?: string): Promise<StoryboardWorkbenchData> {
+    const q = episode ? `?episode=${encodeURIComponent(episode)}` : "";
+    return this.request<StoryboardWorkbenchData>(`/api/original/story/${encodeURIComponent(slug)}/workbench${q}`);
+  }
+
+  async approveOriginalPanel(slug: string, panelId: string, req?: OriginalPanelApproveRequest): Promise<OriginalPanelApproveResponse> {
+    return this.request<OriginalPanelApproveResponse>(
+      `/api/original/story/${encodeURIComponent(slug)}/panel/${encodeURIComponent(panelId)}/approve`,
+      {
+        method: "POST",
+        body: JSON.stringify(req ?? {}),
+      },
+    );
+  }
+
+  async rerollOriginalPanel(slug: string, panelId: string, req?: OriginalPanelRerollRequest): Promise<OriginalPanelRerollResponse> {
+    return this.request<OriginalPanelRerollResponse>(
+      `/api/original/story/${encodeURIComponent(slug)}/panel/${encodeURIComponent(panelId)}/reroll`,
+      {
+        method: "POST",
+        body: JSON.stringify(req ?? {}),
+      },
+    );
+  }
+
+  async scaleOriginalPanel(slug: string, panelId: string, req?: OriginalPanelScaleRequest): Promise<OriginalPanelScaleResponse> {
+    return this.request<OriginalPanelScaleResponse>(
+      `/api/original/story/${encodeURIComponent(slug)}/panel/${encodeURIComponent(panelId)}/scale`,
+      {
+        method: "POST",
+        body: JSON.stringify(req ?? {}),
+      },
+    );
+  }
+
+  async scaleOriginalStory(slug: string, req?: OriginalStoryScaleRequest): Promise<OriginalStoryScaleResponse> {
+    return this.request<OriginalStoryScaleResponse>(
+      `/api/original/story/${encodeURIComponent(slug)}/scale`,
+      {
+        method: "POST",
+        body: JSON.stringify(req ?? {}),
+      },
+    );
+  }
+
+  async inpaintOriginalPanel(
+    storySlug: string,
+    panelId: string,
+    req: OriginalPanelInpaintRequest,
+  ): Promise<OriginalPanelInpaintResponse> {
+    return this.request<OriginalPanelInpaintResponse>(
+      `/api/original/story/${encodeURIComponent(storySlug)}/panel/${encodeURIComponent(panelId)}/inpaint`,
+      {
+        method: "POST",
+        body: JSON.stringify(req),
+      },
+    );
+  }
+
+  // YouTube connection and upload
+  async youtubeStatus(channelId?: string): Promise<YouTubeStatus> {
+    const q = channelId ? `?channel_id=${encodeURIComponent(channelId)}` : "";
+    return this.request<YouTubeStatus>(`/api/youtube/status${q}`);
+  }
+
+  async saveYoutubeClient(client_id: string, client_secret: string, channelId?: string): Promise<YouTubeStatus> {
+    return this.request<YouTubeStatus>("/api/youtube/client", {
+      method: "PUT",
+      body: JSON.stringify({ client_id, client_secret, channel_id: channelId }),
+    });
+  }
+
+  async uploadYoutubeClientFile(content: string | Record<string, any>, channelId?: string): Promise<YouTubeStatus> {
+    return this.request<YouTubeStatus>("/api/youtube/client/file", {
+      method: "POST",
+      body: JSON.stringify({ content, channel_id: channelId }),
+    });
+  }
+
+  async youtubeConnect(channelId?: string): Promise<{ auth_url: string }> {
+    const q = channelId ? `?channel_id=${encodeURIComponent(channelId)}` : "";
+    return this.request<{ auth_url: string }>(`/api/youtube/connect${q}`, { method: "POST" });
+  }
+
+  async youtubeDisconnect(channelId?: string): Promise<YouTubeStatus> {
+    return this.request<YouTubeStatus>("/api/youtube/disconnect", {
+      method: "POST",
+      body: JSON.stringify({ channel_id: channelId }),
+    });
+  }
+
+  async listYoutubeChannels(): Promise<{ channels: YouTubeChannelProfile[]; active_channel_id: string }> {
+    return this.request<{ channels: YouTubeChannelProfile[]; active_channel_id: string }>("/api/youtube/channels");
+  }
+
+  async createYoutubeChannel(name: string, channelId?: string): Promise<{ created: YouTubeChannelProfile; status: YouTubeStatus }> {
+    return this.request<{ created: YouTubeChannelProfile; status: YouTubeStatus }>("/api/youtube/channels", {
+      method: "POST",
+      body: JSON.stringify({ name, channel_id: channelId }),
+    });
+  }
+
+  async activateYoutubeChannel(channelId: string): Promise<YouTubeStatus> {
+    return this.request<YouTubeStatus>(`/api/youtube/channels/${encodeURIComponent(channelId)}/activate`, {
+      method: "POST",
+    });
+  }
+
+  async deleteYoutubeChannel(channelId: string): Promise<YouTubeStatus> {
+    return this.request<YouTubeStatus>(`/api/youtube/channels/${encodeURIComponent(channelId)}`, {
+      method: "DELETE",
+    });
+  }
+
+  async getYoutubeAgentSettings(): Promise<YouTubeAgentSettings> {
+    return this.request<YouTubeAgentSettings>("/api/youtube/agent-settings");
+  }
+
+  async updateYoutubeAgentSettings(settings: YouTubeAgentSettings): Promise<YouTubeAgentSettings> {
+    return this.request<YouTubeAgentSettings>("/api/youtube/agent-settings", {
+      method: "PUT",
+      body: JSON.stringify(settings),
+    });
+  }
+
+  async uploadOriginalEpisode(
+    seriesId: string,
+    episode: number,
+    req: { made_for_kids: boolean; privacy?: string; schedule?: boolean; confirm_public?: boolean },
+  ): Promise<{ status: string }> {
+    return this.request(`/api/original/series/${encodeURIComponent(seriesId)}/episodes/${episode}/upload`, {
+      method: "POST",
+      body: JSON.stringify(req),
+    });
+  }
+
+  // Audio Studio & Sound Library
+  async listAudioLibraryFiles(): Promise<AudioLibraryFileItem[]> {
+    return this.request<AudioLibraryFileItem[]>("/api/audio/studio/library/files");
+  }
+
+  async uploadAudioLibraryFile(file: File): Promise<AudioLibraryFileItem> {
+    const formData = new FormData();
+    formData.append("file", file);
+    return this.request<AudioLibraryFileItem>("/api/audio/studio/library/upload", {
+      method: "POST",
+      body: formData,
+    });
+  }
+
+  async searchAudioCatalog(query: string, track = "sfx", limit = 12): Promise<AudioCatalogSearchResult[]> {
+    return this.request<AudioCatalogSearchResult[]>("/api/audio/studio/search", {
+      method: "POST",
+      body: JSON.stringify({ query, track, limit }),
+    });
+  }
+
+  async getAudioStudioPlan(planId: string): Promise<AudioStudioPlanResponse> {
+    return this.request<AudioStudioPlanResponse>(`/api/audio/studio/plans/${encodeURIComponent(planId)}`);
+  }
+
+  async getAudioCueWaveform(planId: string, cueId: string, bins = 80): Promise<{ peaks: number[] }> {
+    return this.request<{ peaks: number[] }>(
+      `/api/audio/studio/plans/${encodeURIComponent(planId)}/cues/${encodeURIComponent(cueId)}/waveform?bins=${bins}`
+    );
+  }
+
+  async importAudioCueFile(planId: string, cueId: string, filePath: string, label = ""): Promise<AudioStudioPlanResponse> {
+    return this.request<AudioStudioPlanResponse>(
+      `/api/audio/studio/plans/${encodeURIComponent(planId)}/cues/${encodeURIComponent(cueId)}/import_file`,
+      {
+        method: "POST",
+        body: JSON.stringify({ file_path: filePath, label }),
+      }
+    );
+  }
+
+  async critiqueAudioStudioPlan(planId: string): Promise<AudioCritiqueReportResponse> {
+    return this.request<AudioCritiqueReportResponse>(
+      `/api/audio/studio/plans/${encodeURIComponent(planId)}/critique`,
+      { method: "POST" }
+    );
+  }
+
+  async applyAudioStudioRemediations(planId: string, remediationIds: string[]): Promise<{ plan: AudioStudioPlanResponse; applied_ids: string[] }> {
+    return this.request<{ plan: AudioStudioPlanResponse; applied_ids: string[] }>(
+      `/api/audio/studio/plans/${encodeURIComponent(planId)}/critique/apply`,
+      {
+        method: "POST",
+        body: JSON.stringify({ remediation_ids: remediationIds }),
+      }
+    );
+  }
+
+  async loopAudioCue(planId: string, cueId: string, crossfadeSec = 1.5): Promise<{ plan: AudioStudioPlanResponse; loop_path: string; duration_s: number }> {
+    return this.request<{ plan: AudioStudioPlanResponse; loop_path: string; duration_s: number }>(
+      `/api/audio/studio/plans/${encodeURIComponent(planId)}/cues/${encodeURIComponent(cueId)}/loop?crossfade_sec=${crossfadeSec}`,
+      { method: "POST" }
+    );
+  }
+
+  async isolateAudioCueStems(planId: string, cueId: string): Promise<{ stems: Record<string, string> }> {
+    return this.request<{ stems: Record<string, string> }>(
+      `/api/audio/studio/plans/${encodeURIComponent(planId)}/cues/${encodeURIComponent(cueId)}/stems`,
+      { method: "POST" }
+    );
+  }
+
+  async masterBroadcastPlan(
+    planId: string,
+    options?: { standard?: "youtube" | "ebu_r128" | "custom"; target_lufs?: number; mux?: boolean }
+  ): Promise<{ out_wav: string; out_video?: string | null; loudness: Record<string, any>; compliance: Record<string, any> }> {
+    return this.request<{ out_wav: string; out_video?: string | null; loudness: Record<string, any>; compliance: Record<string, any> }>(
+      `/api/audio/studio/plans/${encodeURIComponent(planId)}/master`,
+      {
+        method: "POST",
+        body: JSON.stringify(options || {}),
+      }
+    );
+  }
+
+  async exportDawPackage(
+    planId: string,
+    options?: { standard?: "youtube" | "ebu_r128" | "custom"; target_lufs?: number; make_zip?: boolean }
+  ): Promise<{ out_dir: string; zip_path?: string | null; manifest: Record<string, any>; files: string[] }> {
+    return this.request<{ out_dir: string; zip_path?: string | null; manifest: Record<string, any>; files: string[] }>(
+      `/api/audio/studio/plans/${encodeURIComponent(planId)}/export_daw`,
+      {
+        method: "POST",
+        body: JSON.stringify(options || {}),
+      }
+    );
+  }
+
+  async autoFoleySoundPlan(
+    planId: string,
+    scenes: Array<Record<string, any>>,
+    autoSource = true
+  ): Promise<{ success: boolean; plan_id: string; cue_count: number; note: string; plan: AudioStudioPlanResponse }> {
+    return this.request<{ success: boolean; plan_id: string; cue_count: number; note: string; plan: AudioStudioPlanResponse }>(
+      `/api/audio/studio/plans/${encodeURIComponent(planId)}/auto_foley`,
+      {
+        method: "POST",
+        body: JSON.stringify({ scenes, auto_source: autoSource }),
+      }
+    );
+  }
+
+  async assembleChronoFlowStoryboard(request: ChronoFlowStoryboardAssembleRequest): Promise<ChronoFlowStoryboardAssembleResponse> {
+    return this.request<ChronoFlowStoryboardAssembleResponse>("/api/chronoflow/storyboard/assemble", {
+      method: "POST",
+      body: JSON.stringify(request),
+    });
+  }
+
+  async checkChronoFlowAssemblyReadiness(scenes: Array<Record<string, any>>, approvedOnly = false): Promise<{ success: boolean; is_ready: boolean; problems: string[] }> {
+    return this.request<{ success: boolean; is_ready: boolean; problems: string[] }>("/api/chronoflow/storyboard/check_readiness", {
+      method: "POST",
+      body: JSON.stringify({ scenes, approved_only: approvedOnly }),
+    });
+  }
+
+  async invalidateDownstreamStoryboardCards(scenes: Array<Record<string, any>>, modifiedIndex: number): Promise<{ success: boolean; invalidated_indices: number[]; scenes: Array<Record<string, any>> }> {
+    return this.request<{ success: boolean; invalidated_indices: number[]; scenes: Array<Record<string, any>> }>("/api/chronoflow/storyboard/invalidate_downstream", {
+      method: "POST",
+      body: JSON.stringify({ scenes, modified_index: modifiedIndex }),
+    });
+  }
+
+  async generateCharacterModelSheet(characterId: string, seed?: number): Promise<{ success: boolean; character: any; model_sheet: string; views: Record<string, string>; has_embedding: boolean }> {
+    const url = `/api/chronoflow/characters/${encodeURIComponent(characterId)}/model_sheet${seed !== undefined ? `?seed=${seed}` : ""}`;
+    return this.request<{ success: boolean; character: any; model_sheet: string; views: Record<string, string>; has_embedding: boolean }>(url, {
+      method: "POST",
+    });
+  }
+
+  async verifyCharacterFace(queryImage: string, referenceImage: string, threshold = 0.72): Promise<FaceVerificationReportResponse> {
+    return this.request<FaceVerificationReportResponse>("/api/chronoflow/characters/verify_face", {
+      method: "POST",
+      body: JSON.stringify({ query_image: queryImage, reference_image: referenceImage, threshold }),
+    });
+  }
+
+  async pinCharacterReferences(scene: Record<string, any>, maxReferences = 4): Promise<{ success: boolean; references: string[] }> {
+    return this.request<{ success: boolean; references: string[] }>("/api/chronoflow/characters/pin_references", {
+      method: "POST",
+      body: JSON.stringify({ scene, max_references: maxReferences }),
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // YouTube Shorts & Reels 9:16 Auto-Cut Engine (Milestone 8)
+  // ---------------------------------------------------------------------------
+  async autocutReel(req: ReelAutoCutApiRequest): Promise<ReelAutoCutApiResponse> {
+    return this.request<ReelAutoCutApiResponse>("/api/reels/autocut", {
+      method: "POST",
+      body: JSON.stringify(req),
+    });
+  }
+
+  async previewReelReframing(req: PreviewReframingRequest): Promise<PreviewReframingResponse> {
+    return this.request<PreviewReframingResponse>("/api/reels/preview_reframing", {
+      method: "POST",
+      body: JSON.stringify(req),
+    });
+  }
+
+  async generateReelSubtitles(req: GenerateSubtitlesRequest): Promise<GenerateSubtitlesResponse> {
+    return this.request<GenerateSubtitlesResponse>("/api/reels/generate_subtitles", {
+      method: "POST",
+      body: JSON.stringify(req),
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Production Readiness & Preflight Health Auditor (Milestone 10)
+  // ---------------------------------------------------------------------------
+  async checkProductionReadiness(): Promise<ProductionReadinessReportResponse> {
+    return this.request<ProductionReadinessReportResponse>("/api/system/readiness");
+  }
+
+  // ---------------------------------------------------------------------------
+  // Motion Bank & Guide Model Subsystem
+  // ---------------------------------------------------------------------------
+  async getMotionBankStatus(): Promise<MotionBankStatusResponse> {
+    return this.request<MotionBankStatusResponse>("/api/motion_bank/status");
+  }
+
+  async ingestMotionSource(payload: {
+    source: string;
+    rights: MotionRights;
+    title?: string;
+  }): Promise<MotionIngestResponse> {
+    return this.request<MotionIngestResponse>("/api/motion_bank/ingest", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async segmentMotionVideo(payload: {
+    local_path: string;
+    min_duration_sec?: number;
+    scene_threshold?: number;
+  }): Promise<MotionSegmentResponse[]> {
+    return this.request<MotionSegmentResponse[]>("/api/motion_bank/segment", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async extractMotion(payload: {
+    video_path: string;
+    action_title: string;
+    action_tags?: string[];
+    action_summary?: string;
+    start_sec?: number;
+    end_sec?: number;
+    synthetic?: boolean;
+    rights?: MotionRights;
+  }): Promise<MotionRecordResponse> {
+    return this.request<MotionRecordResponse>("/api/motion_bank/extract", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async listMotions(params?: { tag?: string; limit?: number }): Promise<MotionRecordResponse[]> {
+    const q = new URLSearchParams();
+    if (params?.tag) q.set("tag", params.tag);
+    if (params?.limit) q.set("limit", String(params.limit));
+    const qs = q.toString() ? `?${q.toString()}` : "";
+    return this.request<MotionRecordResponse[]>(`/api/motion_bank/motions${qs}`);
+  }
+
+  async getMotion(motionId: string): Promise<MotionRecordResponse> {
+    return this.request<MotionRecordResponse>(`/api/motion_bank/motions/${encodeURIComponent(motionId)}`);
+  }
+
+  motionControlVideoUrl(motionId: string): string {
+    return this.resourceUrl(`/api/motion_bank/motions/${encodeURIComponent(motionId)}/control_video`);
+  }
+
+  motionThumbnailUrl(motionId: string): string {
+    return this.resourceUrl(`/api/motion_bank/motions/${encodeURIComponent(motionId)}/thumbnail`);
+  }
+
+  async updateMotion(
+    motionId: string,
+    patch: { action_title?: string; action_summary?: string; action_tags?: string[] },
+  ): Promise<MotionRecordResponse> {
+    return this.request<MotionRecordResponse>(`/api/motion_bank/motions/${encodeURIComponent(motionId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    });
+  }
+
+  async deleteMotion(motionId: string): Promise<{ deleted: string }> {
+    return this.request<{ deleted: string }>(`/api/motion_bank/motions/${encodeURIComponent(motionId)}`, { method: "DELETE" });
+  }
+
+  async searchMotions(q: string, limit?: number): Promise<MotionRecordResponse[]> {
+    const p = new URLSearchParams({ q });
+    if (limit) p.set("limit", String(limit));
+    return this.request<MotionRecordResponse[]>(`/api/motion_bank/search?${p.toString()}`);
+  }
+
+  async trainMotionGuide(payload?: { num_epochs?: number; batch_size?: number; include_synthetic?: boolean }): Promise<{
+    status: string;
+    epochs?: number;
+    final_loss?: number;
+    duration_sec?: number;
+    checkpoint?: string;
+  }> {
+    return this.request("/api/motion_bank/guide/train", {
+      method: "POST",
+      body: JSON.stringify(payload || {}),
+    });
+  }
+
+  async generateMotionChoreography(payload: {
+    prompt: string;
+    num_frames?: number;
+    fps?: number;
+    width?: number;
+    height?: number;
+    render_video?: boolean;
+  }): Promise<GenerateChoreographyResponse> {
+    return this.request<GenerateChoreographyResponse>("/api/motion_bank/guide/generate", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  // --- Visual Quality Inspector & Auto-Correction API ---
+
+  async inspectorHealth(): Promise<InspectorHealthResponse> {
+    return this.request<InspectorHealthResponse>("/api/inspector/health");
+  }
+
+  async inspectImage(
+    imagePath: string,
+    options?: { characterCount?: number; characterDescription?: string; prompt?: string; enableVlm?: boolean }
+  ): Promise<QualityDecision> {
+    return this.request<QualityDecision>("/api/inspector/image", {
+      method: "POST",
+      body: JSON.stringify({
+        image_path: imagePath,
+        character_count: options?.characterCount,
+        character_description: options?.characterDescription,
+        prompt: options?.prompt,
+        enable_vlm: options?.enableVlm ?? true,
+      }),
+    });
+  }
+
+  async inspectVideo(
+    videoPath: string,
+    options?: { sampleFps?: number; maxFrames?: number }
+  ): Promise<VideoQualityDecision> {
+    return this.request<VideoQualityDecision>("/api/inspector/video", {
+      method: "POST",
+      body: JSON.stringify({
+        video_path: videoPath,
+        sample_fps: options?.sampleFps ?? 2.0,
+        max_frames: options?.maxFrames ?? 120,
+      }),
+    });
+  }
+
+  async repairImage(
+    imagePath: string,
+    prompt?: string,
+    decision?: QualityDecision
+  ): Promise<ImageRepairResponse> {
+    return this.request<ImageRepairResponse>("/api/inspector/repair/image", {
+      method: "POST",
+      body: JSON.stringify({
+        image_path: imagePath,
+        prompt,
+        decision,
+      }),
+    });
+  }
+
+  async repairVideo(
+    videoPath: string,
+    decision?: VideoQualityDecision
+  ): Promise<VideoRepairResponse> {
+    return this.request<VideoRepairResponse>("/api/inspector/repair/video", {
+      method: "POST",
+      body: JSON.stringify({
+        video_path: videoPath,
+        decision,
+      }),
+    });
+  }
+}
+
+export interface MotionBankStatusResponse {
+  status: string;
+  storage_dir: string;
+  dwpose_ready: boolean;
+  dwpose_providers: string[];
+  motion_count: number;
+  synthetic_count: number;
+  manifest: Array<{ id: string; name: string; filename: string; size_bytes: number; url: string }>;
+}
+
+export interface MotionRights {
+  status: string;
+  license_type?: string;
+  license_url?: string;
+  holder?: string;
+  permission_notes?: string;
+}
+
+export interface MotionIngestResponse {
+  source_uri: string;
+  source_type: string;
+  local_path: string;
+  sha256: string;
+  title: string;
+  duration_sec: number;
+  width: number;
+  height: number;
+  fps: number;
+  has_audio: boolean;
+}
+
+export interface MotionSegmentResponse {
+  segment_id: string;
+  start_sec: number;
+  end_sec: number;
+  duration_sec: number;
+  fps: number;
+  frame_count: number;
+  score: number;
+}
+
+export interface MotionRecordResponse {
+  id: string;
+  source_uri: string;
+  action_title: string;
+  action_summary: string;
+  action_tags: string[];
+  duration_sec: number;
+  fps: number;
+  frame_count: number;
+  resolution: [number, number];
+  actor_track_id: number;
+  keypoints_path: string;
+  control_video_path: string;
+  preview_video_path?: string | null;
+  thumbnail_path?: string | null;
+  created_at: number;
+  metadata?: Record<string, any>;
+}
+
+export interface GenerateChoreographyResponse {
+  prompt: string;
+  frame_count: number;
+  fps: number;
+  duration_sec: number;
+  control_video_path?: string | null;
+  control_video_url?: string | null;
+  poses: Array<{
+    frame_index: number;
+    timestamp_sec: number;
+    body: Array<[number, number, number]>;
+    left_hand?: Array<[number, number, number]> | null;
+    right_hand?: Array<[number, number, number]> | null;
+    face?: Array<[number, number, number]> | null;
+    bbox?: [number, number, number, number] | null;
+  }>;
+}
+
+
+export interface CapabilityCheckResponse {
+  name: string;
+  category: "model" | "vision" | "audio" | "hardware" | "tool";
+  status: "ok" | "warning" | "error";
+  available: boolean;
+  details: string;
+  recommendation?: string | null;
+}
+
+export interface ProductionReadinessReportResponse {
+  ready: boolean;
+  all_ok: boolean;
+  summary: string;
+  recommendations: string[];
+  checks: Record<string, CapabilityCheckResponse>;
+}
+
+export interface ReelAutoCutApiRequest {
+  input_video_path: string;
+  output_path?: string;
+  hook_text?: string;
+  transcript?: string;
+  audio_path?: string;
+  shot_cuts?: number[];
+  burn_subtitles?: boolean;
+  target_duration?: number;
+  reframing_mode?: "shot_stable" | "smooth_pan" | "center";
+  title?: string;
+  tags?: string;
+}
+
+export interface ReelAutoCutApiResponse {
+  success: boolean;
+  output_video_path: string;
+  duration_sec: number;
+  aspect_ratio: string;
+  resolution: number[];
+  publish_meta_path: string;
+  subtitles_ass_path?: string;
+  crop_filter_expr: string;
+  message: string;
+}
+
+export interface PreviewReframingRequest {
+  video_path: string;
+  shot_cuts?: number[];
+  reframing_mode?: "shot_stable" | "smooth_pan" | "center";
+}
+
+export interface PreviewReframingResponse {
+  source_width: number;
+  source_height: number;
+  crop_width: number;
+  crop_height: number;
+  target_width: number;
+  target_height: number;
+  ffmpeg_filter: string;
+  crop_expression: string;
+  shot_crops: Array<{
+    shot_index: number;
+    start_t: number;
+    end_t: number;
+    crop_x: number;
+  }>;
+}
+
+export interface GenerateSubtitlesRequest {
+  transcript: string;
+  hook?: string;
+  audio_path?: string;
+  duration_sec?: number;
+}
+
+export interface GenerateSubtitlesResponse {
+  ass_content: string;
+  word_count: number;
+}
+
+export interface FaceVerificationReportResponse {
+  success: boolean;
+  matched: boolean;
+  similarity: number;
+  status: "match" | "plausible" | "drift" | "no_face_detected";
+  reference_detected: boolean;
+  generated_detected: boolean;
+  message: string;
+}
+
+
+export interface ChronoFlowStoryboardAssembleRequest {
+  scenes: Array<Record<string, any>>;
+  title?: string;
+  target_width?: number;
+  target_height?: number;
+  fps?: number;
+  approved_only?: boolean;
+  create_sound_plan?: boolean;
+}
+
+export interface ChronoFlowStoryboardAssembleResponse {
+  success: boolean;
+  master_video: string;
+  filename: string;
+  duration: number;
+  fps: number;
+  width: number;
+  height: number;
+  shot_count: number;
+  sound_plan_id: string | null;
+}
+
+
+export interface AudioLibraryFileItem {
+  name: string;
+  path: string;
+  size: number;
+}
+
+export interface AudioCatalogSearchResult {
+  id: string;
+  name: string;
+  type: string;
+  duration_sec: number;
+  file_url: string;
+  license: string;
+  source: string;
+}
+
+export interface AudioStudioPlanResponse {
+  id: string;
+  video_path: string;
+  fps: number;
+  duration: number;
+  tracks: any[];
+  cues: any[];
+  version: number;
+}
+
+export interface AudioRemediation {
+  id: string;
+  cue_id: string;
+  action: "hpf" | "lpf" | "ducking" | "pan" | "gain";
+  value: number;
+  reason: string;
+}
+
+export interface AudioCritiqueIssue {
+  id: string;
+  cue_id: string;
+  track: string;
+  rule: string;
+  severity: "error" | "warn" | "info";
+  message: string;
+  remediation?: AudioRemediation;
+}
+
+export interface AudioCritiqueReportResponse {
+  plan_id: string;
+  overall_quality_score: number;
+  spectral_balance: Record<string, { sub_ratio: number; mud_ratio: number; presence_ratio: number; harsh_ratio: number; air_ratio: number }>;
+  issues: AudioCritiqueIssue[];
+  remediations: AudioRemediation[];
 }
 
 export const api = new PanelFlowApiClient();
+
+export interface DefectRecord {
+  defect_id: string;
+  category: string;
+  bbox?: [number, number, number, number];
+  confidence: number;
+  severity: "minor" | "moderate" | "severe";
+  evidence: string;
+  recommended_action: "inpaint" | "redraw" | "manual";
+  tile: string;
+  details: Record<string, any>;
+}
+
+export interface TemporalDefectRecord {
+  defect_id: string;
+  category: string;
+  start_sec: number;
+  end_sec: number;
+  frame_indices: number[];
+  confidence: number;
+  severity: "minor" | "moderate" | "severe";
+  evidence: string;
+  recommended_action: "inpaint" | "redraw" | "manual";
+  details: Record<string, any>;
+}
+
+export interface QualityDecision {
+  overall_score: number;
+  status: "PASS" | "RETRY" | "MANUAL_REVIEW";
+  clean: boolean;
+  defects: DefectRecord[];
+  people_detected?: number;
+  faces_detected: number;
+  hands_detected?: number;
+  summary: string;
+  seconds: number;
+  timestamp: number;
+  metadata: Record<string, any>;
+}
+
+export interface VideoQualityDecision {
+  overall_score: number;
+  status: "PASS" | "RETRY" | "MANUAL_REVIEW";
+  clean: boolean;
+  defects: TemporalDefectRecord[];
+  duration_sec: number;
+  total_frames: number;
+  fps: number;
+  shots_detected: number;
+  summary: string;
+  seconds: number;
+  timestamp: number;
+  metadata: Record<string, any>;
+}
+
+export interface InspectorHealthResponse {
+  status: "ready" | "degraded";
+  models: Record<string, boolean>;
+  ollama_ready: boolean;
+  licensing: {
+    cv_models: string;
+    inpaint_checkpoint: string;
+    commercial_cleared: boolean;
+  };
+  vram_usage: string;
+}
+
+export interface ImageRepairResponse {
+  repaired_image_path: string;
+  original_image_path: string;
+  revalidated_decision: QualityDecision;
+  attempts: number;
+  actions_taken: string[];
+  success: boolean;
+}
+
+export interface VideoRepairResponse {
+  repaired_video_path: string;
+  revalidated_decision: VideoQualityDecision;
+  metadata: Record<string, any>;
+}
+
 
 

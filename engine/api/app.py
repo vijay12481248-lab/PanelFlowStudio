@@ -18,7 +18,12 @@ from engine.security.local_api import (
     insecure_local_api_enabled,
 )
 from engine.api.routers import projects, pages, panels, ocr, jobs, adapters, system, story, audio, motion, render, music, comfyui
-from engine.api.routers import history, backgrounds, packaging, autopilot, series, browser_bridge, anime, motion_graphics
+from engine.api.routers import chronoflow_library, chronoflow_timeline, history, backgrounds, packaging, autopilot, series, browser_bridge, anime, anime_review, original, youtube, motion_graphics, narration, chronoflow, creative, chronoflow_nle, chronoflow_stories, scene, anatomy, reels, motion_bank, chronoflow_motion, video_watermark, inspector
+from engine.api.routers import audio_library, audio_studio
+from engine.api.routers import locations as locations_router
+from starlette.staticfiles import StaticFiles
+from engine.chronoflow.pipeline import STUDIO_OUTPUT_DIR, COMFY_INPUT_DIR
+from engine.chronoflow.supervisor import JobSupervisor
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("panelflow.engine")
@@ -48,6 +53,21 @@ async def lifespan(app: FastAPI):
                 logger.exception("Periodic job lease recovery failed")
 
     recovery_task = asyncio.create_task(recover_leases_periodically())
+    chronoflow_sup = JobSupervisor()
+    chronoflow_sup.start_watchdog()
+
+    async def auto_start_comfyui():
+        try:
+            from engine.system.setup import comfyui_manager
+            if comfyui_manager.is_installed() and not comfyui_manager.is_running():
+                logger.info("Auto-launching ComfyUI for PanelFlow Studio on port %s...", comfyui_manager.DEFAULT_PORT)
+                res = comfyui_manager.start()
+                logger.info("ComfyUI auto-launch status: %s (PID %s)", res.get("status"), res.get("pid"))
+        except Exception:
+            logger.exception("Failed to auto-launch ComfyUI on startup")
+
+    comfy_task = asyncio.create_task(auto_start_comfyui())
+
     logger.info("PanelFlow Studio Engine started successfully.")
     try:
         yield
@@ -88,11 +108,13 @@ def create_app(
         allow_origins=sorted(origins),
         allow_credentials=False,
         allow_methods=["*"],
-        allow_headers=["Accept", "Content-Type", "X-PanelFlow-Control", "X-PanelFlow-Token"],
+        allow_origin_regex=r"^(https?://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?|tauri://localhost|https?://tauri\.localhost)$",
+        allow_headers=["*"],
     )
 
     # Include routers
     app.include_router(system.router)
+    app.include_router(locations_router.router)
     app.include_router(projects.router)
     app.include_router(history.router)
     app.include_router(backgrounds.router)
@@ -104,6 +126,8 @@ def create_app(
     app.include_router(adapters.router)
     app.include_router(audio.router)
     app.include_router(music.router)
+    app.include_router(audio_studio.router)
+    app.include_router(audio_library.router)
     app.include_router(motion.router)
     app.include_router(render.router)
     app.include_router(comfyui.router)
@@ -112,8 +136,38 @@ def create_app(
     app.include_router(autopilot.router)
     app.include_router(series.router)
     app.include_router(anime.router)
+    app.include_router(anime_review.router)
+    app.include_router(original.router)
+    app.include_router(youtube.router)
     app.include_router(browser_bridge.router)
     app.include_router(motion_graphics.router)
+    app.include_router(narration.router)
+    app.include_router(chronoflow.router)
+    app.include_router(chronoflow_nle.router)
+    app.include_router(chronoflow_library.router)
+    app.include_router(chronoflow_timeline.router)
+    app.include_router(chronoflow_stories.router)
+    app.include_router(chronoflow_motion.router)
+    app.include_router(creative.router)
+    app.include_router(scene.router)
+    app.include_router(anatomy.router)
+    app.include_router(reels.router)
+    app.include_router(motion_bank.router)
+    app.include_router(video_watermark.router)
+    app.include_router(inspector.router)
+
+    @app.get("/chronoflow/ui")
+    @app.get("/chronoflow")
+    def chronoflow_ui():
+        return chronoflow.get_chronoflow_ui()
+
+    STUDIO_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    app.mount("/chronoflow/static", StaticFiles(directory=str(chronoflow.CHRONOFLOW_STATIC_DIR)), name="chronoflow_static")
+    app.mount("/chronoflow/outputs", StaticFiles(directory=str(STUDIO_OUTPUT_DIR)), name="chronoflow_outputs")
+    app.mount("/outputs", StaticFiles(directory=str(STUDIO_OUTPUT_DIR)), name="outputs")
+    if COMFY_INPUT_DIR.exists():
+        app.mount("/chronoflow/inputs", StaticFiles(directory=str(COMFY_INPUT_DIR)), name="chronoflow_inputs")
+        app.mount("/inputs", StaticFiles(directory=str(COMFY_INPUT_DIR)), name="inputs")
 
     @app.exception_handler(Exception)
     async def global_exception_handler(request: Request, exc: Exception):

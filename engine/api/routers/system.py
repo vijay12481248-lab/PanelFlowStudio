@@ -31,6 +31,14 @@ def health_check():
     }
 
 
+@router.get("/readiness")
+def readiness_check():
+    """Run comprehensive production readiness and capability auditor."""
+    from engine.system.health import check_production_readiness
+    report = check_production_readiness()
+    return report.to_dict()
+
+
 @router.post("/restart", status_code=202)
 def restart_engine(request: Request, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     from engine.database.models import JobRecord, RenderJobRecord
@@ -296,7 +304,7 @@ def get_providers_status():
             ace_path = ace_api_url
             ace_details = "Real-time neural music generation server active on port 8001."
     except Exception:
-        ace_dir = Path(r"C:\Tools\ACE-Step-1.5")
+        ace_dir = Path(r"D:\Tools\ACE-Step-1.5")
         if ace_dir.exists():
             ace_status = "STOPPED"
             ace_version = "Installed (Service Offline, Procedural Synthesizer active)"
@@ -839,6 +847,56 @@ def api_get_ollama_pull_status():
     """
     from engine.system.setup import ollama_pull_manager
     return ollama_pull_manager.get_status()
+
+
+# ---------------------------------------------------------------------
+# Dependencies Management & Auto-Launch
+# ---------------------------------------------------------------------
+
+@router.get("/dependencies/status")
+def api_get_dependencies_status():
+    """
+    Returns live health, detection, and lifecycle status for all core local AI dependencies:
+    ComfyUI (:8188), Ollama (:11434), and FFmpeg.
+    """
+    import socket
+    from engine.system.setup import comfyui_manager, locate_and_configure_ffmpeg
+    from engine.llm.registry import llm_registry
+
+    comfy_stat = comfyui_manager.get_status()
+    prov = llm_registry.get_ollama_provider()
+    ffmpeg_stat = locate_and_configure_ffmpeg()
+
+    ollama_running = False
+    try:
+        with socket.create_connection(("127.0.0.1", 11434), timeout=0.3):
+            ollama_running = True
+    except (OSError, socket.error):
+        pass
+
+    return {
+        "comfyui": comfy_stat,
+        "ollama": {
+            "running": ollama_running,
+            "endpoint": prov.endpoint_url if prov else "http://127.0.0.1:11434",
+            "model": "qwen3.5:9b",
+        },
+        "ffmpeg": {
+            "installed": ffmpeg_stat.get("found", False),
+            "version": ffmpeg_stat.get("version"),
+            "path": ffmpeg_stat.get("ffmpeg_path"),
+        }
+    }
+
+
+@router.post("/dependencies/launch_comfyui")
+def api_launch_comfyui(wait_seconds: float = 15.0):
+    """
+    Spawns ComfyUI in the background if not currently running and waits for it to become ready.
+    """
+    from engine.system.setup import comfyui_manager
+    return comfyui_manager.ensure_running(timeout_s=wait_seconds)
+
 
 
 # =====================================================================

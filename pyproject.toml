@@ -13,6 +13,7 @@ dependencies = [
   "psutil",
   "pydantic",
   "pydantic-settings",
+  "pyyaml",
   "scipy",
   "soundfile",
   "sqlalchemy",
@@ -21,6 +22,7 @@ dependencies = [
   "kokoro>=0.8.4",
   "edge-tts",
   "faster-whisper",
+  "yt-dlp",
   "winrt-windows-media-ocr; sys_platform == 'win32'",
   "winrt-windows-graphics-imaging; sys_platform == 'win32'",
   "winrt-windows-storage; sys_platform == 'win32'",
@@ -45,9 +47,21 @@ media = [
 ui-automation = [
   "playwright",
 ]
+training = [
+    "sentencepiece>=0.2.2",
+]
 
 [tool.uv]
 package = false
+
+# RTX 50-series (Blackwell) needs a CUDA 12.8+ build; PyPI ships CPU-only torch on Windows.
+[tool.uv.sources]
+torch = { index = "pytorch-cu130" }
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

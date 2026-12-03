@@ -176,3 +176,45 @@ def test_resource_url_token_is_accepted_only_on_safe_resource_gets():
     assert response.headers["referrer-policy"] == "no-referrer"
 
     assert client.post(f"/api/test/file;pf-token={TOKEN}", headers={"Origin": APPROVED_ORIGIN}).status_code == 401
+
+
+def test_local_engine_and_iframe_origins_are_allowed():
+    from engine.api.app import create_app
+    app = create_app(engine_token=TOKEN, allow_insecure=False)
+    client = TestClient(app, base_url="http://127.0.0.1:8765")
+
+    for allowed_origin in [
+        "http://127.0.0.1:8765",
+        "http://localhost:8765",
+        "null",
+    ]:
+        resp = client.get(
+            "/api/system/health",
+            headers={"Origin": allowed_origin, "X-PanelFlow-Token": TOKEN},
+        )
+        assert resp.status_code == 200, f"Expected 200 for origin {allowed_origin}, got {resp.status_code}"
+
+
+
+def test_scene_review_pictures_accept_the_resource_token():
+    """The Scene page shows each picture with an <img>, which cannot send a header: /api/original/scene/runs/<id>/image must take the path token.
+    The real handler answers (404 or an error: this test database has no runs); what matters is that security lets the request through."""
+    app = create_app(engine_token=TOKEN, allowed_origins={APPROVED_ORIGIN}, allow_insecure=False)
+    client = TestClient(app, base_url="http://127.0.0.1:8765", raise_server_exceptions=False)
+    headers = {"Origin": APPROVED_ORIGIN}
+    assert client.get(f"/api/original/scene/runs/abc/image;pf-token={TOKEN}", headers=headers).status_code != 401  # past security
+    assert client.get("/api/original/scene/runs/abc/image", headers=headers).status_code == 401  # no token, no picture
+    assert client.get("/api/original/scene/runs/abc/image;pf-token=wrong", headers=headers).status_code == 401
+
+
+def test_motion_bank_media_accepts_the_resource_token():
+    app = create_app(engine_token=TOKEN, allowed_origins={APPROVED_ORIGIN}, allow_insecure=False)
+    client = TestClient(app, base_url="http://127.0.0.1:8765")
+    headers = {"Origin": APPROVED_ORIGIN}
+    for path in ("/api/motion_bank/motions/mot_x/control_video", "/api/motion_bank/motions/mot_x/thumbnail",
+                 "/api/motion_bank/generated/gen_ab12_control.mp4"):
+        assert client.get(f"{path};pf-token={TOKEN}", headers=headers).status_code != 401  # past security (404: no such motion)
+        assert client.get(f"{path};pf-token=wrong", headers=headers).status_code == 401
+    # data endpoints are not reachable through a path token (the marker is only stripped on media paths)
+    assert client.get(f"/api/motion_bank/status;pf-token={TOKEN}", headers=headers).status_code == 404
+    assert client.get("/api/motion_bank/status", headers=headers).status_code == 401

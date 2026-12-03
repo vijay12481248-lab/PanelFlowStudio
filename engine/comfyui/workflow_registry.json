@@ -1,36 +1,2024 @@
 [
   {
-    "id": "manga_image_generation",
-    "purpose": "text_to_image",
-    "filename": "manga_image_generation.api.json",
-    "sha256": "6c87dbc3cde2b4b2fe9cbf0985eab18f17f2dc277f6876d6d814188de557d9b4",
+    "id": "anime_sdxl",
+    "purpose": "sdxl_conditioning",
+    "filename": "anime_sdxl.api.json",
+    "sha256": "68f55a4e068c11590924b0c45bf4ee255aefbefb8f7b1aa9abbc3a29fb0f0af4",
     "requires_gpu": true,
-    "gpu_vram_mb": 0,
+    "gpu_vram_mb": 8000,
     "model_files": [
-      "longcat_image_bf16_3.safetensors",
-      "qwen_2.5_vl_7b_fp8_scaled.safetensors",
-      "ae.safetensors"
+      "animagine-xl-4.0.safetensors"
+    ],
+    "required_nodes": [
+      "CheckpointLoaderSimple",
+      "CLIPTextEncode",
+      "EmptyLatentImage",
+      "KSampler",
+      "VAEDecode",
+      "SaveImage"
+    ],
+    "patch_slots": {
+      "prompt": {
+        "node_id": "2",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "negative_prompt": {
+        "node_id": "3",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "seed": {
+        "node_id": "5",
+        "input": "seed",
+        "class_type": "KSampler"
+      },
+      "width": {
+        "node_id": "4",
+        "input": "width",
+        "class_type": "EmptyLatentImage"
+      },
+      "height": {
+        "node_id": "4",
+        "input": "height",
+        "class_type": "EmptyLatentImage"
+      },
+      "filename_prefix": {
+        "node_id": "7",
+        "input": "filename_prefix",
+        "class_type": "SaveImage"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 2048,
+      "multiple_of": 8
+    }
+  },
+  {
+    "id": "anime_sdxl_ipa",
+    "purpose": "sdxl_conditioning",
+    "filename": "anime_sdxl_ipa.api.json",
+    "sha256": "094eed69c26402b18d0110c39799318c3b22b30b99cb6a4c45484cf829358311",
+    "requires_gpu": true,
+    "gpu_vram_mb": 10000,
+    "model_files": [
+      "animagine-xl-4.0.safetensors",
+      "ip-adapter-plus_sdxl_vit-h.safetensors",
+      "CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors"
+    ],
+    "required_nodes": [
+      "CheckpointLoaderSimple",
+      "CLIPTextEncode",
+      "EmptyLatentImage",
+      "KSampler",
+      "VAEDecode",
+      "SaveImage",
+      "LoadImage",
+      "IPAdapterUnifiedLoader",
+      "IPAdapter"
+    ],
+    "patch_slots": {
+      "prompt": {
+        "node_id": "2",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "negative_prompt": {
+        "node_id": "3",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "seed": {
+        "node_id": "5",
+        "input": "seed",
+        "class_type": "KSampler"
+      },
+      "width": {
+        "node_id": "4",
+        "input": "width",
+        "class_type": "EmptyLatentImage"
+      },
+      "height": {
+        "node_id": "4",
+        "input": "height",
+        "class_type": "EmptyLatentImage"
+      },
+      "filename_prefix": {
+        "node_id": "7",
+        "input": "filename_prefix",
+        "class_type": "SaveImage"
+      },
+      "reference_image": {
+        "node_id": "8",
+        "input": "image",
+        "class_type": "LoadImage"
+      },
+      "reference_weight": {
+        "node_id": "10",
+        "input": "weight",
+        "class_type": "IPAdapter"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 2048,
+      "multiple_of": 8
+    }
+  },
+  {
+    "id": "anime_sdxl_ipa2",
+    "purpose": "sdxl_conditioning",
+    "filename": "anime_sdxl_ipa2.api.json",
+    "sha256": "3f28b30b8ba083191174560d43bc34505c28677b9cec7195a3d5d703bd680cef",
+    "requires_gpu": true,
+    "gpu_vram_mb": 11000,
+    "model_files": [
+      "animagine-xl-4.0.safetensors",
+      "ip-adapter-plus_sdxl_vit-h.safetensors",
+      "CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors"
+    ],
+    "required_nodes": [
+      "CheckpointLoaderSimple",
+      "CLIPTextEncode",
+      "EmptyLatentImage",
+      "KSampler",
+      "VAEDecode",
+      "SaveImage",
+      "LoadImage",
+      "IPAdapterUnifiedLoader",
+      "IPAdapter",
+      "IPAdapterAdvanced",
+      "SolidMask",
+      "MaskComposite"
+    ],
+    "patch_slots": {
+      "prompt": {
+        "node_id": "2",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "negative_prompt": {
+        "node_id": "3",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "seed": {
+        "node_id": "5",
+        "input": "seed",
+        "class_type": "KSampler"
+      },
+      "width": {
+        "node_id": "4",
+        "input": "width",
+        "class_type": "EmptyLatentImage"
+      },
+      "height": {
+        "node_id": "4",
+        "input": "height",
+        "class_type": "EmptyLatentImage"
+      },
+      "filename_prefix": {
+        "node_id": "7",
+        "input": "filename_prefix",
+        "class_type": "SaveImage"
+      },
+      "reference_image": {
+        "node_id": "8",
+        "input": "image",
+        "class_type": "LoadImage"
+      },
+      "reference_image_b": {
+        "node_id": "11",
+        "input": "image",
+        "class_type": "LoadImage"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 1344,
+      "max": 1344,
+      "multiple_of": 8
+    }
+  },
+  {
+    "id": "minimax_h3_turbo_i2v",
+    "purpose": "image_to_video",
+    "filename": "minimax_h3_turbo_i2v.api.json",
+    "sha256": "77afb4b99b11ea828bddc9e07d5f68563bb302cb3f8b15a6a99b0d6c004d266e",
+    "requires_gpu": true,
+    "gpu_vram_mb": 14000,
+    "model_files": [
+      "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+      "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+      "minimax_h3_video_vae_int8_convrot.safetensors",
+      "minimax_h3_audio_vae_fp32.safetensors",
+      "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors"
     ],
     "required_nodes": [
       "UNETLoader",
       "CLIPLoader",
       "VAELoader",
-      "FluxGuidance",
-      "CFGNorm",
+      "LoraLoaderModelOnly",
+      "LoadImage",
+      "CLIPTextEncode",
+      "MiniMaxH3ImageToVideo",
+      "KSamplerSelect",
+      "BasicScheduler",
+      "BasicGuider",
+      "RandomNoise",
+      "SamplerCustomAdvanced",
+      "VAEDecode",
+      "CreateVideo",
+      "SaveVideo"
+    ],
+    "patch_slots": {
+      "prompt": {
+        "node_id": "7",
+        "input": "prompt",
+        "class_type": "MiniMaxH3ImageToVideo"
+      },
+      "negative_prompt": {
+        "node_id": "6",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "seed": {
+        "node_id": "11",
+        "input": "noise_seed",
+        "class_type": "RandomNoise"
+      },
+      "width": {
+        "node_id": "7",
+        "input": "width",
+        "class_type": "MiniMaxH3ImageToVideo"
+      },
+      "height": {
+        "node_id": "7",
+        "input": "height",
+        "class_type": "MiniMaxH3ImageToVideo"
+      },
+      "filename_prefix": {
+        "node_id": "15",
+        "input": "filename_prefix",
+        "class_type": "SaveVideo"
+      },
+      "reference_image": {
+        "node_id": "5",
+        "input": "image",
+        "class_type": "LoadImage"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 2048,
+      "multiple_of": 32
+    },
+    "checksum": "77afb4b99b11ea828bddc9e07d5f68563bb302cb3f8b15a6a99b0d6c004d266e"
+  },
+  {
+    "id": "minimax_h3_facerefine_i2v",
+    "purpose": "image_to_video",
+    "filename": "minimax_h3_facerefine_i2v.api.json",
+    "sha256": "9a872d98d2fa33f500cc9ebfaa89e55ed8c1637e82059c825df7f3736bf2c5f9",
+    "requires_gpu": true,
+    "gpu_vram_mb": 14000,
+    "model_files": [
+      "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+      "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+      "minimax_h3_video_vae_int8_convrot.safetensors",
+      "minimax_h3_audio_vae_fp32.safetensors",
+      "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors",
+      "face_yolov8m.pt"
+    ],
+    "required_nodes": [
+      "UNETLoader",
+      "CLIPLoader",
+      "VAELoader",
+      "LoraLoaderModelOnly",
+      "LoadImage",
+      "CLIPTextEncode",
+      "MiniMaxH3ImageToVideo",
+      "KSamplerSelect",
+      "BasicScheduler",
+      "BasicGuider",
+      "RandomNoise",
+      "SamplerCustomAdvanced",
+      "VAEDecode",
+      "CreateVideo",
+      "SaveVideo",
+      "H3FaceTrackCrop",
+      "H3FaceStitch"
+    ],
+    "patch_slots": {
+      "prompt": {
+        "node_id": "7",
+        "input": "prompt",
+        "class_type": "MiniMaxH3ImageToVideo"
+      },
+      "negative_prompt": {
+        "node_id": "6",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "seed": {
+        "node_id": "11",
+        "input": "noise_seed",
+        "class_type": "RandomNoise"
+      },
+      "width": {
+        "node_id": "7",
+        "input": "width",
+        "class_type": "MiniMaxH3ImageToVideo"
+      },
+      "height": {
+        "node_id": "7",
+        "input": "height",
+        "class_type": "MiniMaxH3ImageToVideo"
+      },
+      "filename_prefix": {
+        "node_id": "15",
+        "input": "filename_prefix",
+        "class_type": "SaveVideo"
+      },
+      "reference_image": {
+        "node_id": "5",
+        "input": "image",
+        "class_type": "LoadImage"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 2048,
+      "multiple_of": 32
+    }
+  },
+  {
+    "id": "minimax_h3_upscale_2k",
+    "purpose": "image_to_video",
+    "filename": "minimax_h3_upscale_2k.api.json",
+    "sha256": "9a8227189ac92ea2770895fda80d21a154202c4d7b11a9c6551cad9b8d6b8931",
+    "requires_gpu": true,
+    "gpu_vram_mb": 14000,
+    "model_files": [
+      "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+      "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+      "minimax_h3_video_vae_int8_convrot.safetensors",
+      "minimax_h3_audio_vae_fp32.safetensors",
+      "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors"
+    ],
+    "required_nodes": [
+      "UNETLoader",
+      "CLIPLoader",
+      "VAELoader",
+      "LoraLoaderModelOnly",
+      "LoadImage",
+      "CLIPTextEncode",
+      "MiniMaxH3ImageToVideo",
+      "KSamplerSelect",
+      "BasicScheduler",
+      "BasicGuider",
+      "RandomNoise",
+      "SamplerCustomAdvanced",
+      "VAEDecode",
+      "ImageScaleBy",
+      "CreateVideo",
+      "SaveVideo"
+    ],
+    "patch_slots": {
+      "prompt": {
+        "node_id": "7",
+        "input": "prompt",
+        "class_type": "MiniMaxH3ImageToVideo"
+      },
+      "negative_prompt": {
+        "node_id": "6",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "seed": {
+        "node_id": "11",
+        "input": "noise_seed",
+        "class_type": "RandomNoise"
+      },
+      "width": {
+        "node_id": "7",
+        "input": "width",
+        "class_type": "MiniMaxH3ImageToVideo"
+      },
+      "height": {
+        "node_id": "7",
+        "input": "height",
+        "class_type": "MiniMaxH3ImageToVideo"
+      },
+      "filename_prefix": {
+        "node_id": "16",
+        "input": "filename_prefix",
+        "class_type": "SaveVideo"
+      },
+      "reference_image": {
+        "node_id": "5",
+        "input": "image",
+        "class_type": "LoadImage"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 2048,
+      "multiple_of": 32
+    }
+  },
+  {
+    "id": "qwen_image_21",
+    "purpose": "retired_text_to_image",
+    "filename": "qwen_image_21.api.json",
+    "sha256": "fe6ed091d252a15e98caa5f7035f6b78e1cbced8700300a06eb06a7bb7803a54",
+    "requires_gpu": true,
+    "gpu_vram_mb": 10000,
+    "model_files": [
+      "qwen_image_2.1_turbo_int8_convrot.safetensors",
+      "qwen3vl_8b_int8_convrot.safetensors",
+      "qwen_image_2.1_vae_bf16.safetensors"
+    ],
+    "required_nodes": [
+      "UNETLoader",
+      "CLIPLoader",
+      "VAELoader",
+      "TextEncodeQwenImage21",
+      "BasicGuider",
+      "KSamplerSelect",
+      "ManualSigmas",
+      "RandomNoise",
+      "SamplerCustomAdvanced",
+      "VAEDecode",
+      "SaveImage",
       "EmptySD3LatentImage",
-      "VAEDecodeTiled",
+      "LoadImage"
+    ],
+    "patch_slots": {
+      "prompt": {
+        "node_id": "4",
+        "input": "prompt",
+        "class_type": "TextEncodeQwenImage21"
+      },
+      "negative_prompt": {
+        "node_id": "4",
+        "input": "negative_prompt",
+        "class_type": "TextEncodeQwenImage21"
+      },
+      "seed": {
+        "node_id": "8",
+        "input": "noise_seed",
+        "class_type": "RandomNoise"
+      },
+      "width": {
+        "node_id": "12",
+        "input": "width",
+        "class_type": "EmptySD3LatentImage"
+      },
+      "height": {
+        "node_id": "12",
+        "input": "height",
+        "class_type": "EmptySD3LatentImage"
+      },
+      "filename_prefix": {
+        "node_id": "11",
+        "input": "filename_prefix",
+        "class_type": "SaveImage"
+      },
+      "reference_image": {
+        "node_id": "4",
+        "input": "images.image_1",
+        "class_type": "TextEncodeQwenImage21"
+      },
+      "reference_image_b": {
+        "node_id": "4",
+        "input": "images.image_2",
+        "class_type": "TextEncodeQwenImage21"
+      },
+      "reference_image_c": {
+        "node_id": "4",
+        "input": "images.image_3",
+        "class_type": "TextEncodeQwenImage21"
+      },
+      "reference_image_d": {
+        "node_id": "4",
+        "input": "images.image_4",
+        "class_type": "TextEncodeQwenImage21"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 2048,
+      "multiple_of": 16
+    }
+  },
+  {
+    "id": "anime_sdxl_inpaint",
+    "purpose": "inpaint",
+    "filename": "anime_sdxl_inpaint.api.json",
+    "sha256": "dea21ed7a59e9fc1b998e21ede833c4c696b9bb7289ed3c7aa3e06b998d92dcd",
+    "requires_gpu": true,
+    "gpu_vram_mb": 8000,
+    "model_files": [
+      "animagine-xl-4.0.safetensors"
+    ],
+    "required_nodes": [
+      "CheckpointLoaderSimple",
+      "CLIPTextEncode",
+      "LoadImage",
+      "LoadImageMask",
+      "VAEEncode",
+      "SetLatentNoiseMask",
       "KSampler",
+      "VAEDecode",
+      "ImageCompositeMasked",
+      "SaveImage"
+    ],
+    "patch_slots": {
+      "prompt": {
+        "node_id": "2",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "negative_prompt": {
+        "node_id": "3",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "seed": {
+        "node_id": "8",
+        "input": "seed",
+        "class_type": "KSampler"
+      },
+      "filename_prefix": {
+        "node_id": "11",
+        "input": "filename_prefix",
+        "class_type": "SaveImage"
+      },
+      "reference_image": {
+        "node_id": "4",
+        "input": "image",
+        "class_type": "LoadImage"
+      },
+      "mask_image": {
+        "node_id": "5",
+        "input": "image",
+        "class_type": "LoadImageMask"
+      },
+      "denoise": {
+        "node_id": "8",
+        "input": "denoise",
+        "class_type": "KSampler"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 2048,
+      "multiple_of": 8
+    }
+  },
+  {
+    "id": "anime_sdxl_controlnet",
+    "purpose": "sdxl_conditioning",
+    "filename": "anime_sdxl_controlnet.api.json",
+    "sha256": "f0a59be4310260255249cdd5e9663768f23774092bc3105b53fd13b37e4a67fd",
+    "requires_gpu": true,
+    "gpu_vram_mb": 11000,
+    "model_files": [
+      "animagine-xl-4.0.safetensors",
+      "controlnet-openpose-sdxl-1.0.safetensors",
+      "controlnet-depth-sdxl-1.0.safetensors"
+    ],
+    "required_nodes": [
+      "CheckpointLoaderSimple",
+      "CLIPTextEncode",
+      "EmptyLatentImage",
+      "ControlNetLoader",
+      "LoadImage",
+      "ControlNetApplyAdvanced",
+      "KSampler",
+      "VAEDecode",
+      "SaveImage"
+    ],
+    "patch_slots": {
+      "prompt": {
+        "node_id": "2",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "negative_prompt": {
+        "node_id": "3",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "seed": {
+        "node_id": "11",
+        "input": "seed",
+        "class_type": "KSampler"
+      },
+      "width": {
+        "node_id": "4",
+        "input": "width",
+        "class_type": "EmptyLatentImage"
+      },
+      "height": {
+        "node_id": "4",
+        "input": "height",
+        "class_type": "EmptyLatentImage"
+      },
+      "filename_prefix": {
+        "node_id": "13",
+        "input": "filename_prefix",
+        "class_type": "SaveImage"
+      },
+      "pose_image": {
+        "node_id": "6",
+        "input": "image",
+        "class_type": "LoadImage"
+      },
+      "depth_image": {
+        "node_id": "9",
+        "input": "image",
+        "class_type": "LoadImage"
+      },
+      "pose_weight": {
+        "node_id": "7",
+        "input": "strength",
+        "class_type": "ControlNetApplyAdvanced"
+      },
+      "depth_weight": {
+        "node_id": "10",
+        "input": "strength",
+        "class_type": "ControlNetApplyAdvanced"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 2048,
+      "multiple_of": 8
+    }
+  },
+  {
+    "id": "anime_alpha_matting",
+    "purpose": "matting",
+    "filename": "anime_alpha_matting.api.json",
+    "sha256": "444c649f842ca35929a9a6f8ca425106c73779e4f2423b3c3d11d2b90cf9ecd2",
+    "requires_gpu": true,
+    "gpu_vram_mb": 4000,
+    "model_files": [
+      "birefnet-general.safetensors"
+    ],
+    "required_nodes": [
+      "LoadImage",
+      "LoadBackgroundRemovalModel",
+      "RemoveBackground",
+      "JoinImageWithAlpha",
+      "SaveImage"
+    ],
+    "patch_slots": {
+      "prompt": {
+        "node_id": "6",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "negative_prompt": {
+        "node_id": "7",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "seed": {
+        "node_id": "8",
+        "input": "noise_seed",
+        "class_type": "RandomNoise"
+      },
+      "filename_prefix": {
+        "node_id": "5",
+        "input": "filename_prefix",
+        "class_type": "SaveImage"
+      },
+      "reference_image": {
+        "node_id": "1",
+        "input": "image",
+        "class_type": "LoadImage"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 2048,
+      "multiple_of": 8
+    }
+  },
+  {
+    "id": "qwen_image_21_inpaint",
+    "purpose": "inpaint",
+    "filename": "qwen_image_21_inpaint.api.json",
+    "sha256": "554b2c0e16238318fa84ca386c9f9ba961ab60b05630f8ebd7234cbd256fb797",
+    "requires_gpu": true,
+    "gpu_vram_mb": 10000,
+    "model_files": [
+      "qwen_image_2.1_turbo_int8_convrot.safetensors",
+      "qwen3vl_8b_int8_convrot.safetensors",
+      "qwen_image_2.1_vae_bf16.safetensors"
+    ],
+    "required_nodes": [
+      "UNETLoader",
+      "CLIPLoader",
+      "VAELoader",
+      "TextEncodeQwenImage21",
+      "BasicGuider",
+      "KSamplerSelect",
+      "ManualSigmas",
+      "RandomNoise",
+      "SamplerCustomAdvanced",
+      "VAEDecode",
+      "SaveImage",
+      "LoadImage",
+      "LoadImageMask",
+      "VAEEncode",
+      "SetLatentNoiseMask"
+    ],
+    "patch_slots": {
+      "prompt": {
+        "node_id": "4",
+        "input": "prompt",
+        "class_type": "TextEncodeQwenImage21"
+      },
+      "negative_prompt": {
+        "node_id": "4",
+        "input": "negative_prompt",
+        "class_type": "TextEncodeQwenImage21"
+      },
+      "seed": {
+        "node_id": "8",
+        "input": "noise_seed",
+        "class_type": "RandomNoise"
+      },
+      "filename_prefix": {
+        "node_id": "11",
+        "input": "filename_prefix",
+        "class_type": "SaveImage"
+      },
+      "reference_image": {
+        "node_id": "13",
+        "input": "image",
+        "class_type": "LoadImage"
+      },
+      "mask_image": {
+        "node_id": "14",
+        "input": "image",
+        "class_type": "LoadImageMask"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 2048,
+      "multiple_of": 16
+    }
+  },
+  {
+    "id": "fastvideo_h3_i2v",
+    "purpose": "image_to_video",
+    "filename": "fastvideo_h3_i2v.api.json",
+    "sha256": "1f14ddd10d64b47d2424efb277e90a42d090f0506ed874d5bd6a665726462118",
+    "requires_gpu": true,
+    "gpu_vram_mb": 14000,
+    "model_files": [
+      "fastvideo_fasth3_8step_v2_pruned_int8_convrot.safetensors",
+      "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+      "minimax_h3_video_vae_int8_convrot.safetensors",
+      "minimax_h3_audio_vae_fp32.safetensors"
+    ],
+    "required_nodes": [
+      "BasicGuider",
+      "BasicScheduler",
+      "BlockSparseAttention",
+      "CLIPLoader",
+      "ComfyMathExpression",
+      "CreateVideo",
+      "GetImageSize",
+      "ImageScaleToTotalPixels",
+      "KSamplerSelect",
+      "LoadImage",
+      "MiniMaxH3ImageToVideo",
+      "MiniMaxH3SigmaShift",
+      "ModelAttentionBackend",
+      "PrimitiveFloat",
+      "RandomNoise",
+      "SamplerCustomAdvanced",
+      "SaveVideo",
+      "UNETLoader",
+      "VAEDecode",
+      "VAEDecodeAudio",
+      "VAELoader"
+    ],
+    "patch_slots": {
+      "prompt": {
+        "node_id": "105:104",
+        "input": "prompt",
+        "class_type": "MiniMaxH3ImageToVideo"
+      },
+      "seed": {
+        "node_id": "105:15",
+        "input": "noise_seed",
+        "class_type": "RandomNoise"
+      },
+      "filename_prefix": {
+        "node_id": "92",
+        "input": "filename_prefix",
+        "class_type": "SaveVideo"
+      },
+      "reference_image": {
+        "node_id": "136",
+        "input": "image",
+        "class_type": "LoadImage"
+      },
+      "duration": {
+        "node_id": "105:111",
+        "input": "value",
+        "class_type": "PrimitiveFloat"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 2048,
+      "multiple_of": 32
+    }
+  },
+  {
+    "id": "fastvideo_h3_film_free",
+    "purpose": "image_to_video",
+    "filename": "fastvideo_h3_film_free.api.json",
+    "sha256": "e1c4c6c840d182a75b7f9b91048cef452944f5d2a92fb4fa4b2e9c94eddd77ce",
+    "requires_gpu": true,
+    "gpu_vram_mb": 14000,
+    "model_files": [
+      "fastvideo_fasth3_8step_v2_pruned_int8_convrot.safetensors",
+      "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+      "minimax_h3_video_vae_int8_convrot.safetensors",
+      "minimax_h3_audio_vae_fp32.safetensors"
+    ],
+    "required_nodes": [
+      "BasicGuider",
+      "BasicScheduler",
+      "BlockSparseAttention",
+      "CLIPLoader",
+      "ComfyMathExpression",
+      "CreateVideo",
+      "GetImageSize",
+      "ImageScaleToTotalPixels",
+      "KSamplerSelect",
+      "LoadImage",
+      "MiniMaxH3ImageToVideo",
+      "MiniMaxH3SigmaShift",
+      "ModelAttentionBackend",
+      "PrimitiveFloat",
+      "RandomNoise",
+      "SamplerCustomAdvanced",
+      "SaveVideo",
+      "UNETLoader",
+      "VAEDecode",
+      "VAEDecodeAudio",
+      "VAELoader"
+    ],
+    "patch_slots": {
+      "prompt": {
+        "node_id": "105:104",
+        "input": "prompt",
+        "class_type": "MiniMaxH3ImageToVideo"
+      },
+      "seed": {
+        "node_id": "105:15",
+        "input": "noise_seed",
+        "class_type": "RandomNoise"
+      },
+      "filename_prefix": {
+        "node_id": "92",
+        "input": "filename_prefix",
+        "class_type": "SaveVideo"
+      },
+      "reference_image": {
+        "node_id": "136",
+        "input": "image",
+        "class_type": "LoadImage"
+      },
+      "duration": {
+        "node_id": "105:111",
+        "input": "value",
+        "class_type": "PrimitiveFloat"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 2048,
+      "multiple_of": 32
+    }
+  },
+  {
+    "id": "fastvideo_h3_film_voice",
+    "purpose": "image_to_video",
+    "filename": "fastvideo_h3_film_voice.api.json",
+    "sha256": "ac047e0edd079bc00a231a3bebd8897ff218b14d2778a8761d640f8298a9596a",
+    "requires_gpu": true,
+    "gpu_vram_mb": 14000,
+    "model_files": [
+      "fastvideo_fasth3_8step_v2_pruned_int8_convrot.safetensors",
+      "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+      "minimax_h3_video_vae_int8_convrot.safetensors",
+      "minimax_h3_audio_vae_fp32.safetensors"
+    ],
+    "required_nodes": [
+      "BasicGuider",
+      "BasicScheduler",
+      "BlockSparseAttention",
+      "CLIPLoader",
+      "ComfyMathExpression",
+      "CreateVideo",
+      "GetImageSize",
+      "ImageScaleToTotalPixels",
+      "KSamplerSelect",
+      "LoadAudio",
+      "LoadImage",
+      "MiniMaxH3AddGuide",
+      "MiniMaxH3ImageToVideo",
+      "MiniMaxH3SigmaShift",
+      "ModelAttentionBackend",
+      "PrimitiveFloat",
+      "RandomNoise",
+      "SamplerCustomAdvanced",
+      "SaveVideo",
+      "UNETLoader",
+      "VAEDecode",
+      "VAEDecodeAudio",
+      "VAELoader"
+    ],
+    "patch_slots": {
+      "prompt": {
+        "node_id": "105:104",
+        "input": "prompt",
+        "class_type": "MiniMaxH3ImageToVideo"
+      },
+      "seed": {
+        "node_id": "105:15",
+        "input": "noise_seed",
+        "class_type": "RandomNoise"
+      },
+      "filename_prefix": {
+        "node_id": "92",
+        "input": "filename_prefix",
+        "class_type": "SaveVideo"
+      },
+      "reference_image": {
+        "node_id": "136",
+        "input": "image",
+        "class_type": "LoadImage"
+      },
+      "duration": {
+        "node_id": "105:111",
+        "input": "value",
+        "class_type": "PrimitiveFloat"
+      },
+      "voice_audio": {
+        "node_id": "200",
+        "input": "audio",
+        "class_type": "LoadAudio"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 2048,
+      "multiple_of": 32
+    }
+  },
+  {
+    "id": "fastvideo_h3_film_fl2va",
+    "purpose": "image_to_video",
+    "filename": "fastvideo_h3_film_fl2va.api.json",
+    "sha256": "87448fdeb6e5b9b17eadbff022c054050113dc1c4c7ebdc5180531d2eea2ee5a",
+    "requires_gpu": true,
+    "gpu_vram_mb": 14000,
+    "model_files": [
+      "fastvideo_fasth3_8step_v2_pruned_int8_convrot.safetensors",
+      "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+      "minimax_h3_video_vae_int8_convrot.safetensors",
+      "minimax_h3_audio_vae_fp32.safetensors"
+    ],
+    "required_nodes": [
+      "BasicGuider",
+      "BasicScheduler",
+      "BlockSparseAttention",
+      "CLIPLoader",
+      "ComfyMathExpression",
+      "CreateVideo",
+      "GetImageSize",
+      "ImageScaleToTotalPixels",
+      "KSamplerSelect",
+      "LoadImage",
+      "MiniMaxH3ImageToVideo",
+      "MiniMaxH3SigmaShift",
+      "ModelAttentionBackend",
+      "PrimitiveFloat",
+      "RandomNoise",
+      "SamplerCustomAdvanced",
+      "SaveVideo",
+      "UNETLoader",
+      "VAEDecode",
+      "VAEDecodeAudio",
+      "VAELoader"
+    ],
+    "patch_slots": {
+      "prompt": {
+        "node_id": "105:104",
+        "input": "prompt",
+        "class_type": "MiniMaxH3ImageToVideo"
+      },
+      "seed": {
+        "node_id": "105:15",
+        "input": "noise_seed",
+        "class_type": "RandomNoise"
+      },
+      "filename_prefix": {
+        "node_id": "92",
+        "input": "filename_prefix",
+        "class_type": "SaveVideo"
+      },
+      "duration": {
+        "node_id": "105:111",
+        "input": "value",
+        "class_type": "PrimitiveFloat"
+      },
+      "reference_image": {
+        "node_id": "136",
+        "input": "image",
+        "class_type": "LoadImage"
+      },
+      "last_image": {
+        "node_id": "137",
+        "input": "image",
+        "class_type": "LoadImage"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 2048,
+      "multiple_of": 32
+    }
+  },
+  {
+    "id": "fastvideo_h3_film_l2va",
+    "purpose": "image_to_video",
+    "filename": "fastvideo_h3_film_l2va.api.json",
+    "sha256": "79b55ffde855ba6c98f625e3007e9238ebd81c5e8aea5678c620a90fb6d48745",
+    "requires_gpu": true,
+    "gpu_vram_mb": 14000,
+    "model_files": [
+      "fastvideo_fasth3_8step_v2_pruned_int8_convrot.safetensors",
+      "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+      "minimax_h3_video_vae_int8_convrot.safetensors",
+      "minimax_h3_audio_vae_fp32.safetensors"
+    ],
+    "required_nodes": [
+      "BasicGuider",
+      "BasicScheduler",
+      "BlockSparseAttention",
+      "CLIPLoader",
+      "ComfyMathExpression",
+      "CreateVideo",
+      "GetImageSize",
+      "ImageScaleToTotalPixels",
+      "KSamplerSelect",
+      "LoadImage",
+      "MiniMaxH3ImageToVideo",
+      "MiniMaxH3SigmaShift",
+      "ModelAttentionBackend",
+      "PrimitiveFloat",
+      "RandomNoise",
+      "SamplerCustomAdvanced",
+      "SaveVideo",
+      "UNETLoader",
+      "VAEDecode",
+      "VAEDecodeAudio",
+      "VAELoader"
+    ],
+    "patch_slots": {
+      "prompt": {
+        "node_id": "105:104",
+        "input": "prompt",
+        "class_type": "MiniMaxH3ImageToVideo"
+      },
+      "seed": {
+        "node_id": "105:15",
+        "input": "noise_seed",
+        "class_type": "RandomNoise"
+      },
+      "filename_prefix": {
+        "node_id": "92",
+        "input": "filename_prefix",
+        "class_type": "SaveVideo"
+      },
+      "duration": {
+        "node_id": "105:111",
+        "input": "value",
+        "class_type": "PrimitiveFloat"
+      },
+      "last_image": {
+        "node_id": "136",
+        "input": "image",
+        "class_type": "LoadImage"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 2048,
+      "multiple_of": 32
+    }
+  },
+  {
+    "id": "fastvideo_h3_film_t2va",
+    "purpose": "text_to_video",
+    "filename": "fastvideo_h3_film_t2va.api.json",
+    "sha256": "5adb2df4ec5b91d401989612698e11d57d6a5472ef80edfb10304cf3d3b1efc8",
+    "requires_gpu": true,
+    "gpu_vram_mb": 14000,
+    "model_files": [
+      "fastvideo_fasth3_8step_v2_pruned_int8_convrot.safetensors",
+      "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+      "minimax_h3_video_vae_int8_convrot.safetensors",
+      "minimax_h3_audio_vae_fp32.safetensors"
+    ],
+    "required_nodes": [
+      "BasicGuider",
+      "BasicScheduler",
+      "BlockSparseAttention",
+      "CLIPLoader",
+      "ComfyMathExpression",
+      "CreateVideo",
+      "KSamplerSelect",
+      "MiniMaxH3ImageToVideo",
+      "MiniMaxH3SigmaShift",
+      "ModelAttentionBackend",
+      "PrimitiveFloat",
+      "RandomNoise",
+      "SamplerCustomAdvanced",
+      "SaveVideo",
+      "UNETLoader",
+      "VAEDecode",
+      "VAEDecodeAudio",
+      "VAELoader"
+    ],
+    "patch_slots": {
+      "prompt": {
+        "node_id": "105:104",
+        "input": "prompt",
+        "class_type": "MiniMaxH3ImageToVideo"
+      },
+      "seed": {
+        "node_id": "105:15",
+        "input": "noise_seed",
+        "class_type": "RandomNoise"
+      },
+      "filename_prefix": {
+        "node_id": "92",
+        "input": "filename_prefix",
+        "class_type": "SaveVideo"
+      },
+      "duration": {
+        "node_id": "105:111",
+        "input": "value",
+        "class_type": "PrimitiveFloat"
+      },
+      "width": {
+        "node_id": "105:104",
+        "input": "width",
+        "class_type": "MiniMaxH3ImageToVideo"
+      },
+      "height": {
+        "node_id": "105:104",
+        "input": "height",
+        "class_type": "MiniMaxH3ImageToVideo"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 2048,
+      "multiple_of": 32
+    }
+  },
+  {
+    "id": "fastvideo_h3_omniref",
+    "purpose": "reference_to_video",
+    "filename": "fastvideo_h3_omniref.api.json",
+    "sha256": "cee4b2b6620262e439b9d8b0cfe076d5c56a2b6444e17eb13d4e8eda59dcb2fb",
+    "requires_gpu": true,
+    "gpu_vram_mb": 14000,
+    "model_files": [
+      "fasth3_omniref_8step_pruned_int8_convrot.safetensors",
+      "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+      "minimax_h3_video_vae_int8_convrot.safetensors",
+      "minimax_h3_audio_vae_fp32.safetensors"
+    ],
+    "required_nodes": [
+      "BasicGuider",
+      "BasicScheduler",
+      "BlockSparseAttention",
+      "CLIPLoader",
+      "ComfyMathExpression",
+      "CreateVideo",
+      "KSamplerSelect",
+      "LoadImage",
+      "MiniMaxH3ReferenceToVideo",
+      "MiniMaxH3SigmaShift",
+      "ModelAttentionBackend",
+      "PrimitiveFloat",
+      "RandomNoise",
+      "SamplerCustomAdvanced",
+      "SaveVideo",
+      "UNETLoader",
+      "VAEDecode",
+      "VAEDecodeAudio",
+      "VAELoader"
+    ],
+    "patch_slots": {
+      "prompt": {
+        "node_id": "105:104",
+        "input": "prompt",
+        "class_type": "MiniMaxH3ReferenceToVideo"
+      },
+      "seed": {
+        "node_id": "105:15",
+        "input": "noise_seed",
+        "class_type": "RandomNoise"
+      },
+      "filename_prefix": {
+        "node_id": "92",
+        "input": "filename_prefix",
+        "class_type": "SaveVideo"
+      },
+      "reference_image": {
+        "node_id": "136",
+        "input": "image",
+        "class_type": "LoadImage"
+      },
+      "duration": {
+        "node_id": "105:111",
+        "input": "value",
+        "class_type": "PrimitiveFloat"
+      },
+      "reference_image_b": {
+        "node_id": "137",
+        "input": "image",
+        "class_type": "LoadImage"
+      },
+      "width": {
+        "node_id": "105:104",
+        "input": "width",
+        "class_type": "MiniMaxH3ReferenceToVideo"
+      },
+      "height": {
+        "node_id": "105:104",
+        "input": "height",
+        "class_type": "MiniMaxH3ReferenceToVideo"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 2048,
+      "multiple_of": 32
+    }
+  },
+  {
+    "id": "fastvideo_h3_film_fl2va_voice",
+    "purpose": "image_to_video",
+    "filename": "fastvideo_h3_film_fl2va_voice.api.json",
+    "sha256": "72920d29040a88ab6452c01a3fc531af96332bddca88c01ce868e9102fb578d0",
+    "requires_gpu": true,
+    "gpu_vram_mb": 14000,
+    "model_files": [
+      "fastvideo_fasth3_8step_v2_pruned_int8_convrot.safetensors",
+      "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+      "minimax_h3_video_vae_int8_convrot.safetensors",
+      "minimax_h3_audio_vae_fp32.safetensors"
+    ],
+    "required_nodes": [
+      "BasicGuider",
+      "BasicScheduler",
+      "BlockSparseAttention",
+      "CLIPLoader",
+      "ComfyMathExpression",
+      "CreateVideo",
+      "GetImageSize",
+      "ImageScaleToTotalPixels",
+      "KSamplerSelect",
+      "LoadAudio",
+      "LoadImage",
+      "MiniMaxH3AddGuide",
+      "MiniMaxH3ImageToVideo",
+      "MiniMaxH3SigmaShift",
+      "ModelAttentionBackend",
+      "PrimitiveFloat",
+      "RandomNoise",
+      "SamplerCustomAdvanced",
+      "SaveVideo",
+      "UNETLoader",
+      "VAEDecode",
+      "VAEDecodeAudio",
+      "VAELoader"
+    ],
+    "patch_slots": {
+      "prompt": {
+        "node_id": "105:104",
+        "input": "prompt",
+        "class_type": "MiniMaxH3ImageToVideo"
+      },
+      "seed": {
+        "node_id": "105:15",
+        "input": "noise_seed",
+        "class_type": "RandomNoise"
+      },
+      "filename_prefix": {
+        "node_id": "92",
+        "input": "filename_prefix",
+        "class_type": "SaveVideo"
+      },
+      "reference_image": {
+        "node_id": "136",
+        "input": "image",
+        "class_type": "LoadImage"
+      },
+      "duration": {
+        "node_id": "105:111",
+        "input": "value",
+        "class_type": "PrimitiveFloat"
+      },
+      "voice_audio": {
+        "node_id": "200",
+        "input": "audio",
+        "class_type": "LoadAudio"
+      },
+      "last_image": {
+        "node_id": "137",
+        "input": "image",
+        "class_type": "LoadImage"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 2048,
+      "multiple_of": 32
+    }
+  },
+  {
+    "id": "wan21_14b_i2v",
+    "purpose": "image_to_video",
+    "filename": "wan21_14b_i2v.api.json",
+    "sha256": "ed361731f3d21fc09d3ff481d08a3a5d737e2a6bd58f1f3feffc2dc5189fc1e6",
+    "requires_gpu": true,
+    "gpu_vram_mb": 14000,
+    "model_files": [
+      "wan2.1_i2v_480p_14B_fp8_scaled.safetensors",
+      "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+      "wan_2.1_vae.safetensors",
+      "CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors"
+    ],
+    "required_nodes": [
+      "CLIPLoader",
+      "CLIPTextEncode",
+      "CLIPVisionEncode",
+      "CLIPVisionLoader",
+      "CreateVideo",
+      "KSampler",
+      "LoadImage",
+      "ModelSamplingSD3",
+      "SaveVideo",
+      "UNETLoader",
+      "VAEDecode",
+      "VAELoader",
+      "WanImageToVideo"
+    ],
+    "patch_slots": {
+      "reference_image": {
+        "node_id": "6",
+        "input": "image",
+        "class_type": "LoadImage"
+      },
+      "prompt": {
+        "node_id": "8",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "negative_prompt": {
+        "node_id": "9",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "seed": {
+        "node_id": "11",
+        "input": "seed",
+        "class_type": "KSampler"
+      },
+      "filename_prefix": {
+        "node_id": "14",
+        "input": "filename_prefix",
+        "class_type": "SaveVideo"
+      },
+      "width": {
+        "node_id": "10",
+        "input": "width",
+        "class_type": "WanImageToVideo"
+      },
+      "height": {
+        "node_id": "10",
+        "input": "height",
+        "class_type": "WanImageToVideo"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 2048,
+      "multiple_of": 16
+    }
+  },
+  {
+    "id": "herrgott_h3_chain_start",
+    "purpose": "image_to_video",
+    "filename": "herrgott_h3_chain_start.api.json",
+    "sha256": "a72188675fc5c6370cafe2f9b08b886d887d47be96814cfe80eb0da0a6c27c9c",
+    "requires_gpu": true,
+    "gpu_vram_mb": 14000,
+    "model_files": [
+      "fastvideo_fasth3_8step_v2_pruned_int8_convrot.safetensors",
+      "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+      "minimax_h3_video_vae_int8_convrot.safetensors",
+      "minimax_h3_audio_vae_fp32.safetensors"
+    ],
+    "required_nodes": [
+      "BasicGuider",
+      "BasicScheduler",
+      "CLIPLoader",
+      "CreateVideo",
+      "H3ContinuousAnalyzeHandoverV14",
+      "H3ContinuousSaveLatent",
+      "H3ContinuousStartV14",
+      "H3ContinuousStitchOutputV14",
+      "KSamplerSelect",
+      "LoadImage",
+      "MiniMaxH3SigmaShift",
+      "ModelAttentionBackend",
+      "RandomNoise",
+      "SamplerCustomAdvanced",
+      "SaveVideo",
+      "UNETLoader",
+      "VAEDecode",
+      "VAEDecodeAudio",
+      "VAELoader"
+    ],
+    "patch_slots": {
+      "prompt": {
+        "node_id": "8",
+        "input": "prompt",
+        "class_type": "H3ContinuousStartV14"
+      },
+      "seed": {
+        "node_id": "13",
+        "input": "noise_seed",
+        "class_type": "RandomNoise"
+      },
+      "filename_prefix": {
+        "node_id": "18",
+        "input": "filename_prefix",
+        "class_type": "SaveVideo"
+      },
+      "duration": {
+        "node_id": "8",
+        "input": "duration",
+        "class_type": "H3ContinuousStartV14"
+      },
+      "width": {
+        "node_id": "8",
+        "input": "width",
+        "class_type": "H3ContinuousStartV14"
+      },
+      "height": {
+        "node_id": "8",
+        "input": "height",
+        "class_type": "H3ContinuousStartV14"
+      },
+      "latent_prefix": {
+        "node_id": "21",
+        "input": "filename_prefix",
+        "class_type": "H3ContinuousSaveLatent"
+      },
+      "clip_index": {
+        "node_id": "21",
+        "input": "clip_index",
+        "class_type": "H3ContinuousSaveLatent"
+      },
+      "last_image": {
+        "node_id": "6",
+        "input": "image",
+        "class_type": "LoadImage"
+      },
+      "reference_image": {
+        "node_id": "5",
+        "input": "image",
+        "class_type": "LoadImage"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 2048,
+      "multiple_of": 32
+    }
+  },
+  {
+    "id": "herrgott_h3_chain_continue",
+    "purpose": "image_to_video",
+    "filename": "herrgott_h3_chain_continue.api.json",
+    "sha256": "43eeb9bc847c78e003147625233cf9bace652e05c54fddfc0dbb343b078d8752",
+    "requires_gpu": true,
+    "gpu_vram_mb": 14000,
+    "model_files": [
+      "fastvideo_fasth3_8step_v2_pruned_int8_convrot.safetensors",
+      "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+      "minimax_h3_video_vae_int8_convrot.safetensors",
+      "minimax_h3_audio_vae_fp32.safetensors"
+    ],
+    "required_nodes": [
+      "BasicGuider",
+      "BasicScheduler",
+      "CLIPLoader",
+      "CreateVideo",
+      "H3ContinuousAnalyzeHandoverV14",
+      "H3ContinuousContinueV14",
+      "H3ContinuousLoadLatent",
+      "H3ContinuousSaveLatent",
+      "H3ContinuousStitchOutputV14",
+      "KSamplerSelect",
+      "LoadImage",
+      "MiniMaxH3SigmaShift",
+      "ModelAttentionBackend",
+      "RandomNoise",
+      "SamplerCustomAdvanced",
+      "SaveVideo",
+      "UNETLoader",
+      "VAEDecode",
+      "VAEDecodeAudio",
+      "VAELoader"
+    ],
+    "patch_slots": {
+      "prompt": {
+        "node_id": "8",
+        "input": "prompt",
+        "class_type": "H3ContinuousContinueV14"
+      },
+      "seed": {
+        "node_id": "13",
+        "input": "noise_seed",
+        "class_type": "RandomNoise"
+      },
+      "filename_prefix": {
+        "node_id": "18",
+        "input": "filename_prefix",
+        "class_type": "SaveVideo"
+      },
+      "duration": {
+        "node_id": "8",
+        "input": "duration",
+        "class_type": "H3ContinuousContinueV14"
+      },
+      "width": {
+        "node_id": "8",
+        "input": "width",
+        "class_type": "H3ContinuousContinueV14"
+      },
+      "height": {
+        "node_id": "8",
+        "input": "height",
+        "class_type": "H3ContinuousContinueV14"
+      },
+      "latent_prefix": {
+        "node_id": "21",
+        "input": "filename_prefix",
+        "class_type": "H3ContinuousSaveLatent"
+      },
+      "clip_index": {
+        "node_id": "21",
+        "input": "clip_index",
+        "class_type": "H3ContinuousSaveLatent"
+      },
+      "last_image": {
+        "node_id": "6",
+        "input": "image",
+        "class_type": "LoadImage"
+      },
+      "latent_path": {
+        "node_id": "5",
+        "input": "latent_path",
+        "class_type": "H3ContinuousLoadLatent"
+      },
+      "latent_index": {
+        "node_id": "5",
+        "input": "clip_index",
+        "class_type": "H3ContinuousLoadLatent"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 2048,
+      "multiple_of": 32
+    }
+  },
+  {
+    "id": "herrgott_h3_chain_stitch",
+    "purpose": "latent_stitch",
+    "filename": "herrgott_h3_chain_stitch.api.json",
+    "sha256": "1caa0c65069be94e7abdaf7f86e3facda1ee6eb3e24ff14002d0207db8dd7459",
+    "requires_gpu": true,
+    "gpu_vram_mb": 14000,
+    "model_files": [
+      "minimax_h3_video_vae_int8_convrot.safetensors",
+      "minimax_h3_audio_vae_fp32.safetensors"
+    ],
+    "required_nodes": [
+      "H3ContinuousStitchSavedChainV14",
+      "PreviewAny",
+      "VAELoader"
+    ],
+    "patch_slots": {
+      "filename_prefix": {
+        "node_id": "4",
+        "input": "filename_prefix",
+        "class_type": "H3ContinuousStitchSavedChainV14"
+      },
+      "latent_prefix": {
+        "node_id": "4",
+        "input": "latent_prefix",
+        "class_type": "H3ContinuousStitchSavedChainV14"
+      },
+      "first_clip": {
+        "node_id": "4",
+        "input": "first_clip",
+        "class_type": "H3ContinuousStitchSavedChainV14"
+      },
+      "last_clip": {
+        "node_id": "4",
+        "input": "last_clip",
+        "class_type": "H3ContinuousStitchSavedChainV14"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 2048,
+      "multiple_of": 32
+    }
+  },
+  {
+    "id": "minimax_h3_image_edit",
+    "purpose": "image_edit",
+    "filename": "minimax_h3_image_edit.api.json",
+    "sha256": "cb23927552dbfeacc7c945a47afea1097a4a4696207318bf6417224cd428b160",
+    "requires_gpu": true,
+    "gpu_vram_mb": 14000,
+    "model_files": [
+      "minimax_h3_image_pruned_int8_convrot.safetensors",
+      "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+      "minimax_h3_image_vae_fp16.safetensors"
+    ],
+    "required_nodes": [
+      "CLIPLoader",
+      "ConditioningZeroOut",
+      "KSampler",
+      "MiniMaxH3ImageConditioning",
+      "SaveImage",
+      "UNETLoader",
+      "VAEDecode",
+      "VAELoader"
+    ],
+    "patch_slots": {
+      "prompt": {
+        "node_id": "4",
+        "input": "prompt",
+        "class_type": "MiniMaxH3ImageConditioning"
+      },
+      "seed": {
+        "node_id": "6",
+        "input": "seed",
+        "class_type": "KSampler"
+      },
+      "filename_prefix": {
+        "node_id": "8",
+        "input": "filename_prefix",
+        "class_type": "SaveImage"
+      },
+      "width": {
+        "node_id": "4",
+        "input": "width",
+        "class_type": "MiniMaxH3ImageConditioning"
+      },
+      "height": {
+        "node_id": "4",
+        "input": "height",
+        "class_type": "MiniMaxH3ImageConditioning"
+      },
+      "reference_image": {
+        "node_id": "4",
+        "input": "images.image_1",
+        "class_type": "MiniMaxH3ImageConditioning"
+      },
+      "reference_image_b": {
+        "node_id": "4",
+        "input": "images.image_2",
+        "class_type": "MiniMaxH3ImageConditioning"
+      },
+      "reference_image_c": {
+        "node_id": "4",
+        "input": "images.image_3",
+        "class_type": "MiniMaxH3ImageConditioning"
+      },
+      "reference_image_d": {
+        "node_id": "4",
+        "input": "images.image_4",
+        "class_type": "MiniMaxH3ImageConditioning"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 4096,
+      "multiple_of": 32
+    }
+  },
+  {
+    "id": "flux2_klein_4b",
+    "purpose": "retired_text_to_image",
+    "filename": "flux2_klein_4b.api.json",
+    "sha256": "14e7de83fb64785364ff30d371fd19132b4232d16b0a1925f375f99be0b4e088",
+    "requires_gpu": true,
+    "gpu_vram_mb": 9000,
+    "model_files": [
+      "flux-2-klein-4b.safetensors",
+      "qwen_3_4b.safetensors",
+      "flux2-vae.safetensors"
+    ],
+    "required_nodes": [
+      "UNETLoader",
+      "CLIPLoader",
+      "VAELoader",
+      "CLIPTextEncode",
+      "ConditioningZeroOut",
+      "EmptyFlux2LatentImage",
+      "Flux2Scheduler",
+      "KSamplerSelect",
+      "RandomNoise",
+      "CFGGuider",
+      "SamplerCustomAdvanced",
+      "VAEDecode",
       "SaveImage",
       "PrimitiveInt"
     ],
     "patch_slots": {
-      "prompt": {"node_id": "4", "input": "text", "class_type": "CLIPTextEncode"},
-      "negative_prompt": {"node_id": "5", "input": "text", "class_type": "CLIPTextEncode"},
-      "seed": {"node_id": "14", "input": "value", "class_type": "PrimitiveInt"},
-      "width": {"node_id": "6", "input": "width", "class_type": "EmptySD3LatentImage"},
-      "height": {"node_id": "6", "input": "height", "class_type": "EmptySD3LatentImage"},
-      "filename_prefix": {"node_id": "13", "input": "filename_prefix", "class_type": "SaveImage"}
+      "prompt": {
+        "node_id": "4",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "seed": {
+        "node_id": "9",
+        "input": "noise_seed",
+        "class_type": "RandomNoise"
+      },
+      "width": {
+        "node_id": "14",
+        "input": "value",
+        "class_type": "PrimitiveInt"
+      },
+      "height": {
+        "node_id": "15",
+        "input": "value",
+        "class_type": "PrimitiveInt"
+      },
+      "filename_prefix": {
+        "node_id": "13",
+        "input": "filename_prefix",
+        "class_type": "SaveImage"
+      }
     },
-    "dimension_policy": {"mode": "exact", "min": 256, "max": 2048, "multiple_of": 8}
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 2048,
+      "multiple_of": 16
+    }
+  },
+  {
+    "id": "flux2_klein_4b_ref",
+    "purpose": "retired_image_edit",
+    "filename": "flux2_klein_4b_ref.api.json",
+    "sha256": "3bdd216cc41634a4742d5ce861325fcc526d3646d70cfdd4f30b5af39de30fb0",
+    "requires_gpu": true,
+    "gpu_vram_mb": 10000,
+    "model_files": [
+      "flux-2-klein-4b.safetensors",
+      "qwen_3_4b.safetensors",
+      "flux2-vae.safetensors"
+    ],
+    "required_nodes": [
+      "UNETLoader",
+      "CLIPLoader",
+      "VAELoader",
+      "CLIPTextEncode",
+      "ConditioningZeroOut",
+      "EmptyFlux2LatentImage",
+      "Flux2Scheduler",
+      "KSamplerSelect",
+      "RandomNoise",
+      "CFGGuider",
+      "SamplerCustomAdvanced",
+      "VAEDecode",
+      "SaveImage",
+      "PrimitiveInt",
+      "LoadImage",
+      "ImageScaleToTotalPixels",
+      "VAEEncode",
+      "ReferenceLatent"
+    ],
+    "patch_slots": {
+      "prompt": {
+        "node_id": "4",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "seed": {
+        "node_id": "9",
+        "input": "noise_seed",
+        "class_type": "RandomNoise"
+      },
+      "width": {
+        "node_id": "14",
+        "input": "value",
+        "class_type": "PrimitiveInt"
+      },
+      "height": {
+        "node_id": "15",
+        "input": "value",
+        "class_type": "PrimitiveInt"
+      },
+      "filename_prefix": {
+        "node_id": "13",
+        "input": "filename_prefix",
+        "class_type": "SaveImage"
+      },
+      "reference_image": {
+        "node_id": "20",
+        "input": "image",
+        "class_type": "LoadImage"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 2048,
+      "multiple_of": 16
+    }
+  },
+  {
+    "id": "hidream_i1_fast",
+    "purpose": "text_to_image",
+    "filename": "hidream_i1_fast.api.json",
+    "sha256": "67d70d1dc45b6542ad05fff3cec06dac7e0343298ef1386bb69c6ef0ef164e41",
+    "requires_gpu": true,
+    "gpu_vram_mb": 15000,
+    "model_files": [
+      "hidream_i1_fast_fp8.safetensors",
+      "clip_l_hidream.safetensors",
+      "clip_g_hidream.safetensors",
+      "t5xxl_fp8_e4m3fn_scaled.safetensors",
+      "llama_3.1_8b_instruct_fp8_scaled.safetensors",
+      "ae.safetensors"
+    ],
+    "required_nodes": [
+      "CLIPTextEncode",
+      "EmptySD3LatentImage",
+      "KSampler",
+      "ModelSamplingSD3",
+      "QuadrupleCLIPLoader",
+      "SaveImage",
+      "UNETLoader",
+      "VAEDecode",
+      "VAELoader"
+    ],
+    "patch_slots": {
+      "prompt": {
+        "node_id": "85",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "seed": {
+        "node_id": "94",
+        "input": "seed",
+        "class_type": "KSampler"
+      },
+      "width": {
+        "node_id": "84",
+        "input": "width",
+        "class_type": "EmptySD3LatentImage"
+      },
+      "height": {
+        "node_id": "84",
+        "input": "height",
+        "class_type": "EmptySD3LatentImage"
+      },
+      "filename_prefix": {
+        "node_id": "88",
+        "input": "filename_prefix",
+        "class_type": "SaveImage"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 2048,
+      "multiple_of": 16
+    }
+  },
+  {
+    "id": "zimage_turbo",
+    "purpose": "text_to_image_alt",
+    "filename": "zimage_turbo.api.json",
+    "sha256": "ab8c5eff31d10ebf592f199da00fc6123050755b3a29d335ba79960b36c0a066",
+    "requires_gpu": true,
+    "gpu_vram_mb": 12000,
+    "model_files": [
+      "z_image_turbo_int8_convrot.safetensors",
+      "qwen_3_4b.safetensors",
+      "ae.safetensors"
+    ],
+    "required_nodes": [
+      "CLIPLoader",
+      "CLIPTextEncode",
+      "ConditioningZeroOut",
+      "EmptySD3LatentImage",
+      "KSampler",
+      "ModelSamplingAuraFlow",
+      "SaveImage",
+      "UNETLoader",
+      "VAEDecode",
+      "VAELoader"
+    ],
+    "patch_slots": {
+      "prompt": {
+        "node_id": "5",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "seed": {
+        "node_id": "8",
+        "input": "seed",
+        "class_type": "KSampler"
+      },
+      "width": {
+        "node_id": "7",
+        "input": "width",
+        "class_type": "EmptySD3LatentImage"
+      },
+      "height": {
+        "node_id": "7",
+        "input": "height",
+        "class_type": "EmptySD3LatentImage"
+      },
+      "filename_prefix": {
+        "node_id": "10",
+        "input": "filename_prefix",
+        "class_type": "SaveImage"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 2048,
+      "multiple_of": 16
+    }
   }
 ]

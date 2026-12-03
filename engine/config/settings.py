@@ -1,6 +1,7 @@
 import os
 import sys
 from pathlib import Path
+from typing import Literal
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field
 
@@ -25,15 +26,18 @@ class Settings(BaseSettings):
         default_factory=lambda: Path(os.getenv("PANELFLOW_WORKSPACE_ROOT", str(_get_default_app_data() / "projects")))
     )
     database_url: str | None = None
+
+    # "compiler" makes autopilot use the local narration compiler (PANELFLOW_NARRATION_ENGINE)
+    narration_engine: Literal["legacy", "compiler"] = "legacy"
     
     # Engine Network & API
     api_host: str = "127.0.0.1"
     api_port: int = 8765
     cors_origins: list[str] = [
-        "http://localhost:5173",
+        "http://localhost:5273",
         "http://localhost:5174",
         "http://localhost:8765",
-        "http://127.0.0.1:5173",
+        "http://127.0.0.1:5273",
         "http://127.0.0.1:5174",
         "http://127.0.0.1:8765",
         "tauri://localhost",
@@ -88,3 +92,7 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+# Saved Settings-page locations (tools, models, addresses) become environment variables before other modules read them.
+from engine.config import locations as _locations  # noqa: E402
+_locations.apply_saved(settings.app_data_dir)

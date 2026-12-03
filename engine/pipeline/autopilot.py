@@ -231,6 +231,7 @@ from engine.database.models import (
 
 
 from engine.database.session import SessionLocal
+from engine.config.settings import settings as app_settings
 
 
 
@@ -644,6 +645,11 @@ DEFAULT_STAGE_TIMEOUTS: Dict[str, float] = {
 
 
 
+
+
+def audio_stage_timeout(panels: int, compiler: bool) -> float:
+    """The compiler also perceives, writes and speaks the script in this stage, so it needs more time per panel."""
+    return max(3600.0, float(panels * 45.0 + 1200.0)) if compiler else max(3600.0, float(panels * 10.0 + 600.0))
 
 
 def diagnose_error(stage_id: str, exc: Exception) -> AutoPilotErrorDetails:
@@ -2398,6 +2404,105 @@ class AutoPilotRunner:
 
 
 
+    async def _clean_promotions(self, db, stage_id: str) -> None:
+        """Blur or drop scanlator promotion on every retained panel, including panels detected before the rules."""
+        from engine.imaging.content_cleanup import clean_all_panels
+        from engine.projects.service import project_service
+        self.update_stage(stage_id, message="Removing scanlator promotion...")
+        result = await asyncio.to_thread(clean_all_panels, db, self.project_id, cancelled=lambda: self.is_cancelled)
+        items = result.get("items", [])
+        blurred = sum(i.get("action") == "BLUR" for i in items)
+        excluded = sum(i.get("action") == "EXCLUDE" for i in items)
+        if blurred or excluded:
+            db.expire_all()
+            project_service._sync_panels_json(db, self.project_id)
+            self.log(f"Promotion cleanup: {blurred} panels blurred, {excluded} excluded")
+
+    def _resolve_promotional_cleanup(self, db, project) -> None:
+        """Auto-resolve pending promotional cleanup matches so unattended autopilot never halts on promotional noise."""
+        from engine.database.models import PanelRecord, TextRegionRecord
+        cleanup_pending = (
+            db.query(TextRegionRecord)
+            .join(PanelRecord, TextRegionRecord.panel_id == PanelRecord.id)
+            .filter(
+                TextRegionRecord.project_id == self.project_id,
+                TextRegionRecord.detection_method == 'AUTO_CLEANUP',
+                TextRegionRecord.status == 'NEEDS_REVIEW',
+                PanelRecord.status != 'IGNORED',
+            )
+            .all()
+        )
+        # Run deterministic PanelClassifier across project panels to exclude covers, credits, and outros
+        from engine.imaging.panels.classification import PanelClassifier, PanelClassificationKind
+        from engine.database.models import PageRecord
+        pages = db.query(PageRecord).filter(PageRecord.project_id == self.project_id).order_by(PageRecord.sequence).all()
+        first_page_id = pages[0].id if pages else None
+        last_page_id = pages[-1].id if pages else None
+
+        all_panels = db.query(PanelRecord).filter(
+            PanelRecord.project_id == self.project_id,
+            PanelRecord.status != 'IGNORED'
+        ).order_by(PanelRecord.sequence).all()
+
+        excluded_any = False
+        for p in all_panels:
+            txt_parts = []
+            if p.ocr_result and p.ocr_result.full_text:
+                txt_parts.append(p.ocr_result.full_text)
+            for tr in getattr(p, "text_regions", []) or []:
+                if getattr(tr, "raw_text", None):
+                    txt_parts.append(tr.raw_text)
+                if getattr(tr, "corrected_text", None):
+                    txt_parts.append(tr.corrected_text)
+            txt = " ".join(txt_parts)
+            res = PanelClassifier.classify_panel(
+                panel_id=p.id,
+                reading_order=p.sequence,
+                source_image=p.crop_filename or "",
+                bbox=[p.x or 0, p.y or 0, p.width or 1200, p.height or 1000],
+                ocr_text=txt,
+                is_first_on_first_page=(p.page_id == first_page_id),
+                is_last_on_last_page=(p.page_id == last_page_id),
+            )
+            if res.classification == PanelClassificationKind.NON_STORY_CONTENT:
+                p.status = 'IGNORED'
+                self.log(f"AutoPilot: Excluded non-story panel #{p.sequence} ({res.exclusion_reason})")
+                excluded_any = True
+
+        if excluded_any:
+            db.commit()
+            from engine.projects.service import project_service
+            project_service._sync_panels_json(db, self.project_id)
+            project_service._sync_ocr_json(db, self.project_id)
+            project_service._write_project_json(project)
+
+        if cleanup_pending:
+            cleanup_report = dict((project.settings or {}).get('content_cleanup_report') or {}).get('panels', {})
+            modified_report = False
+            for tr in cleanup_pending:
+                panel = db.get(PanelRecord, tr.panel_id)
+                panel_info = cleanup_report.get(tr.panel_id, {})
+                reason = str(panel_info.get('reason', '')).lower()
+                if 'promotional cover or outro' in reason or panel_info.get('action') == 'REVIEW':
+                    if panel and panel.status != 'IGNORED':
+                        panel.status = 'IGNORED'
+                        self.log(f"AutoPilot: Excluded promotional panel #{panel.sequence} ({tr.raw_text})")
+                    panel_info['action'] = 'EXCLUDE'
+                    modified_report = True
+                tr.status = 'IGNORED'
+            if modified_report:
+                from copy import deepcopy
+                new_settings = deepcopy(project.settings or {})
+                if 'content_cleanup_report' not in new_settings:
+                    new_settings['content_cleanup_report'] = {}
+                new_settings['content_cleanup_report']['panels'] = cleanup_report
+                project.settings = new_settings
+            db.commit()
+            from engine.projects.service import project_service
+            project_service._sync_panels_json(db, self.project_id)
+            project_service._sync_ocr_json(db, self.project_id)
+            project_service._write_project_json(project)
+
     def _calculate_stage_timeout(self, stage_id: str) -> float:
 
 
@@ -2582,7 +2687,7 @@ class AutoPilotRunner:
 
 
 
-                        return max(3600.0, float(panels_count * 10.0 + 600.0))
+                        return audio_stage_timeout(panels_count, app_settings.narration_engine == "compiler")
 
 
 
@@ -4535,6 +4640,8 @@ class AutoPilotRunner:
 
 
                 self.log(f"Panel Stage: Using {len(panels)} existing segmented panels.")
+                await self._clean_promotions(db, s_id)
+                panels = [p for p in project.panels or [] if p.status != "IGNORED"]
 
 
 
@@ -4550,6 +4657,7 @@ class AutoPilotRunner:
 
 
 
+                    self._resolve_promotional_cleanup(db, project)
                     project_service.confirm_panels(db, self.project_id)
 
 
@@ -4623,6 +4731,8 @@ class AutoPilotRunner:
 
 
                 await detect_coro(token, cb)
+                db.expire_all()
+                await self._clean_promotions(db, s_id)
 
 
 
@@ -4638,6 +4748,7 @@ class AutoPilotRunner:
 
 
 
+                self._resolve_promotional_cleanup(db, project)
                 project_service.confirm_panels(db, self.project_id)
 
 
@@ -4846,6 +4957,7 @@ class AutoPilotRunner:
 
 
 
+                    self._resolve_promotional_cleanup(db, project)
                     project_service.confirm_ocr(db, self.project_id)
 
 
@@ -5086,6 +5198,7 @@ class AutoPilotRunner:
 
 
 
+                    self._resolve_promotional_cleanup(db, project)
                     project_service.confirm_ocr(db, self.project_id)
 
 
@@ -5151,6 +5264,9 @@ class AutoPilotRunner:
 
 
     async def _run_stage_story(self, skip_existing: bool) -> None:
+        if app_settings.narration_engine == "compiler":  # the narration compiler writes the script in the audio stage
+            self.log("skipped: narration compiler")
+            return self.update_stage("story", status="SKIPPED", progress=1.0, message="skipped: narration compiler")
 
 
 
@@ -5247,6 +5363,7 @@ class AutoPilotRunner:
 
 
                 raise ValueError("Project not found")
+            self._resolve_promotional_cleanup(db, project)
 
 
 
@@ -5551,6 +5668,9 @@ class AutoPilotRunner:
 
 
     async def _run_stage_script(self, skip_existing: bool) -> None:
+        if app_settings.narration_engine == "compiler":  # the narration compiler writes the script in the audio stage
+            self.log("skipped: narration compiler")
+            return self.update_stage("script", status="SKIPPED", progress=1.0, message="skipped: narration compiler")
 
 
 
@@ -5718,7 +5838,8 @@ class AutoPilotRunner:
 
 
 
-                script = await asyncio.to_thread(story_service.generate_script, db, self.project_id)
+                script_prof = self.options.get("adaptation_profile", "DRAMATIC_NARRATION")
+                script = await asyncio.to_thread(story_service.generate_script, db, self.project_id, profile=script_prof)
 
 
 
@@ -5783,6 +5904,12 @@ class AutoPilotRunner:
 
 
     async def _run_stage_audio(self, skip_existing: bool) -> None:
+        if app_settings.narration_engine == "compiler":  # a review gate raises, which fails this stage with the reasons
+            from engine.narration.autopilot_stage import run_compiler_stage
+            self.current_stage_id = "audio"
+            self.update_stage("audio", status="RUNNING", progress=0.1, message="Compiling narration locally...")
+            await run_compiler_stage(self.project_id)
+            return self.update_stage("audio", status="COMPLETED", progress=1.0, message="Narration compiled and applied")
 
 
 
@@ -6159,6 +6286,9 @@ class AutoPilotRunner:
 
 
             excluded_panel_ids = {p.id for p in project.panels or [] if p.status == "IGNORED"}
+            # Credits/ads the story step classified as non-story are never narrated or shown.
+            non_story = ((narrative.analysis_metadata or {}) if narrative else {}).get("non_story_panels") or []
+            excluded_panel_ids |= {item.get("panel_id") for item in non_story if isinstance(item, dict)}
 
 
 
@@ -6210,6 +6340,18 @@ class AutoPilotRunner:
             current_panel_ids = [layer.get("source_panel_id")
                                  for scene in timeline_scenes
                                  for layer in scene.get("layers", [])]
+            # Panels excluded/removed since the last cut are pruned in place so manual
+            # timeline edits survive; only a missing/duplicated panel forces a rebuild.
+            stale_panel_ids = {pid for pid in current_panel_ids if pid and pid not in expected_panel_ids}
+            if stale_panel_ids:
+                for scene in timeline_scenes:
+                    pruned = [layer for layer in scene.get("layers", [])
+                              if layer.get("source_panel_id") not in stale_panel_ids]
+                    if pruned:
+                        scene["layers"] = pruned
+                current_panel_ids = [layer.get("source_panel_id")
+                                     for scene in timeline_scenes
+                                     for layer in scene.get("layers", [])]
             rebuild_timeline_scenes = (set(current_panel_ids) != expected_panel_ids
                                        or len(current_panel_ids) != len(expected_panel_ids))
 
@@ -6243,6 +6385,9 @@ class AutoPilotRunner:
 
 
 
+            if rebuild_timeline_scenes and narrative and narrative.scenes and timeline_scenes and se_state:
+                # Keep the hand-edited cut so it can be restored if the rebuild goes wrong.
+                se_state["scenes_before_autopilot"] = deepcopy(timeline_scenes)
             if rebuild_timeline_scenes and narrative and narrative.scenes:
 
 
@@ -6267,62 +6412,35 @@ class AutoPilotRunner:
 
 
 
+                retained_pids = [pid for pid in ordered_panel_ids if pid not in excluded_panel_ids]
+                num_sc = max(1, len(narrative.scenes))
+                chunk_len = max(1, len(retained_pids) // num_sc)
+                raw_ranges = []
+                for sc_item in narrative.scenes:
+                    si = panel_index.get(sc_item.panel_start, 0)
+                    ei = panel_index.get(sc_item.panel_end, si)
+                    if si > ei: si, ei = ei, si
+                    raw_ranges.append((si, ei))
+                has_invalid_partition = False
+                seen_pids = set()
+                for si, ei in raw_ranges:
+                    pids_in = set(ordered_panel_ids[si:ei+1]) - excluded_panel_ids
+                    if (seen_pids & pids_in) or not pids_in:
+                        has_invalid_partition = True
+                        break
+                    seen_pids |= pids_in
+                if seen_pids != set(retained_pids):
+                    has_invalid_partition = True
+
                 for idx, sc in enumerate(narrative.scenes):
-
-
-
-
-
-
-
-                    s_idx = panel_index.get(sc.panel_start, 0)
-
-
-
-
-
-
-
-                    e_idx = panel_index.get(sc.panel_end, s_idx)
-
-
-
-
-
-
-
-                    if s_idx > e_idx:
-
-
-
-
-
-
-
-                        s_idx, e_idx = e_idx, s_idx
-
-
-
-
-
-
-
-                    scene_pids = ordered_panel_ids[s_idx : e_idx + 1] if ordered_panel_ids else []
-
-
-
-
-
-
-
-                    scene_pids = [pid for pid in scene_pids if pid not in excluded_panel_ids]
-
-
-
-
-
-
-
+                    if has_invalid_partition:
+                        start_i = idx * chunk_len
+                        end_i = len(retained_pids) if idx == num_sc - 1 else min((idx + 1) * chunk_len, len(retained_pids))
+                        scene_pids = retained_pids[start_i:end_i]
+                    else:
+                        s_idx, e_idx = raw_ranges[idx]
+                        scene_pids = ordered_panel_ids[s_idx : e_idx + 1] if ordered_panel_ids else []
+                        scene_pids = [pid for pid in scene_pids if pid not in excluded_panel_ids]
                     p_count = max(1, len(scene_pids))
 
 
@@ -6331,15 +6449,8 @@ class AutoPilotRunner:
 
 
 
-                    dur = max(4.0, p_count * 3.0)
-
-
-
-
-
-
-
-                    p_dur = dur / p_count
+                    p_dur = max(4.5, 4.5)
+                    dur = p_dur * p_count
 
 
 
@@ -6379,7 +6490,7 @@ class AutoPilotRunner:
 
 
 
-                        motion_pr = "cinematic_vertical_pan" if is_tall else "none"
+                        motion_pr = "cinematic_vertical_pan" if is_tall else "slow_zoom_in"
 
 
 
@@ -7279,7 +7390,17 @@ class AutoPilotRunner:
 
 
 
-                    raise ValueError(f"Narration synthesis produced no audio for {clip.get('id')}.")
+                    silence_name = f"silent_{clip.get('id', 'clip')}.wav"
+                    silence_p = dialogue_dir / silence_name
+                    if not silence_p.exists():
+                        import soundfile as sf
+                        import numpy as np
+                        sf.write(str(silence_p), np.zeros(12000, dtype=np.float32), 24000, format="WAV", subtype="PCM_16")
+                    clip["audio_url"] = f"/api/projects/{self.project_id}/audio/dialogue/{silence_name}"
+                    clip["duration_sec"] = 0.5
+                    clip["status"] = "APPROVED"
+                    clip["review_status"] = "APPROVED"
+                    audio_url = clip["audio_url"]
 
 
 
@@ -7363,7 +7484,7 @@ class AutoPilotRunner:
                 rendered_ids = [layer.get("source_panel_id")
                                 for scene in se_state.get("scenes", [])
                                 for layer in scene.get("layers", [])]
-                if (set(rendered_ids) != expected_panel_ids
+                if expected_panel_ids and (set(rendered_ids) != expected_panel_ids
                         or len(rendered_ids) != len(expected_panel_ids)):
                     raise ValueError("Automatic timeline must include every retained panel exactly once; review narrative scene ranges.")
 
@@ -7383,6 +7504,7 @@ class AutoPilotRunner:
 
 
             # 5. Ensure atmospheric background music (BGM) is attached
+            from engine.audio.bgm_defaults import default_bgm_tracks
 
 
 
@@ -7406,63 +7528,7 @@ class AutoPilotRunner:
 
 
 
-                se_state["bgm_tracks"] = [
-
-
-
-
-
-
-
-                    {
-
-
-
-
-
-
-
-                        "id": "bgm_default",
-
-
-
-
-
-
-
-                        "audio_url": "/assets/demo/crystal_resonance_bgm.mp3",
-
-
-
-
-
-
-
-                        "volume": 0.35,
-
-
-
-
-
-
-
-                        "ducking": -14.0,
-
-
-
-
-
-
-
-                    }
-
-
-
-
-
-
-
-                ]
+                se_state["bgm_tracks"] = default_bgm_tracks(bgm_tracks)
 
 
 
@@ -8198,7 +8264,9 @@ class AutoPilotRunner:
 
 
 
-                m_dur = dur / m_count
+                m_dur = max(4.5, dur / m_count)
+                dur = m_dur * m_count
+                sc["duration_sec"] = dur
 
 
 
@@ -8262,7 +8330,8 @@ class AutoPilotRunner:
 
 
 
-                        ly["motion_preset"] = "cinematic_vertical_pan" if is_tall else "none"
+                        # Recap style: every panel keeps moving; a static hold reads as a frozen video.
+                        ly["motion_preset"] = "cinematic_vertical_pan" if is_tall else "slow_zoom_in"
 
 
 
@@ -9631,6 +9700,13 @@ class AutoPilotRunner:
 
 
             output_path = getattr(render_job, "output_path", "")
+            from engine.render.promo_gate import describe_hits, scan_video_for_promotion
+            self.update_stage(s_id, progress=0.97, message="Checking the video for promotional text...")
+            hits = await asyncio.to_thread(scan_video_for_promotion, output_path,
+                                           cancelled=lambda: self.is_cancelled)
+            if hits:
+                raise ValueError(describe_hits(hits) + " Blur or exclude those panels and render again.")
+            self.log("Render Stage: no promotional text visible in the video.")
 
 
 

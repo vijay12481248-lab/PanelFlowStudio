@@ -726,11 +726,9 @@ class TimelineCompiler:
 
 
 
-        # Measured speech already establishes the timeline. Stretching panels here
-        # creates silent gaps and moves visuals away from their narration cues.
-        if state.get("narration_clips"):
-            min_panel_duration = None
-        scenes = self._resolve_scene_timing(state.get("scenes", []), min_panel_duration=min_panel_duration)
+        # Enforce minimum panel duration (at least 4.5s) for smooth recap presentation
+        effective_min = max(4.0, float(min_panel_duration or 4.5))
+        scenes = self._resolve_scene_timing(state.get("scenes", []), min_panel_duration=effective_min)
 
         if not scenes:
 
@@ -1118,6 +1116,16 @@ class TimelineCompiler:
                             'duration_sec': duration,
                         }
                         break
+
+            if motion_graphic_spec and motion_graphic_spec['preset_id'] == 'motionkit':
+                lines = []
+                for clip in narration_clips:
+                    c_start = float(clip.get("start_time_sec", 0.0))
+                    audio = self._resolve_audio_path(clip.get("audio_url"), workspace_path) if clip.get("audio_url") else None
+                    if audio and start_time <= c_start < end_time:
+                        lines.append({"at": c_start - start_time, "audio_path": audio, "text": clip.get("text", "").strip()})
+                if lines:
+                    motion_graphic_spec['props'] = {**motion_graphic_spec['props'], 'narration': lines}
 
             shot_plans.append(
 
