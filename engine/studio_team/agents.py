@@ -20,7 +20,7 @@ from .tools import FORBIDDEN_NAME_PARTS, ToolRegistry
 MAX_PROMPT_CHARS = 1200
 GUIDES_DIR = Path(__file__).resolve().parent / "atlas" / "guides"
 
-_COMMON_TOOLS = ("atlas_ask", "send_message", "read_inbox")
+_COMMON_TOOLS = ("atlas_ask", "send_message", "read_inbox", "memory_search", "memory_get_capsule", "memory_record_finding")
 
 _RULES = (
     "Rules: before choosing a model, workflow or setting, call atlas_ask; never guess a recipe. "

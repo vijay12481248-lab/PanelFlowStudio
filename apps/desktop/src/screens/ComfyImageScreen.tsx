@@ -49,6 +49,7 @@ export const ComfyImageScreen: React.FC<ComfyImageScreenProps> = ({ project, onB
   const [webResult, setWebResult] = useState<BrowserBridgeResult | null>(null);
   const [bridgeStatus, setBridgeStatus] = useState<BrowserBridgeStatus | null>(null);
   const [copiedText, setCopiedText] = useState(false);
+  const [stagedSuccess, setStagedSuccess] = useState<string | null>(null);
 
   // Local ComfyUI state
   const [workflows, setWorkflows] = useState<ComfyWorkflowInfo[]>([]);
@@ -266,6 +267,27 @@ export const ComfyImageScreen: React.FC<ComfyImageScreenProps> = ({ project, onB
     } finally {
       setWebSubmitting(false);
       setWebStep(null);
+    }
+  };
+
+  const handleStagePrompt = async () => {
+    if (!webPrompt.trim()) return;
+    try {
+      const res = await api.stageBrowserBridgePrompt({
+        provider_id: selectedPreset,
+        prompt: webPrompt,
+        project_id: project.id,
+      });
+      setStagedSuccess(res.message || "Prompt staged in browser extension!");
+      setTimeout(() => setStagedSuccess(null), 4000);
+    } catch (err: any) {
+      reportError({
+        title: "Prompt Staging Failed",
+        message: err.message || "Failed to stage prompt into browser extension.",
+        severity: "error",
+        source: "pipeline",
+        projectId: project.id,
+      });
     }
   };
 
@@ -497,16 +519,34 @@ export const ComfyImageScreen: React.FC<ComfyImageScreenProps> = ({ project, onB
               </div>
             )}
 
-            {/* Submit Action */}
-            <Button
-              variant="primary"
-              onClick={handleExecuteWebAI}
-              disabled={webSubmitting || !webUrl || webPrompt.trim().length < 2}
-              className="w-full justify-center py-2.5 font-semibold text-sm"
-            >
-              <Icons.Sparkles className="w-4 h-4 mr-2" />
-              {webSubmitting ? "Executing & Extracting Results..." : "Execute Prompt on Web AI"}
-            </Button>
+            {/* Success feedback for staged prompt */}
+            {stagedSuccess && (
+              <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-2.5 text-xs text-emerald-400 font-medium text-center">
+                ✓ {stagedSuccess}
+              </div>
+            )}
+
+            {/* Actions */}
+            <div className="flex gap-2">
+              <Button
+                variant="secondary"
+                onClick={handleStagePrompt}
+                disabled={webSubmitting || webPrompt.trim().length < 2}
+                className="flex-1 justify-center py-2.5 font-semibold text-xs"
+                title="Stages the prompt in your open Meta AI / browser tab for user review"
+              >
+                📥 Stage in Browser Tab
+              </Button>
+              <Button
+                variant="primary"
+                onClick={handleExecuteWebAI}
+                disabled={webSubmitting || !webUrl || webPrompt.trim().length < 2}
+                className="flex-1 justify-center py-2.5 font-semibold text-xs"
+              >
+                <Icons.Sparkles className="w-4 h-4 mr-1.5" />
+                {webSubmitting ? "Executing..." : "Execute on Web AI"}
+              </Button>
+            </div>
           </Card>
 
           {/* Right: Extracted Result Panel */}

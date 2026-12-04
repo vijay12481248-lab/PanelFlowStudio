@@ -1,10 +1,14 @@
 {
   "name": "gamer_boy",
   "owner_note": "The owner's own character (two reference pictures in this folder, master prompt in master_prompt.txt). Same boy in every picture.",
-  "refs": ["ref1_happy_gaming.webp", "ref2_shocked.webp"],
+  "refs": [
+    "ref1_happy_gaming.webp",
+    "ref2_shocked.webp"
+  ],
   "chars": "the same young gamer boy aged 20-22 with slim young-adult proportions (a grown young man, not a child): messy spiky black hair with volume on top, large expressive cartoon eyes with brown irises, thick black eyebrows, light skin with a slight blush on the cheeks, a gray hoodie with drawstrings and a front pocket, gray cargo pants with side pockets, black sneakers with solid black uppers and thin white soles, a blue over-ear gaming headset with a boom mic on the left side worn on his head, a black PlayStation-style game controller",
   "style": "modern viral YouTube story animation style, 2D digital illustration, clean bold black outlines, soft cel-shading, flat vibrant clean colours, Pixar and anime inspired character design, highly expressive exaggerated face with big eyes, sharp focus, ultra detailed, even soft studio lighting with gentle shadows, vertical 9:16 composition with the whole character visible from head to sneakers, tidy uncluttered background, blank screens and blank walls, a single character alone in the picture",
   "clip_style": "Keep the same clean 2D cartoon look with bold black outlines and soft cel-shading; the boy keeps his spiky black hair, blue headset, gray hoodie, gray cargo pants and black sneakers. Only the described body action moves. The camera is a fixed Static Shot. No new objects appear, no camera movement.",
   "thumb_look": "modern viral YouTube thumbnail illustration, 2D digital cartoon, clean bold black outlines, soft cel-shading, flat vibrant saturated colours, Pixar and anime inspired, one huge highly expressive exaggerated face with big eyes in the centre, vertical 9:16 composition, tidy background with a soft glow, empty space at the top and bottom, blank screens, a single character alone in the picture",
-  "white_background_rule": "The master prompt's 'plain white background, centered, full body' is the character-sheet rule. Story pictures keep the look (outlines, cel-shading, flat vibrant colour, even soft light, same outfit and headset) but get a real background that fits the beat; use plain white only for character sheets and cut-outs."
+  "white_background_rule": "The master prompt's 'plain white background, centered, full body' is the character-sheet rule. Story pictures keep the look (outlines, cel-shading, flat vibrant colour, even soft light, same outfit and headset) but get a real background that fits the beat; use plain white only for character sheets and cut-outs.",
+  "who": "the young gamer in the gray hoodie and blue headset"
 }

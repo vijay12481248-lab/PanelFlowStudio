@@ -222,8 +222,67 @@ class ComfyJudge(_Base):
         return await asyncio.to_thread(self._run_sync, image, prompt)
 
 
+
+
+class WebBridgeVisionJudge(_Base):
+    """Frontier vision judge using ChatGPT (GPT-4o) or Google Gemini via the Universal Web AI Bridge.
+
+    Operates without local VRAM consumption or token costs. Can be used as a high-confidence
+    tie-breaker or primary judge when REEL_ANATOMY_FRONTIER=1 or when local models are unavailable.
+    """
+
+    def __init__(self, provider: str = "auto", timeout_s: float = 90.0, name: str = "frontier-vision"):
+        self.name = name
+        self.provider = provider
+        self.timeout_s = timeout_s
+
+    async def _ask(self, image, prompt: str) -> str:
+        import base64
+        from engine.api.routers.browser_bridge import (
+            InspectImageRequest,
+            queue_vision_inspection,
+            state_manager,
+        )
+
+        data = image if isinstance(image, bytes) else Path(image).read_bytes()
+        b64 = base64.b64encode(data).decode("utf-8")
+
+        req = InspectImageRequest(
+            provider_id=self.provider,
+            prompt=prompt,
+            image_base64=b64,
+            image_mime_type="image/png",
+            review_preset="custom",
+        )
+
+        res = queue_vision_inspection(req)
+        cmd_id = res.get("command_id")
+        if not cmd_id:
+            return ""
+
+        deadline = time.monotonic() + self.timeout_s
+        while time.monotonic() < deadline:
+            cmd = state_manager.command_history.get(cmd_id)
+            if cmd:
+                status = cmd.get("status")
+                if status == "COMPLETED":
+                    text = (
+                        cmd.get("markdown")
+                        or cmd.get("text")
+                        or (cmd.get("payload") or {}).get("raw_text")
+                        or (cmd.get("payload") or {}).get("markdown")
+                        or ""
+                    )
+                    return str(text)
+                elif status == "FAILED":
+                    return ""
+            await asyncio.sleep(0.4)
+
+        return ""
+
 async def available_judges(provider, client) -> list[Judge]:
-    """The Ollama judge always; the ComfyUI judge only when ComfyUI has the `TextGenerate` node and the Qwen3-VL file. Never raises."""
+    """The Ollama judge always; the ComfyUI judge only when ComfyUI has the `TextGenerate` node and the Qwen3-VL file.
+    When REEL_ANATOMY_FRONTIER=1 is set, appends the zero-VRAM WebBridgeVisionJudge. Never raises."""
     judges: list[Judge] = [OllamaJudge(provider)]
     try:
         catalog = await asyncio.to_thread(client.node_catalog)
@@ -233,6 +292,8 @@ async def available_judges(provider, client) -> list[Judge]:
             judges.append(candidate)
     except Exception:
         pass
+    if os.environ.get("REEL_ANATOMY_FRONTIER") == "1":
+        judges.append(WebBridgeVisionJudge())
     return judges
 
 

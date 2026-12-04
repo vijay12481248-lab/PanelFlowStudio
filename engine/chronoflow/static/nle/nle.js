@@ -70,8 +70,10 @@
     hist.checkpoint();
     Object.keys(tl).forEach((k) => delete tl[k]); Object.assign(tl, rec.timeline);
     if (!Array.isArray(tl.dismissedSrcs)) tl.dismissedSrcs = [];
+    if (!tl.aspect) tl.aspect = '16:9';
     normalizeFx();
     try { localStorage.setItem(key(), JSON.stringify(tl)); } catch (e) { /* private mode */ }
+    applyAspectRatioUI();
     renderAll(); refreshAt(); emit('load', tl);
     status(`Timeline updated by ${rec.source === 'agent' ? 'an agent' : 'another window'} (version ${rec.version}). Ctrl+Z undoes it.`);
   }
@@ -84,6 +86,8 @@
       Object.keys(tl).forEach((k) => delete tl[k]);
       Object.assign(tl, saved);
       if (!Array.isArray(tl.dismissedSrcs)) tl.dismissedSrcs = [];
+      if (!tl.aspect) tl.aspect = '16:9';
+      applyAspectRatioUI();
       return true;
     } catch (e) { return false; }
   }
@@ -216,6 +220,10 @@
       });
     }
     tl.fps = infos[0].fps || tl.fps;
+    if (job && (job.aspect_ratio || job.aspect)) {
+      tl.aspect = job.aspect_ratio || job.aspect;
+    }
+    applyAspectRatioUI();
     if (!serverRec) pushServer();                                   // first time: put this timeline where agents can see it
     zoomFit(true);
     renderAll();
@@ -326,9 +334,108 @@
     if (!blend) { decks.forEach((d) => { d.el.style.opacity = ''; d.el.style.zIndex = ''; }); return; }
     const p = clamp(blend.progress, 0, 1), dip = blend.kind === 'fadeblack', out = decks[1 - inIdx].el, inn = decks[inIdx].el;
     out.style.zIndex = 1; inn.style.zIndex = 2;
-    out.style.opacity = dip ? Math.max(0, 1 - 2 * p) : 1;
-    inn.style.opacity = dip ? Math.max(0, 2 * p - 1) : p;
-    applyGain(1 - inIdx, blend.from, 1 - p); applyGain(inIdx, inClip, p);
+    if (blend.kind === 'j_cut') {
+      out.style.opacity = p >= 1 ? 0 : 1;
+      inn.style.opacity = p >= 1 ? 1 : 0;
+      applyGain(1 - inIdx, blend.from, 1.0);
+      applyGain(inIdx, inClip, p);
+    } else if (blend.kind === 'l_cut') {
+      out.style.opacity = 0;
+      inn.style.opacity = 1;
+      applyGain(1 - inIdx, blend.from, 1 - p);
+      applyGain(inIdx, inClip, 1.0);
+    } else {
+      out.style.opacity = dip ? Math.max(0, 1 - 2 * p) : 1;
+      inn.style.opacity = dip ? Math.max(0, 2 * p - 1) : p;
+      applyGain(1 - inIdx, blend.from, 1 - p);
+      applyGain(inIdx, inClip, p);
+    }
+  }
+
+  function applyMotionTransform(t, hit) {
+    if (!decks || !decks.length || !decks[active]) return;
+    const el = decks[active].el;
+    if (!hit || !hit.clip || !hit.clip.motion) {
+      if (el && el.style.transform) el.style.transform = '';
+      return;
+    }
+    const m = hit.clip.motion;
+    const dur = hit.end - hit.start;
+    const p = dur > 0 ? clamp((t - hit.start) / dur, 0, 1) : 0;
+    const ep = p * p * (3 - 2 * p); // smoothstep
+    const z0 = m.zoom_start != null ? m.zoom_start : 1.0;
+    const z1 = m.zoom_end != null ? m.zoom_end : 1.12;
+    const x0 = m.pan_x_start || 0, x1 = m.pan_x_end || 0;
+    const y0 = m.pan_y_start || 0, y1 = m.pan_y_end || 0;
+    const curZ = z0 + (z1 - z0) * ep;
+    const curX = x0 + (x1 - x0) * ep;
+    const curY = y0 + (y1 - y0) * ep;
+    el.style.transform = `scale(${curZ.toFixed(4)}) translate(${curX.toFixed(2)}%, ${curY.toFixed(2)}%)`;
+    el.style.transformOrigin = 'center center';
+  }
+
+  function renderMonitorGPU(t, hit) {
+    if (!window.NLEWebGPU || !window.NLEWebGPU.isSupported() || !hit || !hit.clip) return false;
+    const activeDeck = decks[active];
+    if (!activeDeck || !activeDeck.el) return false;
+
+    const m = hit.clip.motion || {};
+    const dur = hit.end - hit.start;
+    const p = dur > 0 ? clamp((t - hit.start) / dur, 0, 1) : 0;
+    const ep = p * p * (3 - 2 * p);
+
+    const z0 = m.zoom_start != null ? m.zoom_start : 1.0;
+    const z1 = m.zoom_end != null ? m.zoom_end : 1.12;
+    const x0 = m.pan_x_start || 0, x1 = m.pan_x_end || 0;
+    const y0 = m.pan_y_start || 0, y1 = m.pan_y_end || 0;
+    const curZ = z0 + (z1 - z0) * ep;
+    const curX = x0 + (x1 - x0) * ep;
+    const curY = y0 + (y1 - y0) * ep;
+
+    let transType = 0;
+    let transProg = 0;
+    let transEl = null;
+    let sourceElement = activeDeck.el;
+    if (hit.blend) {
+      if (hit.blend.kind === 'fadeblack') {
+        transType = 2;
+        transProg = clamp(hit.blend.progress, 0, 1);
+      } else if (hit.blend.kind === 'j_cut') {
+        transType = 0;
+        transProg = 0;
+        const outDeck = decks[standby()];
+        if (outDeck && outDeck.el) sourceElement = outDeck.el;
+      } else if (hit.blend.kind === 'l_cut') {
+        transType = 0;
+        transProg = 0;
+      } else {
+        transType = 1;
+        transProg = clamp(hit.blend.progress, 0, 1);
+      }
+      const o = decks[standby()];
+      if (o && o.el) transEl = o.el;
+    }
+
+    return window.NLEWebGPU.renderFrame({
+      sourceEl: sourceElement,
+      transitionEl: transEl,
+      zoom: curZ,
+      panX: curX,
+      panY: curY,
+      progress: p,
+      transitionType: transType,
+      transitionProgress: transProg,
+      fillPolicy: 1,
+      aspectRatio: tl.aspect || '16:9',
+    });
+  }
+
+  function updateMonitorVisuals(t, hit) {
+    const gpuOk = renderMonitorGPU(t, hit);
+    if (!gpuOk) {
+      if (window.NLEWebGPU) window.NLEWebGPU.hide();
+      applyMotionTransform(t, hit);
+    }
   }
 
   /** Put the picture for timeline time t on screen (paused or while the clock is running). */
@@ -342,6 +449,7 @@
       await Promise.all([loadDeck(decks[inIdx], hit.clip, hit.srcTime), loadDeck(decks[1 - inIdx], hit.blend.from, hit.blend.fromSrc)]);
       if (tok !== seekTok) return;
       active = inIdx; styleBlend(hit.blend, inIdx, hit.clip);
+      updateMonitorVisuals(t, hit);
       return;
     }
     const d = decks[active];
@@ -354,6 +462,7 @@
     }
     if (blendOn) { styleBlend(null); decks[standby()].el.pause(); }
     applyGain(active, hit.clip);
+    updateMonitorVisuals(t, hit);
   }
 
   function updateOverlayImg(t) {
@@ -437,6 +546,7 @@
         }
       }
       updateOverlayImg(t);
+      updateMonitorVisuals(t, hit);
     }
     paintTime(); meterTick();
     raf = requestAnimationFrame(tick);
@@ -535,20 +645,38 @@
     const w = canvas.width = Math.max(2, Math.min(6000, Math.round(canvas.parentNode.clientWidth))), h = canvas.height = H.a1 - 6;
     const g = canvas.getContext('2d'); g.clearRect(0, 0, w, h);
     if (!peaks.length) return;
-    g.fillStyle = '#46d6a3';
+    const mid = h / 2;
+    g.strokeStyle = 'rgba(70, 214, 163, 0.2)';
+    g.lineWidth = 1;
+    g.beginPath(); g.moveTo(0, mid); g.lineTo(w, mid); g.stroke();
+
+    const grad = g.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, '#38bdf8');
+    grad.addColorStop(0.5, '#46d6a3');
+    grad.addColorStop(1, '#38bdf8');
+    g.fillStyle = grad;
+
     const a = (c.in / c.srcDur) * peaks.length, z = (c.out / c.srcDur) * peaks.length;
     for (let x = 0; x < w; x++) {
-      const i = Math.floor(a + (x / w) * (z - a)); const p = Math.min(1, (peaks[i] || 0) * c.volume * 1.4), bh = Math.max(1, p * h);
-      g.fillRect(x, (h - bh) / 2, 1, bh);
+      const i = Math.floor(a + (x / w) * (z - a));
+      const p = Math.min(1, (peaks[i] || 0) * c.volume * 1.4);
+      const bh = Math.max(1, p * (h / 2) * 0.95);
+      g.fillRect(x, mid - bh, 1, bh * 2);
     }
   }
 
   function renderAudio() {
     const lane = root.a1; lane.innerHTML = '';
-    M.layout(tl).forEach(({ clip, start, end }) => {
-      const d = el('div', 'nle-clip audio' + (ui.sel && ui.sel.id === clip.id ? ' sel' : ''));
+    M.layout(tl).forEach(({ clip, start, end, overlap }) => {
+      const isSel = ui.sel && ui.sel.id === clip.id;
+      const isJ = clip.transition === 'j_cut';
+      const isL = clip.transition === 'l_cut';
+      const d = el('div', 'nle-clip audio' + (isSel ? ' sel' : '') + (isJ ? ' j-cut' : '') + (isL ? ' l-cut' : ''));
       Object.assign(d.style, { left: `${tToX(start)}px`, width: `${Math.max(2, tToX(end - start))}px` });
-      d.innerHTML = `<canvas></canvas><div class="lbl">${clip.label} · ${Math.round(clip.volume * 100)}%</div>`;
+      let badge = '';
+      if (isJ) badge = ` <span class="nle-split-badge j">✂️ J-Cut -${overlap.toFixed(1)}s</span>`;
+      else if (isL) badge = ` <span class="nle-split-badge l">✂️ L-Cut +${overlap.toFixed(1)}s</span>`;
+      d.innerHTML = `<canvas></canvas><div class="lbl">${clip.label} · ${Math.round(clip.volume * 100)}%${badge}</div>`;
       d.onclick = () => select({ type: 'clip', id: clip.id });
       lane.appendChild(d); drawWave(d.firstChild, clip); ensurePeaks(clip);
     });
@@ -648,6 +776,11 @@
     const A = ensureAudio(), muted = tl.mutedTracks || [];
     const items = tl.audio.filter((a) => !muted.includes(a.track) && M.soundEnd(a) > t);
     const voice = items.filter((a) => a.track === 'voice').map((a) => [a.start, M.soundEnd(a)]);
+    const clipVoice = (tl.clips || []).filter((c) => c.prompt && (c.prompt.includes('speak') || c.prompt.includes('says') || c.prompt.includes(':') || c.voice)).map((c) => {
+      const loc = M.layout(tl).find((l) => l.clip.id === c.id);
+      return loc ? [loc.start, loc.end] : null;
+    }).filter(Boolean);
+    const allVoice = [...voice, ...clipVoice];
     const bufs = await Promise.all(items.map((a) => sndBuffer(a).catch(() => null)));
     if (tok !== schedTok || !ui.playing) return;
     const now = A.ctx.currentTime + 0.03, t1 = clockBase + ((performance.now() - clockT0) / 1000) * ui.rate + 0.03;   // where the picture will be when these start
@@ -660,10 +793,10 @@
       const env = (tt) => { const x = tt - a.start; return Math.max(0, Math.min(1, a.fadeIn ? x / a.fadeIn : 1, a.fadeOut ? (len - x) / a.fadeOut : 1)); };
       g.gain.setValueAtTime(base * env(from), when);
       if (a.fadeIn && from < a.start + a.fadeIn) g.gain.linearRampToValueAtTime(base, at(a.start + a.fadeIn));
-      if (a.track === 'music') voice.forEach(([v0, v1]) => {   // duck under each voice line, 0.15 s ramps
+      if (a.track === 'music') allVoice.forEach(([v0, v1]) => {   // -8 dB ducking (0.398) with smooth 0.25s attack and 0.40s release
         if (v1 <= from || v0 >= a.start + len) return;
-        g.gain.setValueAtTime(base, Math.max(when, at(v0 - 0.15))); g.gain.linearRampToValueAtTime(base * 0.316, Math.max(when, at(v0)));
-        g.gain.setValueAtTime(base * 0.316, Math.max(when, at(v1))); g.gain.linearRampToValueAtTime(base, Math.max(when, at(v1 + 0.15)));
+        g.gain.setValueAtTime(base, Math.max(when, at(v0 - 0.25))); g.gain.linearRampToValueAtTime(base * 0.398, Math.max(when, at(v0)));
+        g.gain.setValueAtTime(base * 0.398, Math.max(when, at(v1))); g.gain.linearRampToValueAtTime(base, Math.max(when, at(v1 + 0.40)));
       });
       if (a.fadeOut) { const fs = a.start + len - a.fadeOut; if (fs > from) g.gain.setValueAtTime(base, at(fs)); g.gain.linearRampToValueAtTime(0, at(a.start + len)); }
       src.start(when, off, a.out - off);
@@ -735,13 +868,21 @@
       d.classList.toggle('sel', !!ui.sel && ui.sel.id === clip.id);
       d.classList.toggle('multi-sel', !!(ui.selIds && ui.selIds.has(clip.id)));
       Object.assign(d.style, { left: `${tToX(start)}px`, width: `${Math.max(4, tToX(end - start))}px` });
-      d.querySelector('.lbl').textContent = `${clip.label} · ${(end - start).toFixed(2)}s`;
-      d.querySelector('.spd').textContent = clip.speed !== 1 ? `${clip.speed}×` : '';
+      const hasGrade = !!(clip.grade && window.NLEGrade && !window.NLEGrade.isIdentity(clip.grade));
+      const hasFx = !!(clip.fusion && window.NLEFusionGraph && !window.NLEFusionGraph.isIdentity(clip.fusion));
+      const fxTag = (hasGrade ? ' 🎨' : '') + (hasFx ? ' ✨' : '');
+      d.querySelector('.lbl').textContent = `${clip.label}${fxTag} · ${(end - start).toFixed(2)}s`;
+      d.querySelector('.spd').textContent = clip.speed !== 1 ? `${clip.speed}×${clip.speed < 1 ? ' Slow' : ''}` : '';
       const tb = d.querySelector('.nle-trans');
       tb.style.display = overlap > 0 ? 'block' : 'none';
       tb.style.width = `${tToX(overlap)}px`;
-      tb.className = `nle-trans ${clip.transition === 'fadeblack' ? 'dip' : ''}`;
-      tb.title = overlap > 0 ? `${clip.transition === 'fadeblack' ? 'Dip to black' : 'Cross dissolve'} ${overlap.toFixed(2)}s` : '';
+      tb.className = `nle-trans ${clip.transition === 'fadeblack' ? 'dip' : (clip.transition === 'j_cut' ? 'j-cut' : (clip.transition === 'l_cut' ? 'l-cut' : ''))}`;
+      let transTitle = `${overlap.toFixed(2)}s`;
+      if (clip.transition === 'fadeblack') transTitle = `Dip to black ${transTitle}`;
+      else if (clip.transition === 'j_cut') transTitle = `✂️ J-Cut (Audio leads by ${transTitle})`;
+      else if (clip.transition === 'l_cut') transTitle = `✂️ L-Cut (Audio trails by ${transTitle})`;
+      else transTitle = `Cross dissolve ${transTitle}`;
+      tb.title = overlap > 0 ? transTitle : '';
       applyFilm(d.firstChild, clip); ensureFilm(clip);
     });
     lane.querySelectorAll('.nle-clip').forEach((n) => { if (!seen.has(n.dataset.id)) n.remove(); });
@@ -801,16 +942,133 @@
     if (o) { i.innerHTML = `<span>Edited-frame overlay <b>${o.label}</b> · start ${M.toTimecode(o.start, fps())} · ${o.dur.toFixed(2)} s</span><button class="nle-btn" id="inspDel">🗑 Remove overlay</button>`; $('#inspDel', i).onclick = () => edit(() => { M.removeOverlay(tl, o.id); ui.sel = null; }); return; }
     const dur = M.clipDur(c);
     const pText = c.prompt ? c.prompt.replace(/</g, '&lt;').replace(/>/g, '&gt;') : 'No prompt recorded';
+    const m = c.motion || { camera_preset: 'none', zoom_start: 1.0, zoom_end: 1.0, pan_x_start: 0, pan_x_end: 0, pan_y_start: 0, pan_y_end: 0, easing: 'smoothstep' };
+    const curPreset = m.camera_preset || 'none';
+    const zStart = m.zoom_start != null ? m.zoom_start : 1.0;
+    const zEnd = m.zoom_end != null ? m.zoom_end : 1.0;
+    const panEnd = m.pan_x_end || 0;
+    const easing = m.easing || 'smoothstep';
+
     i.innerHTML = `<span>Inspector: <b>${c.label}</b> · ${dur.toFixed(2)}s · src ${M.toTimecode(c.in, fps()).slice(3)}–${M.toTimecode(c.out, fps()).slice(3)}</span>
       <label>Speed <input type="number" id="inspSpeed" min="0.25" max="4" step="0.05" value="${c.speed}">×</label>
       <label>Volume <input type="range" id="inspVol" min="0" max="2" step="0.05" value="${c.volume}"> <span id="inspVolL">${Math.round(c.volume * 100)}%</span></label>
       <label title="How this clip joins the previous one. A transition overlaps both clips, so the timeline gets shorter by its length.">Transition in
-        <select id="inspTrans" ${tl.clips[0] === c ? 'disabled' : ''}><option value="cut">Cut</option><option value="dissolve">Cross dissolve</option><option value="fadeblack">Dip to black</option></select>
+        <select id="inspTrans" ${tl.clips[0] === c ? 'disabled' : ''}>
+          <option value="cut">Cut</option>
+          <option value="dissolve">Cross dissolve</option>
+          <option value="fadeblack">Dip to black</option>
+          <option value="j_cut">✂️ J-Cut (Audio leads video)</option>
+          <option value="l_cut">✂️ L-Cut (Audio trails video)</option>
+        </select>
         <input type="number" id="inspTD" min="0.1" max="3" step="0.1" value="${c.transDur || M.DEFAULT_TRANS}" ${c.transition && c.transition !== 'cut' ? '' : 'disabled'}> s</label>
       <span class="grow" style="flex:1"></span>
       <button class="nle-btn" id="inspRegen">🔄 Regenerate shot</button>
+
+      <div class="nle-insp-speed">
+        <b style="color:#46d6a3;">⚡ Speed Ramp</b>
+        <div class="nle-speed-presets">
+          <button class="nle-btn mini ${c.speed === 0.25 ? 'on' : ''}" data-spd="0.25" title="Quarter Speed (Slow-Mo)">0.25×</button>
+          <button class="nle-btn mini ${c.speed === 0.5 ? 'on' : ''}" data-spd="0.5" title="Half Speed (Slow-Mo)">0.5×</button>
+          <button class="nle-btn mini ${c.speed === 0.75 ? 'on' : ''}" data-spd="0.75" title="Cinematic 75%">0.75×</button>
+          <button class="nle-btn mini ${c.speed === 1.0 ? 'on' : ''}" data-spd="1.0" title="Normal 1.0x Real-time">1.0×</button>
+          <button class="nle-btn mini ${c.speed === 1.5 ? 'on' : ''}" data-spd="1.5" title="1.5x Brisk Pace">1.5×</button>
+          <button class="nle-btn mini ${c.speed === 2.0 ? 'on' : ''}" data-spd="2.0" title="2.0x Double Speed Timelapse">2.0×</button>
+          <button class="nle-btn mini ${c.speed === 4.0 ? 'on' : ''}" data-spd="4.0" title="4.0x Hyperlapse">4.0×</button>
+        </div>
+        <label title="Live scrub speed rate">
+          <input type="range" id="inspSpeedRange" min="0.25" max="4.0" step="0.05" value="${c.speed}">
+          <span class="val" id="inspSpeedL">${c.speed}×</span>
+        </label>
+      </div>
+
+      <div class="nle-insp-split">
+        <b style="color:#b07cf7;">✂️ J-Cut / L-Cut</b>
+        <div class="nle-split-presets">
+          <button class="nle-btn mini ${c.transition === 'j_cut' && (c.transDur || 0.5) === 0.5 ? 'on' : ''}" id="inspQuickJ5" title="Set 0.5s J-Cut (Incoming audio leads by half second)">+0.5s J</button>
+          <button class="nle-btn mini ${c.transition === 'j_cut' && (c.transDur || 0.5) === 1.0 ? 'on' : ''}" id="inspQuickJ10" title="Set 1.0s J-Cut (Incoming audio leads by full second)">+1.0s J</button>
+          <button class="nle-btn mini ${c.transition === 'l_cut' && (c.transDur || 0.5) === 0.5 ? 'on' : ''}" id="inspQuickL5" title="Set 0.5s L-Cut (Outgoing audio trails by half second)">+0.5s L</button>
+          <button class="nle-btn mini ${c.transition === 'l_cut' && (c.transDur || 0.5) === 1.0 ? 'on' : ''}" id="inspQuickL10" title="Set 1.0s L-Cut (Outgoing audio trails by full second)">+1.0s L</button>
+          <button class="nle-btn mini" id="inspQuickCut" title="Reset transition to clean cut">Clean Cut</button>
+        </div>
+      </div>
+
+      <div class="nle-insp-motion">
+        <b style="color:#7aa2ff;">🎥 Camera Motion</b>
+        <label title="Camera movement preset">Preset
+          <select id="inspMotionPreset">
+            <option value="none" ${curPreset === 'none' ? 'selected' : ''}>Static</option>
+            <option value="slow_zoom_in" ${curPreset === 'slow_zoom_in' ? 'selected' : ''}>🔍 Zoom In (1.0x → 1.15x)</option>
+            <option value="slow_zoom_out" ${curPreset === 'slow_zoom_out' ? 'selected' : ''}>🔄 Zoom Out (1.15x → 1.0x)</option>
+            <option value="pan_right" ${curPreset === 'pan_right' ? 'selected' : ''}>➡️ Pan Right</option>
+            <option value="pan_left" ${curPreset === 'pan_left' ? 'selected' : ''}>⬅️ Pan Left</option>
+            <option value="dramatic_push" ${curPreset === 'dramatic_push' ? 'selected' : ''}>⚡ Dramatic Push (1.0x → 1.25x)</option>
+            <option value="custom" ${curPreset === 'custom' ? 'selected' : ''}>⚙️ Custom</option>
+          </select>
+        </label>
+        <label title="Start Zoom scale">Start
+          <input type="range" id="inspZoomStart" min="1.0" max="2.0" step="0.05" value="${zStart}">
+          <span class="val" id="inspZoomStartL">${zStart.toFixed(2)}×</span>
+        </label>
+        <label title="End Zoom scale">End
+          <input type="range" id="inspZoomEnd" min="1.0" max="2.0" step="0.05" value="${zEnd}">
+          <span class="val" id="inspZoomEndL">${zEnd.toFixed(2)}×</span>
+        </label>
+        <label title="Horizontal Pan offset">Pan X
+          <input type="range" id="inspPanX" min="-20" max="20" step="1" value="${panEnd}">
+          <span class="val" id="inspPanXL">${panEnd > 0 ? '+' : ''}${panEnd}%</span>
+        </label>
+        <label title="Motion easing curve">Curve
+          <select id="inspEasing">
+            <option value="smoothstep" ${easing === 'smoothstep' ? 'selected' : ''}>Smoothstep</option>
+            <option value="ease_in_out" ${easing === 'ease_in_out' ? 'selected' : ''}>Ease In-Out</option>
+            <option value="linear" ${easing === 'linear' ? 'selected' : ''}>Linear</option>
+          </select>
+        </label>
+        <button class="nle-btn" id="inspMotionReset" style="font-size:0.7rem;padding:2px 6px;">Reset</button>
+      </div>
+
+      <div class="nle-insp-colorfx">
+        <b style="color:#f59e0b;">🎨 Look:</b>
+        <span class="badge ${c.gradeLook ? 'active' : ''}" id="inspGradeBadge">${c.gradeLook ? `${c.gradeLook} (${Math.round((c.gradeStrength != null ? c.gradeStrength : 1) * 100)}%)` : 'None'}</span>
+        <b style="color:#ec4899;margin-left:8px;">✨ FX:</b>
+        <span class="badge ${c.fusionPreset ? 'active' : ''}" id="inspFxBadge">${c.fusionPreset ? c.fusionPreset.replace(/_/g, ' ') : 'None'}</span>
+        <button class="nle-btn mini" id="inspOpenFxDrawer" title="Open Color Looks & Fusion FX Preset Drawer">🎨 FX Drawer</button>
+        ${c.gradeLook ? `<button class="nle-btn mini" id="inspClearGrade" title="Clear Color Grade">✕ Grade</button>` : ''}
+        ${c.fusionPreset ? `<button class="nle-btn mini" id="inspClearFx" title="Clear Fusion FX">✕ FX</button>` : ''}
+      </div>
+
       <div style="flex-basis:100%;margin-top:4px;padding:4px 8px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:4px;font-size:0.75rem;color:#d5dcf5;line-height:1.4;max-height:48px;overflow-y:auto;white-space:pre-wrap;"><b style="color:#7aa2ff;">Clip Prompt:</b> ${pText}</div>`;
     $('#inspSpeed', i).onchange = (e) => edit(() => M.setSpeed(tl, c.id, e.target.value));
+
+    // Speed Ramp handlers
+    i.querySelectorAll('.nle-speed-presets [data-spd]').forEach((btn) => {
+      btn.onclick = () => {
+        const spd = +btn.dataset.spd;
+        edit(() => M.setSpeed(tl, c.id, spd));
+        status(`Set speed of ${c.label} to ${spd}×`);
+      };
+    });
+    const spdRange = $('#inspSpeedRange', i);
+    if (spdRange) {
+      spdRange.oninput = () => {
+        $('#inspSpeedL', i).textContent = `${(+spdRange.value).toFixed(2)}×`;
+        $('#inspSpeed', i).value = spdRange.value;
+      };
+      spdRange.onchange = () => edit(() => M.setSpeed(tl, c.id, spdRange.value));
+    }
+
+    // J-Cut / L-Cut quick preset handlers
+    const setQuickTrans = (kind, dur) => {
+      if (tl.clips[0] === c) { status('Cannot add transition or split edit to the first clip'); return; }
+      edit(() => M.setTransition(tl, c.id, kind, dur));
+      status(kind === 'cut' ? `Set ${c.label} to standard Cut` : `Applied ${dur}s ${kind === 'j_cut' ? 'J-Cut (Audio lead)' : 'L-Cut (Audio trail)'} to ${c.label}`);
+    };
+    const qJ5 = $('#inspQuickJ5', i); if (qJ5) qJ5.onclick = () => setQuickTrans('j_cut', 0.5);
+    const qJ10 = $('#inspQuickJ10', i); if (qJ10) qJ10.onclick = () => setQuickTrans('j_cut', 1.0);
+    const qL5 = $('#inspQuickL5', i); if (qL5) qL5.onclick = () => setQuickTrans('l_cut', 0.5);
+    const qL10 = $('#inspQuickL10', i); if (qL10) qL10.onclick = () => setQuickTrans('l_cut', 1.0);
+    const qCut = $('#inspQuickCut', i); if (qCut) qCut.onclick = () => setQuickTrans('cut', 0.5);
+
     $('#inspTrans', i).value = c.transition || 'cut';
     $('#inspTrans', i).onchange = (e) => edit(() => M.setTransition(tl, c.id, e.target.value, c.transDur));
     $('#inspTD', i).onchange = (e) => edit(() => M.setTransition(tl, c.id, c.transition, e.target.value));
@@ -819,6 +1077,77 @@
     vol.onchange = () => { persist(); renderAudio(); };
     vol.onpointerdown = () => hist.checkpoint();
     $('#inspRegen', i).onclick = () => { if (c.shot != null && typeof openShotDirectorModal === 'function') openShotDirectorModal(c.shot + 1); };
+
+    // Camera Motion Inspector Handlers
+    const mPresetSel = $('#inspMotionPreset', i);
+    mPresetSel.onchange = (e) => {
+      const preset = e.target.value;
+      if (preset === 'none') {
+        edit(() => { delete c.motion; });
+      } else {
+        edit(() => {
+          let motion = { camera_preset: preset, zoom_start: 1.0, zoom_end: 1.15, pan_x_start: 0, pan_x_end: 0, pan_y_start: 0, pan_y_end: 0, easing: 'smoothstep' };
+          if (preset === 'pan_right') motion = { camera_preset: preset, zoom_start: 1.15, zoom_end: 1.15, pan_x_start: -8, pan_x_end: 8, pan_y_start: 0, pan_y_end: 0, easing: 'smoothstep' };
+          else if (preset === 'pan_left') motion = { camera_preset: preset, zoom_start: 1.15, zoom_end: 1.15, pan_x_start: 8, pan_x_end: -8, pan_y_start: 0, pan_y_end: 0, easing: 'smoothstep' };
+          else if (preset === 'dramatic_push') motion = { camera_preset: preset, zoom_start: 1.0, zoom_end: 1.25, pan_x_start: 0, pan_x_end: 0, pan_y_start: 0, pan_y_end: -5, easing: 'ease_in_out' };
+          else if (preset === 'slow_zoom_out') motion = { camera_preset: preset, zoom_start: 1.15, zoom_end: 1.0, pan_x_start: 0, pan_x_end: 0, pan_y_start: 0, pan_y_end: 0, easing: 'smoothstep' };
+          c.motion = motion;
+        });
+      }
+      renderInspector();
+      show(ui.t);
+    };
+
+    const zStartInput = $('#inspZoomStart', i), zEndInput = $('#inspZoomEnd', i);
+    const panXInput = $('#inspPanX', i), easingSel = $('#inspEasing', i);
+
+    function applyCustomMotion(isLive) {
+      const zs = +zStartInput.value, ze = +zEndInput.value, px = +panXInput.value, es = easingSel.value;
+      $('#inspZoomStartL', i).textContent = `${zs.toFixed(2)}×`;
+      $('#inspZoomEndL', i).textContent = `${ze.toFixed(2)}×`;
+      $('#inspPanXL', i).textContent = `${px > 0 ? '+' : ''}${px}%`;
+
+      c.motion = {
+        camera_preset: 'custom',
+        zoom_start: zs,
+        zoom_end: ze,
+        pan_x_start: 0,
+        pan_x_end: px,
+        pan_y_start: 0,
+        pan_y_end: 0,
+        easing: es,
+      };
+      if (mPresetSel.value !== 'custom') mPresetSel.value = 'custom';
+      updateMonitorVisuals(ui.t, M.locate(tl, ui.t));
+      if (!isLive) {
+        persist();
+      }
+    }
+
+    [zStartInput, zEndInput, panXInput].forEach((slider) => {
+      slider.onpointerdown = () => hist.checkpoint();
+      slider.oninput = () => applyCustomMotion(true);
+      slider.onchange = () => applyCustomMotion(false);
+    });
+
+    easingSel.onchange = () => {
+      hist.checkpoint();
+      applyCustomMotion(false);
+    };
+
+    $('#inspMotionReset', i).onclick = () => {
+      edit(() => { delete c.motion; });
+      renderInspector();
+      show(ui.t);
+    };
+
+    // Color Looks & Fusion FX quick handlers
+    const btnDrawer = $('#inspOpenFxDrawer', i);
+    if (btnDrawer) btnDrawer.onclick = () => { if (window.NLEColorFX) window.NLEColorFX.openDrawer(); };
+    const btnClrG = $('#inspClearGrade', i);
+    if (btnClrG) btnClrG.onclick = () => { if (window.NLEColorFX) window.NLEColorFX.clearLook(); };
+    const btnClrFx = $('#inspClearFx', i);
+    if (btnClrFx) btnClrFx.onclick = () => { if (window.NLEColorFX) window.NLEColorFX.clearFx(); };
   }
 
   // ---------- selection / zoom ----------
@@ -836,6 +1165,9 @@
     emit('select', s);
     if (window.NLEFrameEdit && typeof window.NLEFrameEdit.syncClipPrompt === 'function') {
       window.NLEFrameEdit.syncClipPrompt(true);
+    }
+    if (window.NLEColorFX && typeof window.NLEColorFX.update === 'function') {
+      window.NLEColorFX.update();
     }
   }
   function setZoom(pps, anchorX) {
@@ -1280,10 +1612,11 @@
     if (!tl.clips.length) throw new Error('the timeline has no clips');
     const graded = window.NLEColor ? window.NLEColor.gradedCount() : 0;
     const fxCount = window.NLEFusion ? tl.clips.filter((c) => window.NLEFusion.hasFusion(c)).length : 0;
-    let exportMsg = 'Baking master cut with FFmpeg…';
-    if (graded && fxCount) exportMsg = `Baking master cut with FFmpeg (${graded} graded, ${fxCount} Fusion FX)…`;
-    else if (graded) exportMsg = `Baking master cut with FFmpeg (${graded} graded clip${graded === 1 ? '' : 's'})…`;
-    else if (fxCount) exportMsg = `Baking master cut with FFmpeg (${fxCount} Fusion FX clip${fxCount === 1 ? '' : 's'})…`;
+    const isVert = (tl.aspect || '16:9') === '9:16';
+    let exportMsg = isVert ? '📱 Baking 9:16 Vertical Master Cut (1080×1920) with NVENC…' : '🚀 Baking master cut with NVENC hardware acceleration…';
+    if (graded && fxCount) exportMsg = `🚀 Baking ${isVert ? '9:16 ' : ''}master cut with NVENC (${graded} graded, ${fxCount} Fusion FX)…`;
+    else if (graded) exportMsg = `🚀 Baking ${isVert ? '9:16 ' : ''}master cut with NVENC (${graded} graded clip${graded === 1 ? '' : 's'})…`;
+    else if (fxCount) exportMsg = `🚀 Baking ${isVert ? '9:16 ' : ''}master cut with NVENC (${fxCount} Fusion FX clip${fxCount === 1 ? '' : 's'})…`;
     const edl = M.toEdl(tl, window.NLEColor && window.NLEColor.lutFor);
     if (!withSounds) edl.audio = [];
     const body = JSON.stringify(edl);
@@ -1301,7 +1634,8 @@
       const data = await bakeCut();
       const url = q(data.master_video.replace(/^\/outputs\//, `${cfg.out}/`));
       status('Master cut ready — downloading.');
-      const a = document.createElement('a'); a.href = url; a.download = data.filename || 'chronoflow_master.mp4'; document.body.appendChild(a); a.click(); a.remove();
+      const defaultFilename = (tl.aspect || '16:9') === '9:16' ? 'chronoflow_vertical_master_9x16.mp4' : 'chronoflow_master.mp4';
+      const a = document.createElement('a'); a.href = url; a.download = data.filename || defaultFilename; document.body.appendChild(a); a.click(); a.remove();
     } catch (err) { status(`Export failed: ${err.message}`); }
   }
 
@@ -1326,6 +1660,46 @@
     e.preventDefault(); fn();
   }
 
+  // ---------- aspect ratio & safe-area guides (Shorts / Reels) ----------
+  function toggleAspectRatio() {
+    const current = tl.aspect || '16:9';
+    const next = current === '9:16' ? '16:9' : '9:16';
+    tl.aspect = next;
+    applyAspectRatioUI();
+    persist();
+    show(ui.t);
+    status(next === '9:16'
+      ? '📱 Switched to 9:16 Vertical Shorts/Reels mode (1080×1920 NVENC export with safe-area guides)'
+      : '📐 Switched to 16:9 Landscape mode (1920×1080 NVENC export)');
+  }
+
+  function toggleGuides() {
+    ui.showGuides = ui.showGuides === false ? true : false;
+    applyAspectRatioUI();
+    status(ui.showGuides !== false ? 'Safe-area guides visible' : 'Safe-area guides hidden');
+  }
+
+  function applyAspectRatioUI() {
+    const isVert = (tl.aspect || '16:9') === '9:16';
+    if (root.aspectBtn) {
+      root.aspectBtn.textContent = isVert ? '📱 9:16' : '📐 16:9';
+      root.aspectBtn.classList.toggle('on', isVert);
+      root.aspectBtn.title = isVert
+        ? 'Current: 9:16 Vertical Shorts/Reels (Click to switch to 16:9 Landscape)'
+        : 'Current: 16:9 Landscape (Click to switch to 9:16 Vertical Shorts/Reels)';
+    }
+    if (root.guidesBtn) {
+      root.guidesBtn.style.display = isVert ? '' : 'none';
+      root.guidesBtn.classList.toggle('on', isVert && ui.showGuides !== false);
+    }
+    if (root.screen) {
+      root.screen.classList.toggle('vertical-9-16', isVert);
+    }
+    if (root.safeArea) {
+      root.safeArea.style.display = (isVert && ui.showGuides !== false) ? 'block' : 'none';
+    }
+  }
+
   // ---------- mount ----------
   function mount(opts) {
     Object.assign(cfg, opts || {});
@@ -1337,6 +1711,24 @@
           <video playsinline preload="auto"></video><video playsinline preload="auto"></video>
           <img class="nle-ovl" alt="">
           <canvas class="nle-brush"></canvas>
+          <div class="nle-safe-area" id="nleSafeArea" style="display:none">
+            <div class="safe-zone-box">
+              <span class="safe-label top-label">📱 9:16 Shorts / Reels Safe Area</span>
+              <span class="safe-label center-cross">+</span>
+            </div>
+            <div class="safe-deadzone top-deadzone">
+              <span class="deadzone-tag">Top Header (Search / Sound)</span>
+            </div>
+            <div class="safe-deadzone right-deadzone">
+              <div class="deadzone-pill">❤️ Like</div>
+              <div class="deadzone-pill">💬 Comment</div>
+              <div class="deadzone-pill">↗ Share</div>
+              <div class="deadzone-pill">🎵 Audio</div>
+            </div>
+            <div class="safe-deadzone bottom-deadzone">
+              <span class="deadzone-tag">Captions, Username & Audio Title</span>
+            </div>
+          </div>
           <div class="nle-badge"></div>
           <div class="nle-empty"><div style="font-size:34px;opacity:.4">🎬</div><div class="msg">No job selected</div></div>
         </div>
@@ -1382,7 +1774,11 @@
         <button class="nle-btn" data-t="fit" title="Fit timeline (Shift+Z)">⇔ Fit</button>
         <button class="nle-btn" data-t="frames" title="Zoom to individual frames">▦ Frames</button>
         <span class="nle-sep"></span>
-        <button class="nle-btn primary" data-t="export" title="Bake the timeline to a master video">🚀 Bake Master Cut</button>
+        <button class="nle-btn" data-t="aspect" id="nleAspectBtn" title="Switch between 16:9 Landscape and 9:16 Vertical Shorts/Reels">📐 16:9</button>
+        <button class="nle-btn" data-t="guides" id="nleGuidesBtn" title="Toggle Safe-Area UI Guides" style="display:none">🛡 Guides</button>
+        <button class="nle-btn" data-t="colorfx" id="nleColorFxBtn" title="Open Color Grade & Fusion FX Preset Drawer">🎨 FX Drawer</button>
+        <span class="nle-sep"></span>
+        <button class="nle-btn primary" data-t="export" title="Bake the timeline to a master video with NVIDIA NVENC hardware acceleration">🚀 Bake Master Cut (NVENC)</button>
       </div>
       <div class="nle-tl-grid">
         <div class="nle-heads">
@@ -1413,9 +1809,13 @@
       drop: $('.nle-drop', tlMount), blade: $('.nle-blade', tlMount), zoom: $('.nle-zoom', tlMount),
       undo: $('[data-t=undo]', tlMount), redo: $('[data-t=redo]', tlMount), toolSel: $('[data-t=select]', tlMount), toolBlade: $('[data-t=blade]', tlMount),
       mergeBtn: $('[data-t=merge]', tlMount),
+      aspectBtn: $('#nleAspectBtn', tlMount), guidesBtn: $('#nleGuidesBtn', tlMount), safeArea: $('#nleSafeArea', scr),
       snapBtn: $('[data-t=snap]', tlMount), loopBtn: $('[data-a=loop]', body) };
     decks = [...scr.querySelectorAll('video')].map((v) => ({ el: v, clipId: null, url: null, src: null }));
     decks[0].el.classList.add('on');
+    if (window.NLEWebGPU && typeof window.NLEWebGPU.init === 'function') {
+      window.NLEWebGPU.init(scr);
+    }
 
     const act = { home: () => seek(0), prev: () => step(-1), next: () => step(1), end: () => seek(total()), play: togglePlay, rev: () => shuttle(-1), fwd: () => shuttle(1),
       loop: () => { ui.loop = !ui.loop; renderAll(); },
@@ -1423,6 +1823,7 @@
     body.addEventListener('click', (e) => { const b = e.target.closest('[data-a]'); if (b && act[b.dataset.a]) act[b.dataset.a](b); });
     const tools = { select: () => setTool('select'), blade: () => setTool('blade'), split: splitAtPlayhead, dup: duplicateSel, merge: mergeSelectedFrames, dissolve: toggleDissolve, del: deleteSelection, undo, redo, in: markIn, out: markOut, clr: clearRange, mk: addMarker,
       snap: () => { ui.snap = !ui.snap; renderAll(); }, zin: () => setZoom(ui.pps * 1.4), zout: () => setZoom(ui.pps / 1.4), fit: () => zoomFit(), frames: () => setZoom(fps() * 40),
+      aspect: toggleAspectRatio, guides: toggleGuides, colorfx: () => (window.NLEColorFX && window.NLEColorFX.openDrawer()),
       export: exportCut, amute: () => act.mute($('[data-a=mute]', body)) };
     tlMount.addEventListener('click', (e) => { const b = e.target.closest('[data-t]'); if (b && tools[b.dataset.t]) tools[b.dataset.t](); const m = e.target.closest('[data-smute]'); if (m) toggleTrackMute(m.dataset.smute); });
     root.zoom.oninput = () => setZoom(ZOOM_MIN * Math.pow(ZOOM_MAX / ZOOM_MIN, root.zoom.value / 1000));
@@ -1431,7 +1832,64 @@
     new ResizeObserver(() => { if (tl.clips.length) renderAll(); }).observe(root.scroll);
     if (window.NLEFrameEdit) window.NLEFrameEdit.mount(api);
     renderAll();
+    applyAspectRatioUI();
   }
+
+  window.NLEMotion = {
+    applyPreset: function (preset) {
+      const clip = selClip() || (M.locate(tl, ui.t) || {}).clip;
+      if (!clip) { status('Select a clip on the timeline first'); return; }
+      edit(() => {
+        let motion = { camera_preset: preset, zoom_start: 1.0, zoom_end: 1.15, pan_x_start: 0, pan_x_end: 0, pan_y_start: 0, pan_y_end: 0, easing: 'smoothstep' };
+        if (preset === 'pan_right') {
+          motion = { camera_preset: preset, zoom_start: 1.15, zoom_end: 1.15, pan_x_start: -8, pan_x_end: 8, pan_y_start: 0, pan_y_end: 0, easing: 'smoothstep' };
+        } else if (preset === 'pan_left') {
+          motion = { camera_preset: preset, zoom_start: 1.15, zoom_end: 1.15, pan_x_start: 8, pan_x_end: -8, pan_y_start: 0, pan_y_end: 0, easing: 'smoothstep' };
+        } else if (preset === 'dramatic_push') {
+          motion = { camera_preset: preset, zoom_start: 1.0, zoom_end: 1.25, pan_x_start: 0, pan_x_end: 0, pan_y_start: 0, pan_y_end: -5, easing: 'ease_in_out' };
+        } else if (preset === 'slow_zoom_out') {
+          motion = { camera_preset: preset, zoom_start: 1.15, zoom_end: 1.0, pan_x_start: 0, pan_x_end: 0, pan_y_start: 0, pan_y_end: 0, easing: 'smoothstep' };
+        }
+        clip.motion = motion;
+      });
+      status(`Applied ${preset.replace(/_/g, ' ')} motion to ${clip.label || clip.id}`);
+      show(ui.t);
+    },
+    autoComposeAll: async function () {
+      if (!tl.clips.length) { status('Timeline has no clips to compose motion for'); return; }
+      status('AI analyzing scenes and composing camera motion…');
+      try {
+        const res = await fetch(apiUrl('/timeline/motion/compose', {}), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ clips: tl.clips, aspect_ratio: tl.aspect || '16:9' }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.detail || 'Motion composition failed');
+        edit(() => {
+          data.clips.forEach((c) => {
+            const local = M.byId(tl, c.id);
+            if (local) {
+              if (c.motion) local.motion = c.motion;
+              if (c.transition) local.transition = c.transition;
+              if (c.transDur) local.transDur = c.transDur;
+            }
+          });
+        });
+        status('✨ AI Camera Motion & transitions applied to all timeline shots!');
+        show(ui.t);
+      } catch (err) {
+        status(`AI Motion failed: ${err.message}`);
+      }
+    },
+    resetMotion: function () {
+      const clip = selClip() || (M.locate(tl, ui.t) || {}).clip;
+      if (!clip) return;
+      edit(() => { delete clip.motion; });
+      status(`Cleared motion on ${clip.label || clip.id}`);
+      show(ui.t);
+    }
+  };
 
   const api = {
     mount, loadJob, refreshSource, syncFromServer, get tlVersion() { return ui.tlVersion || 0; }, addShotToTimeline, seek, play, pause, step, captureFrame, select, edit, status, exportCut, bakeCut,
@@ -1440,6 +1898,7 @@
     on: (n, f) => (listeners[n] = listeners[n] || []).push(f),
     get tl() { return tl; }, get ui() { return ui; }, get root() { return root; }, cfg, mediaUrl, apiUrl, q, info, selectedClip: selClip,
     addSound, placeSounds, placeNarration, clipAtPlayhead: () => M.locate(tl, ui.t), poolItems: () => tl.clips.map((c, i) => ({ clip: c, index: i })), renderAll, refreshAt,
+    toggleAspectRatio, toggleGuides, applyAspectRatioUI,
   };
   window.NLE = api;
 })();

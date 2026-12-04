@@ -21,7 +21,12 @@ export const ChronoFlowScreen: React.FC<ChronoFlowScreenProps> = ({ onBack, proj
   const [iframeLoading, setIframeLoading] = useState(true);
   const [token, setToken] = useState<string>("");
   const [loadTimedOut, setLoadTimedOut] = useState(false);
+  const [activeStudioTab, setActiveStudioTab] = useState<string>(tab || "director");
   const iframeRef = useRef<HTMLIFrameElement>(null);
+
+  useEffect(() => {
+    setActiveStudioTab(tab || "director");
+  }, [tab]);
 
   // A picture the embedded studio asked to edit: it opens in the full-screen Image Studio (AI inpaint, cut, effects, colour, deliver).
   const [editing, setEditing] = useState<{ name: string; url: string } | null>(null);
@@ -44,6 +49,8 @@ export const ChronoFlowScreen: React.FC<ChronoFlowScreenProps> = ({ onBack, proj
         }
       } else if (e.data?.type === "chronoflow_remove_watermark") {
         setWatermarkVideo(String(e.data.videoPath || ""));
+      } else if (e.data?.type === "chronoflow_tab_changed" && e.source === iframeRef.current?.contentWindow) {
+        setActiveStudioTab(String(e.data.tab || "director"));
       }
     };
     window.addEventListener("message", handleMsg);
@@ -188,20 +195,22 @@ export const ChronoFlowScreen: React.FC<ChronoFlowScreenProps> = ({ onBack, proj
           allow="camera; microphone; clipboard-read; clipboard-write; display-capture"
         />
 
-        {/* Always-visible actions so engine UI updates and video tools can be picked up without leaving the screen */}
+        {/* Show Clean Watermark only on Video Studio ('director'); keep Reload UI available */}
         {!iframeLoading && (
           <div className="absolute bottom-3 right-3 z-20 flex items-center gap-2">
-            <button
-              onClick={() => {
-                const p = project?.workspace_path;
-                setWatermarkVideo(p && /\.(mp4|mov|mkv|webm|avi)$/i.test(p) ? p : "");
-              }}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-navy/85 hover:bg-flat text-fg-dim hover:text-white text-xs font-semibold border border-edge shadow-md transition-colors"
-              title="Remove watermark or logo from a video"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-indigo-400" aria-hidden="true" />
-              <span>Clean Watermark</span>
-            </button>
+            {activeStudioTab === "director" && (
+              <button
+                onClick={() => {
+                  const p = project?.workspace_path;
+                  setWatermarkVideo(p && /\.(mp4|mov|mkv|webm|avi)$/i.test(p) ? p : "");
+                }}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-navy/85 hover:bg-flat text-fg-dim hover:text-white text-xs font-semibold border border-edge shadow-md transition-colors"
+                title="Remove watermark or logo from a video"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-indigo-400" aria-hidden="true" />
+                <span>Clean Watermark</span>
+              </button>
+            )}
             <button
               onClick={handleRefresh}
               className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-navy/85 hover:bg-flat text-fg-dim hover:text-white text-xs font-semibold border border-edge shadow-md transition-colors"

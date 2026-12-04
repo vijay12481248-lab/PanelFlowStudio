@@ -633,11 +633,11 @@ def test_adversarial_dual_reference_workflows_partial_omission():
 
 
 def test_single_art_workflow_invariant_strictly_enforced():
-    """Verify that hidream_i1_fast is the sole text_to_image workflow across the entire registry."""
+    """Verify that zimage_turbo is the sole text_to_image workflow across the entire registry."""
     with open("engine/comfyui/workflow_registry.json", "r", encoding="utf-8") as f:
         registry_data = json.load(f)
     workflows = registry_data if isinstance(registry_data, list) else registry_data.get("workflows", [])
     t2i = [w["id"] for w in workflows if isinstance(w, dict) and w.get("purpose") == "text_to_image"]
     assert len(t2i) == 1, f"Found {len(t2i)} text_to_image workflows: {t2i}"
-    assert t2i[0] == "hidream_i1_fast", f"Expected hidream_i1_fast, found: {t2i[0]}"
+    assert t2i[0] == "zimage_turbo", f"Expected zimage_turbo, found: {t2i[0]}"
 

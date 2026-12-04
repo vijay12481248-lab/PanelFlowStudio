@@ -220,15 +220,15 @@ class GenerateImageRequest(BaseModel):
     character_ids: list[str] = Field(default_factory=list)  # character lock: Character Vault ids resolved to their sheets
     location_id: str | None = None
     destination_path: str | None = None
-    workflow_id: str = ART_WORKFLOW_ID  # which image model: hidream_i1_fast (default), zimage_turbo, or minimax_h3_image_edit (text to image, no picture bound)
+    workflow_id: str = ART_WORKFLOW_ID  # which image model: zimage_turbo (default), hidream_i1_fast, or minimax_h3_image_edit (text to image, no picture bound)
 
 
 # What the Image Studio's model picker shows. Timings/looks are what docs/H3_IMAGE_EDIT.md measured on the RTX 5060 Ti.
 IMAGE_MODELS = [
-    {"id": "hidream_i1_fast", "label": "HiDream-I1 Fast", "default": True, "speed": "about 45 s",
-     "summary": "Default. MIT-licensed transformer, clean detailed pictures. Text to image only: no Character Lock or reference pictures; no auto-refine."},
-    {"id": "zimage_turbo", "label": "Z-Image Turbo", "default": False, "speed": "about 10 s (not measured here yet)",
-     "summary": "Fast second model. Text to image only: no reference pictures; no auto-refine."},
+    {"id": "zimage_turbo", "label": "Z-Image Turbo", "default": True, "speed": "about 88 s (no stray text)",
+     "summary": "Default. Clean illustrations with reliable prompt adherence and no stray lettering. Text to image only: no reference pictures; no auto-refine."},
+    {"id": "hidream_i1_fast", "label": "HiDream-I1 Fast", "default": False, "speed": "about 45 s",
+     "summary": "Fast second model. MIT-licensed transformer. Text to image only: no Character Lock or reference pictures; no auto-refine."},
     {"id": "minimax_h3_image_edit", "label": "MiniMax H3-Image", "default": False, "speed": "about 50 s",
      "summary": "Slower, painted / illustrated look. Its licence excludes the US, EU, UK and South Korea, so check it before publishing. No auto-refine."},
 ]
@@ -282,6 +282,12 @@ class TimelineExportRequest(BaseModel):
     overlays: list[dict[str, Any]] = Field(default_factory=list)  # V2 still frames: {filename, start, duration}
     luts: dict[str, str] = Field(default_factory=dict)  # colour grades: {grade id: baked .cube text}; clips name theirs in "lut"
     audio: list[dict[str, Any]] = Field(default_factory=list)  # A2-A4 library sounds: {sound, version, track, start, in, out, gain_db, fade_in, fade_out}
+    aspect_ratio: str = Field(default="16:9")
+
+
+class TimelineMotionComposeRequest(BaseModel):
+    clips: list[dict[str, Any]] = Field(default_factory=list)
+    aspect_ratio: str = Field(default="16:9")
 
 
 class AIDirectorPlanRequest(BaseModel):
@@ -2183,7 +2189,7 @@ def timeline_export(req: TimelineExportRequest) -> dict[str, Any]:
     master_path = STUDIO_OUTPUT_DIR / master_name
 
     try:
-        rendered_path = pipeline.render_timeline_edl(req.clips, master_path, req.overlays, req.luts, req.audio)
+        rendered_path = pipeline.render_timeline_edl(req.clips, master_path, req.overlays, req.luts, req.audio, req.aspect_ratio)
     except ValueError as exc:   # a malformed colour grade or sound item is the client's fault, not a render failure
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -2196,6 +2202,55 @@ def timeline_export(req: TimelineExportRequest) -> dict[str, Any]:
             "local_path": str(master_path),   # the Audio page opens its sound plan on this file
         }
     raise HTTPException(status_code=500, detail="Timeline render failed")
+
+
+@router.post("/timeline/motion/compose")
+@router.post("/motion/compose")
+def timeline_motion_compose(req: TimelineMotionComposeRequest) -> dict[str, Any]:
+    """Generates AI cinematic motion, Ken Burns zooms/pans, and transition cues for timeline clips."""
+    from engine.original.motion_composer import compose_scene_motion
+
+    total = len(req.clips)
+    prev_preset = None
+    composed_clips = []
+
+    for idx, c in enumerate(req.clips):
+        dur = float(c.get("srcDur") or (float(c.get("out", 5)) - float(c.get("in", 0))) or 4.0)
+        shot = str(c.get("shot") or "medium")
+        prompt = str(c.get("prompt") or "")
+
+        p_lower = prompt.lower()
+        if any(w in p_lower for w in ("run", "fight", "jump", "escape", "breach", "action")):
+            role = "ACTION"
+        elif idx == 0 or any(w in p_lower for w in ("city", "room", "exterior", "view", "sky", "landscape")):
+            role = "ESTABLISHING"
+        elif idx == total - 1:
+            role = "TRANSITION"
+        else:
+            role = "NARRATION_FOCUS"
+
+        motion = compose_scene_motion(
+            scene_id=str(c.get("id") or idx),
+            role=role,
+            camera_shot=shot,
+            duration_sec=dur,
+            sequence_index=idx,
+            total_scenes=total,
+            aspect_ratio=req.aspect_ratio,
+            previous_preset=prev_preset,
+        )
+
+        prev_preset = motion.get("camera_preset")
+        updated_clip = dict(c)
+        updated_clip["motion"] = motion
+        if motion.get("transition_type") and not updated_clip.get("transition"):
+            t_type = motion["transition_type"]
+            updated_clip["transition"] = "dissolve" if t_type == "cross_dissolve" else ("fadeblack" if t_type == "fade_to_black" else "cut")
+            updated_clip["transDur"] = motion.get("transition_duration_sec", 0.5)
+
+        composed_clips.append(updated_clip)
+
+    return {"success": True, "clips": composed_clips}
 
 
 # ---- Deliver page: render queue + final encode (engine/chronoflow/deliver.py) ----

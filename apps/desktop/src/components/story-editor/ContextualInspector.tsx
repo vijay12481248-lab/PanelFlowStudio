@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from "react";
 import { BackgroundInspector } from "./BackgroundInspector";
 import { MotionGraphicInspector } from "./MotionGraphicInspector";
+import { MotionCurveInspector } from "./inspector/MotionCurveInspector";
 import { resetLayerTransform } from "./editorWorkspace";
 import { Icons, Button, Badge } from "@panelflow/ui";
 import { api } from "@panelflow/api-client";
@@ -2427,6 +2428,22 @@ export const ContextualInspector: React.FC<ContextualInspectorProps> = ({
                         <option value="ease_in">Ease In (Accelerate)</option>
                         <option value="ease_out">Ease Out (Decelerate)</option>
                       </select>
+                    </div>
+
+                    {/* Visual Cubic Bezier Easing Inspector */}
+                    <div className="pt-2 border-t border-edge">
+                      <MotionCurveInspector
+                        presetName={selectedScene.camera?.preset || "Camera"}
+                        easingType={selectedScene.camera?.easing || "ease_in_out"}
+                        playheadProgress={
+                          selectedScene.duration_sec > 0
+                            ? Math.max(0, Math.min(1, (state.playhead_sec - (selectedScene.start_time_sec ?? 0)) / selectedScene.duration_sec))
+                            : 0
+                        }
+                        onChange={(newEasing) => {
+                          updateSceneCamera({ easing: newEasing as AnimationEasing });
+                        }}
+                      />
                     </div>
 
                     <Button

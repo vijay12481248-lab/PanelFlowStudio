@@ -48,9 +48,17 @@ class ScriptDirectorCollaborator:
         prompt_director: Optional[PromptDirectorAgent] = None,
         message_bus: Optional[Any] = None,
         brain_router: Optional[Any] = None,
+        use_frontier: bool = False,
+        frontier_provider: str = "auto",
     ) -> None:
         self.router = brain_router
-        self.scriptwriter = scriptwriter or ScriptwriterAgent(brain_router=self.router)
+        self.use_frontier = use_frontier
+        self.frontier_provider = frontier_provider
+        self.scriptwriter = scriptwriter or ScriptwriterAgent(
+            brain_router=self.router,
+            use_frontier=use_frontier,
+            frontier_provider=frontier_provider,
+        )
         self.director = director or DirectorAgent(brain_router=self.router)
         self.prompt_director = prompt_director or PromptDirectorAgent(brain_router=self.router)
         self.bus = message_bus

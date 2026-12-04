@@ -157,16 +157,33 @@ def _cand_dir(store: SoundStore) -> Path:
     return d
 
 
-def find_effects(store: SoundStore, description: str, kind: str = "whoosh", limit: int = 3, providers: list | None = None, allow_cc_by: bool = False) -> list[dict[str, Any]]:
-    """Candidates to hear before keeping one: [{id, label, duration_s, provenance}]. Code-made kinds come from the synth; others from Openverse."""
+def find_effects(
+    store: SoundStore,
+    description: str,
+    kind: str = "whoosh",
+    limit: int = 3,
+    providers: list | None = None,
+    allow_cc_by: bool = False,
+    *,
+    surface: str = "stone",
+    duration_sec: float | None = None,
+    intensity: float = 0.75,
+) -> list[dict[str, Any]]:
+    """Candidates to hear before keeping one: [{id, label, duration_s, qa, provenance}]."""
     if providers is None:
+        from engine.audio.studio.sources.ambient_synth import AmbientSynthProvider
+        from engine.audio.studio.sources.foley_synth import FoleySynthProvider
         from engine.audio.studio.sources.openverse import OpenverseProvider
         from engine.audio.studio.sources.synth import SynthProvider
-        providers = [SynthProvider(), OpenverseProvider()]
-    cue = Cue(id="lib_" + secrets.token_hex(3), track="sfx", kind=kind or "whoosh", intent=(description or kind or "").strip())
+        providers = [FoleySynthProvider(), AmbientSynthProvider(), SynthProvider(), OpenverseProvider()]
+    hints: dict[str, Any] = {"surface": surface, "intensity": float(intensity)}
+    if duration_sec is not None and float(duration_sec) > 0:
+        hints["duration_sec"] = float(duration_sec)
+    cue = Cue(id="lib_" + secrets.token_hex(3), track="sfx", kind=kind or "whoosh", intent=(description or kind or "").strip(), hints=hints)
     if not cue.intent:
         raise ValueError("describe the sound or pick a kind")
     d = _cand_dir(store)
+    from engine.audio.studio.loop import analyze_audio_quality
     with tempfile.TemporaryDirectory(prefix="pf-lib-fx-") as tmp:
         for p in providers:
             cands = p.find(cue, Path(tmp), _plan(30.0, allow_cc_by), limit=max(1, min(int(limit), 6)))
@@ -176,9 +193,15 @@ def find_effects(store: SoundStore, description: str, kind: str = "whoosh", limi
             for c in cands:
                 cid = "cand_" + secrets.token_hex(5)
                 src = Path(c.path)
-                shutil.copyfile(src, d / f"{cid}{src.suffix.lower() or '.wav'}")
+                dst = d / f"{cid}{src.suffix.lower() or '.wav'}"
+                shutil.copyfile(src, dst)
+                qa = {}
+                try:
+                    qa = analyze_audio_quality(dst)
+                except Exception:
+                    qa = {}
                 meta = {"id": cid, "label": c.label or c.id, "file": f"{cid}{src.suffix.lower() or '.wav'}", "kind": cue.kind, "intent": cue.intent,
-                        "provenance": c.provenance.model_dump()}
+                        "duration_s": qa.get("duration_s"), "qa": qa, "provenance": c.provenance.model_dump()}
                 (d / f"{cid}.json").write_text(json.dumps(meta), encoding="utf-8")
                 out.append(meta)
             return out

@@ -29,6 +29,7 @@ from engine.motion.models.camera import NormalizedRect, TargetResolution
 from engine.motion.models.enums import MotionPreset, EasingFunction, MotionType
 from engine.motion.models.overrides import MotionOverrides, ShotOverride
 from engine.story.models import (
+    AdaptationProfile,
     VideoScript,
     SceneEntity,
     CharacterEntity,
@@ -138,12 +139,19 @@ class MotionService:
                 "manual_override": bool(s.manual_override),
             })
 
+        # The narration compiler stores its own marker rather than a story adaptation profile.
+        # Motion only needs the segments, so fall back to the closest legacy profile for validation.
+        profile = (
+            script_rec.adaptation_profile
+            if script_rec.adaptation_profile in AdaptationProfile._value2member_map_
+            else AdaptationProfile.DRAMATIC_NARRATION.value
+        )
         script = VideoScript.model_validate(
             {
                 "script_id": script_rec.id,
                 "project_id": project_id,
                 "version": script_rec.version,
-                "adaptation_profile": script_rec.adaptation_profile,
+                "adaptation_profile": profile,
                 "segments": segments_payload,
             }
         )
@@ -155,25 +163,27 @@ class MotionService:
         # Check pages / panels in DB
         pages = db.query(PageRecord).filter(PageRecord.project_id == project_id).order_by(PageRecord.sequence).all()
         visual_storytelling = bool((proj.settings or {}).get("visual_storytelling"))
-        if visual_storytelling:
-            # Discover non-story panel exclusions from coverage report or metadata
-            excluded_pids = set()
-            cov_path = workspace / "story" / "panels_coverage_report.json"
-            if cov_path.exists():
-                try:
-                    cdata = json.loads(cov_path.read_text(encoding="utf-8"))
-                    for it in cdata.get("items", []):
-                        if it.get("classification") != "STORY_PANEL":
-                            excluded_pids.add(it.get("panel_id"))
-                except Exception:
-                    pass
-            panels = db.query(PanelRecord).filter(PanelRecord.project_id == project_id, PanelRecord.status != "IGNORED").order_by(PanelRecord.sequence).all()
-            for panel in panels:
-                if panel.id in excluded_pids:
-                    continue
+        # Discover non-story panel exclusions from coverage report or metadata
+        excluded_pids = set()
+        cov_path = workspace / "story" / "panels_coverage_report.json"
+        if cov_path.exists():
+            try:
+                cdata = json.loads(cov_path.read_text(encoding="utf-8"))
+                for it in cdata.get("items", []):
+                    if it.get("classification") != "STORY_PANEL":
+                        excluded_pids.add(it.get("panel_id"))
+            except Exception:
+                pass
+        panels = db.query(PanelRecord).filter(PanelRecord.project_id == project_id, PanelRecord.status != "IGNORED").order_by(PanelRecord.sequence).all()
+        usable_panels = [
+            p for p in panels
+            if p.id not in excluded_pids and p.crop_filename
+            and (workspace / "panels" / p.crop_filename).exists()
+        ]
+        if usable_panels:
+            # Script evidence names the actual panels, so map shots to those crops rather than whole pages.
+            for panel in usable_panels:
                 crop = workspace / "panels" / panel.crop_filename
-                if not crop.exists():
-                    raise ValueError(f"Panel crop missing: {panel.id}. Regenerate panel crops before motion planning.")
                 visual_sources.append(VisualSource(
                     asset_id=panel.id, panel_id=panel.id, page_id=panel.page_id,
                     sequence_global=panel.sequence, file_path=str(crop),

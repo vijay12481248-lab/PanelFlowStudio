@@ -9,10 +9,17 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+
+from engine.studio_audio import (
+    get_qwen3_voice_profiles,
+    register_cloned_voice,
+    delete_cloned_voice,
+    synthesize_test_speech,
+)
 
 from engine.audio.studio import mix as mixer
 from engine.audio.studio.engine import AudioEngine
@@ -447,11 +454,56 @@ async def source_cue(plan_id: str, cue_id: str, body: SourceBody | None = None, 
     return await run_in_threadpool(work)
 
 
+class VoiceTestBody(BaseModel):
+    voice: str
+    text: str
+    language: str = "English"
+
+
 @router.get("/voices")
 def voices() -> dict[str, Any]:
     nar = NarrationProvider()
     ok = nar.availability()
-    return {"voices": list_voices(), "providers": {p: {"ok": ok.ok, "reason": ok.reason} for p in SPEECH_PROVIDERS}}
+    return {
+        "voices": list_voices(),
+        "providers": {p: {"ok": ok.ok, "reason": ok.reason} for p in SPEECH_PROVIDERS},
+        "qwen3_profiles": get_qwen3_voice_profiles(),
+    }
+
+
+@router.post("/voices/clone")
+async def clone_voice(
+    file: UploadFile = File(...),
+    name: str = Form(...),
+    transcript: str = Form(default=""),
+    gender: str = Form(default="Neutral"),
+    description: str = Form(default=""),
+) -> dict[str, Any]:
+    """Upload reference audio (WAV, MP3, etc.) and register a new cloned voice for Qwen3-TTS zero-shot voice cloning."""
+    with _errors():
+        file_bytes = await file.read()
+        return register_cloned_voice(
+            file_bytes=file_bytes,
+            name=name,
+            transcript=transcript,
+            gender=gender,
+            description=description,
+        )
+
+
+@router.post("/voices/test")
+def test_voice(body: VoiceTestBody) -> dict[str, Any]:
+    """Test synthesize speech using Qwen3-TTS zero-shot voice cloning."""
+    with _errors():
+        return synthesize_test_speech(voice=body.voice, text=body.text, language=body.language)
+
+
+@router.delete("/voices/{voice_name}")
+def delete_voice(voice_name: str) -> dict[str, Any]:
+    """Delete a custom cloned voice reference."""
+    with _errors():
+        deleted = delete_cloned_voice(voice_name)
+        return {"deleted": voice_name, "success": deleted}
 
 
 @router.post("/plans/{plan_id}/narration/sample")

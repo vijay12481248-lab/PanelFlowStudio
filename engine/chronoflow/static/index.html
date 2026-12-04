@@ -356,6 +356,54 @@
       border-bottom: 2px solid #3b6bf5;
       box-shadow: none;
     }
+    .nav-more-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+    }
+    .nav-more-menu {
+      position: absolute;
+      top: calc(100% + 6px);
+      right: 0;
+      min-width: 175px;
+      padding: 5px;
+      border-radius: 10px;
+      background: #0d1328;
+      border: 1px solid rgba(122, 162, 255, 0.28);
+      box-shadow: 0 14px 32px rgba(2, 6, 23, 0.72);
+      display: none;
+      flex-direction: column;
+      gap: 2px;
+      z-index: 9999;
+    }
+    .nav-more-menu.open {
+      display: flex;
+    }
+    .nav-more-item {
+      width: 100%;
+      text-align: left;
+      background: transparent;
+      border: none;
+      color: var(--text-muted);
+      padding: 7px 10px;
+      border-radius: 7px;
+      font-size: 0.76rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      white-space: nowrap;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+    .nav-more-item:hover {
+      background: rgba(255, 255, 255, 0.06);
+      color: #fff;
+    }
+    .nav-more-item.active {
+      background: rgba(59, 107, 245, 0.18);
+      color: #7aa2ff;
+    }
 
     .header-status {
       display: flex;
@@ -3539,9 +3587,18 @@
       <button class="nav-tab active" data-tab="director" onclick="switchResolvePage(cfPage === 'media' ? 'media' : cfPage)" title="Edit, color and deliver videos">Video Studio</button>
       <button class="nav-tab" data-tab="image-studio" onclick="switchTab('image-studio')" title="Generate and edit pictures">Image Studio</button>
       <button class="nav-tab" data-tab="audio" onclick="switchTab('audio')" title="Make and edit sounds: voice, music, effects">Audio Studio</button>
-      <button class="nav-tab" data-tab="vault" onclick="switchTab('vault')" title="Everything ChronoFlow has rendered">Gallery</button>
-      <button class="nav-tab" data-tab="storyboard" onclick="switchTab('storyboard')" title="Plan a video shot by shot">Storyboard</button>
-      <button class="nav-tab" data-tab="organizer" onclick="switchTab('organizer')" title="Move and tidy your files">Organizer</button>
+      <button class="nav-tab" data-tab="unified-chat" onclick="switchTab('unified-chat')" title="AI Studio: Cross-Provider AI Chat with Synced Context Memory &amp; Auto-Failover">💬 AI Studio</button>
+      <div class="nav-more-wrap" id="navMoreWrap">
+        <button type="button" id="navMoreBtn" class="nav-tab" onclick="toggleNavMoreMenu(event)" aria-haspopup="true" aria-expanded="false" title="Gallery, Storyboard, Organizer, Web AI Bridge">
+          <span id="navMoreLabel">More</span><span style="font-size:0.65rem;opacity:0.8;">▾</span>
+        </button>
+        <div id="navMoreMenu" class="nav-more-menu" role="menu">
+          <button type="button" class="nav-more-item" role="menuitem" data-tab="vault" onclick="selectMoreTab('vault')" title="Everything ChronoFlow has rendered">Gallery</button>
+          <button type="button" class="nav-more-item" role="menuitem" data-tab="storyboard" onclick="selectMoreTab('storyboard')" title="Plan a video shot by shot">Storyboard</button>
+          <button type="button" class="nav-more-item" role="menuitem" data-tab="organizer" onclick="selectMoreTab('organizer')" title="Move and tidy your files">Organizer</button>
+          <button type="button" class="nav-more-item" role="menuitem" data-tab="web-bridge" onclick="selectMoreTab('web-bridge')" title="Universal Web AI Bridge: Zero-VRAM generation across open browser tabs">🌐 Web AI Bridge</button>
+        </div>
+      </div>
     </div>
 
     <!-- Right Controls: the one primary action -->
@@ -3664,6 +3721,52 @@
                 <p>Send the current frame to Image Studio for retouching or upscaling.</p>
                 <button type="button" class="cfx-btn" onclick="extractFrameToImageStudio()">📸 Send frame</button>
               </section>
+
+              <!-- 🎨 Color Grade LUTs & Fusion FX Preset Drawer -->
+              <section class="cf-ai-card cf-colorfx-card" id="cfColorFxCard">
+                <div class="cf-colorfx-head">
+                  <div style="display:flex;align-items:center;justify-content:space-between;width:100%;">
+                    <h4 style="margin:0;font-size:0.92rem;color:#f1f5f9;display:flex;align-items:center;gap:6px;">
+                      <span>🎨</span> Color Looks & FX
+                    </h4>
+                    <span class="cf-badge-clip" id="cfColorFxClipBadge" style="font-size:0.68rem;padding:2px 6px;border-radius:4px;background:rgba(59,130,246,0.18);color:#93c5fd;font-weight:600;max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">No clip</span>
+                  </div>
+                  <div class="cf-colorfx-pills" style="margin-top:6px;display:flex;gap:4px;">
+                    <button type="button" class="cfx-btn mini on" id="btnTabLooks" onclick="window.NLEColorFX && window.NLEColorFX.setTab('looks')" style="flex:1;">🎨 Looks (3D LUTs)</button>
+                    <button type="button" class="cfx-btn mini" id="btnTabFx" onclick="window.NLEColorFX && window.NLEColorFX.setTab('fx')" style="flex:1;">✨ Fusion FX</button>
+                  </div>
+                </div>
+                <p id="cfColorFxHelp" style="font-size:0.75rem;color:#94a3b8;margin:6px 0 8px 0;line-height:1.3;">1-click cinematic color grade for selected clip with real-time 3D LUT bake.</p>
+
+                <!-- 3D LUT Cinematic Looks Gallery -->
+                <div id="cfLooksGallery" class="cf-preset-grid"></div>
+
+                <!-- Fusion FX Shaders Gallery -->
+                <div id="cfFxGallery" class="cf-preset-grid" style="display:none;"></div>
+
+                <!-- Drawer Controls -->
+                <div class="cf-drawer-ctrls" style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.08);">
+                  <div id="cfLooksControls">
+                    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;font-size:0.75rem;color:#cbd5e1;">
+                      <span style="font-weight:600;">Intensity</span>
+                      <input type="range" id="cfGradeStrength" min="10" max="100" step="5" value="100" style="flex:1;margin:0 8px;cursor:pointer;">
+                      <span id="cfGradeStrengthVal" style="font-weight:bold;color:#f59e0b;min-width:36px;text-align:right;">100%</span>
+                    </div>
+                    <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                      <button type="button" class="cfx-btn mini" id="btnGradeAll" title="Apply selected grade to all clips on timeline" style="flex:1;font-size:0.72rem;padding:4px 6px;">Apply All</button>
+                      <button type="button" class="cfx-btn mini" id="btnGradeClear" title="Remove grade from clip" style="flex:1;font-size:0.72rem;padding:4px 6px;">✕ Clear</button>
+                      <label class="cfx-btn mini" title="Import .cube 3D LUT file" style="flex:1;text-align:center;cursor:pointer;margin:0;font-size:0.72rem;padding:4px 6px;">📂 .cube<input type="file" id="cfCubeInput" accept=".cube" style="display:none;"></label>
+                    </div>
+                  </div>
+
+                  <div id="cfFxControls" style="display:none;">
+                    <div style="display:flex;gap:4px;">
+                      <button type="button" class="cfx-btn mini" id="btnFxClear" title="Remove Fusion FX from selected clip" style="flex:1;font-size:0.72rem;padding:4px 6px;">✕ Clear FX</button>
+                      <button type="button" class="cfx-btn mini" onclick="if(window.switchResolvePage)window.switchResolvePage('fusion');else if(window.switchTab)window.switchTab('fusion');" title="Open full node graph in Fusion tab" style="flex:1;font-size:0.72rem;padding:4px 6px;">Open Node Graph</button>
+                    </div>
+                  </div>
+                </div>
+              </section>
             </div>
           </aside>
 
@@ -3724,6 +3827,12 @@
               <div class="img-landing-name">Sequential Story Timeline</div>
               <div class="img-landing-desc">Inspect, step through, and review sequential panel generations on a synchronized multi-shot timeline with kinematic preview player.</div>
               <div class="img-landing-cta">Open story timeline →</div>
+            </div>
+            <div class="img-landing-card" onclick="openImageStudio('web-bridge')" role="button" tabindex="0" style="border-color: rgba(59, 130, 246, 0.45); background: linear-gradient(180deg, #0b152e, #0e1e42);">
+              <div class="img-landing-icon" style="background: linear-gradient(135deg, #3b82f6, #06b6d4);">⚡</div>
+              <div class="img-landing-name">Universal Web AI Bridge</div>
+              <div class="img-landing-desc">Automated AI image generation across open browser tabs (Meta AI, ChatGPT, Gemini). Auto-types prompt, triggers generation, and scrapes high-res assets directly into your project.</div>
+              <div class="img-landing-cta" style="color: #60a5fa;">Open Web AI Studio →</div>
             </div>
           </div>
         </div>
@@ -4340,6 +4449,347 @@
           </div>
         </div>
       </div>
+
+      <!-- Universal Web AI Bridge Dedicated Workspace -->
+      <div id="imgWebBridgeWorkspace" style="display: none; flex-direction: column; gap: 12px; margin-top: 4px;">
+        <!-- Top Workspace Bar -->
+        <div style="display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: #0b1230; border: 1px solid #1c2650; border-radius: 6px; flex-wrap: wrap;">
+          <button type="button" class="btn-tool" onclick="showImageStudioLanding()" style="font-size: 0.78rem; padding: 6px 12px; font-weight: 600;">⬅ Back to Image Studio</button>
+          <span style="font-weight: 800; color: #fff; display: flex; align-items: center; gap: 8px; font-size: 0.95rem; letter-spacing: 0.5px;">
+            <span style="color: #3b82f6;">🌐</span> UNIVERSAL WEB AI BRIDGE
+          </span>
+          <span style="font-size: 0.75rem; color: #94a3b8;">· Multi-Provider Automated Browser Pipeline</span>
+
+          <!-- Connection Status Badges -->
+          <div style="display: flex; align-items: center; gap: 8px; margin-left: auto;">
+            <span id="wbHostStatusPill" style="font-size: 0.72rem; padding: 3px 8px; border-radius: 12px; background: rgba(59, 130, 246, 0.15); border: 1px solid rgba(59, 130, 246, 0.3); color: #93c5fd; display: flex; align-items: center; gap: 5px;">
+              <span id="wbHostDot" style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#3b82f6;"></span> <span id="wbHostText">Native Host: Checking...</span>
+            </span>
+            <span id="wbExtStatusPill" style="font-size: 0.72rem; padding: 3px 8px; border-radius: 12px; background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.3); color: #6ee7b7; display: flex; align-items: center; gap: 5px;">
+              <span id="wbExtDot" style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#10b981;"></span> <span id="wbExtText">Extension: Active</span>
+            </span>
+            <span id="wbActiveTabPill" style="font-size: 0.72rem; padding: 3px 8px; border-radius: 12px; background: rgba(147, 51, 234, 0.15); border: 1px solid rgba(147, 51, 234, 0.3); color: #d8b4fe; display: flex; align-items: center; gap: 5px;">
+              <span id="wbTabDot" style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#a855f7;"></span> <span id="wbTabText">Tab: Detecting...</span>
+            </span>
+            <button type="button" class="btn-monitor-tool" onclick="checkWebBridgeStatus(true)" title="Refresh connection status" style="padding: 4px 10px; font-size: 0.75rem;">🔄 Refresh</button>
+          </div>
+        </div>
+
+        <!-- 2-Column Grid -->
+        <div style="display: grid; grid-template-columns: 48% calc(52% - 12px); gap: 12px; align-items: start;">
+          <!-- LEFT COLUMN: Automated Generation Control Panel -->
+          <div style="display: flex; flex-direction: column; gap: 12px;">
+            <!-- Modality Selector -->
+            <div style="display: flex; gap: 6px; background: #070b1c; padding: 4px; border-radius: 6px; border: 1px solid #1c2650;">
+              <button type="button" id="wbModalityImageBtn" class="btn-tool active" onclick="setWebBridgeModality('image')" style="flex: 1; padding: 8px 6px; font-weight: 700; font-size: 0.74rem;">
+                🎨 Art &amp; Image
+              </button>
+              <button type="button" id="wbModalityVideoBtn" class="btn-tool" onclick="setWebBridgeModality('video')" style="flex: 1; padding: 8px 6px; font-weight: 700; font-size: 0.74rem;">
+                🎥 Video Gen
+              </button>
+              <button type="button" id="wbModalityTextBtn" class="btn-tool" onclick="setWebBridgeModality('text')" style="flex: 1; padding: 8px 6px; font-weight: 700; font-size: 0.74rem;">
+                📝 Script &amp; Text
+              </button>
+              <button type="button" id="wbModalityVisionBtn" class="btn-tool" onclick="setWebBridgeModality('vision')" style="flex: 1; padding: 8px 6px; font-weight: 700; font-size: 0.74rem;">
+                🔍 Vision Review
+              </button>
+            </div>
+
+            <!-- Provider Selection Card -->
+            <div class="card" style="margin: 0; padding: 14px; background: #0c1433; border: 1px solid #1c2650;">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                <label style="font-weight: 700; font-size: 0.8rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px;">Target Web AI Provider</label>
+                <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                  <button type="button" id="wbTabBtn_google_flow" class="btn-tool" onclick="openWebBridgeTab('google_flow')" title="Click to open or switch to Google Flow / VideoFX in Chrome" style="font-size: 0.7rem; padding: 2px 7px; color: #a78bfa; display: inline-flex; align-items: center; gap: 4px;">
+                    <span id="wbDot_google_flow" style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#64748b;"></span> VideoFX ↗
+                  </button>
+                  <button type="button" id="wbTabBtn_meta_ai" class="btn-tool" onclick="openWebBridgeTab('meta_ai')" title="Click to open or switch to Meta AI in Chrome" style="font-size: 0.7rem; padding: 2px 7px; display: inline-flex; align-items: center; gap: 4px;">
+                    <span id="wbDot_meta_ai" style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#64748b;"></span> Meta AI ↗
+                  </button>
+                  <button type="button" id="wbTabBtn_chatgpt" class="btn-tool" onclick="openWebBridgeTab('chatgpt')" title="Click to open or switch to ChatGPT in Chrome" style="font-size: 0.7rem; padding: 2px 7px; display: inline-flex; align-items: center; gap: 4px;">
+                    <span id="wbDot_chatgpt" style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#64748b;"></span> ChatGPT ↗
+                  </button>
+                  <button type="button" id="wbTabBtn_gemini" class="btn-tool" onclick="openWebBridgeTab('gemini')" title="Click to open or switch to Google Gemini in Chrome" style="font-size: 0.7rem; padding: 2px 7px; display: inline-flex; align-items: center; gap: 4px;">
+                    <span id="wbDot_gemini" style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#64748b;"></span> Gemini ↗
+                  </button>
+                  <button type="button" id="wbTabBtn_claude" class="btn-tool" onclick="openWebBridgeTab('claude')" title="Click to open or switch to Anthropic Claude in Chrome" style="font-size: 0.7rem; padding: 2px 7px; display: inline-flex; align-items: center; gap: 4px; color: #f59e0b;">
+                    <span id="wbDot_claude" style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#64748b;"></span> Claude ↗
+                  </button>
+                  <button type="button" id="wbTabBtn_perplexity" class="btn-tool" onclick="openWebBridgeTab('perplexity')" title="Click to open or switch to Perplexity AI in Chrome" style="font-size: 0.7rem; padding: 2px 7px; display: inline-flex; align-items: center; gap: 4px; color: #2dd4bf;">
+                    <span id="wbDot_perplexity" style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#64748b;"></span> Perplexity ↗
+                  </button>
+                  <button type="button" id="wbTabBtn_deepseek" class="btn-tool" onclick="openWebBridgeTab('deepseek')" title="Click to open or switch to DeepSeek Chat in Chrome" style="font-size: 0.7rem; padding: 2px 7px; display: inline-flex; align-items: center; gap: 4px; color: #818cf8;">
+                    <span id="wbDot_deepseek" style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#64748b;"></span> DeepSeek ↗
+                  </button>
+                  <button type="button" id="wbTabBtn_grok" class="btn-tool" onclick="openWebBridgeTab('grok')" title="Click to open or switch to xAI Grok in Chrome" style="font-size: 0.7rem; padding: 2px 7px; display: inline-flex; align-items: center; gap: 4px; color: #e2e8f0;">
+                    <span id="wbDot_grok" style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#64748b;"></span> Grok ↗
+                  </button>
+                  <button type="button" id="wbTabBtn_qwen" class="btn-tool" onclick="openWebBridgeTab('qwen')" title="Click to open or switch to Qwen Chat in Chrome" style="font-size: 0.7rem; padding: 2px 7px; display: inline-flex; align-items: center; gap: 4px; color: #c084fc;">
+                    <span id="wbDot_qwen" style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#64748b;"></span> Qwen ↗
+                  </button>
+                </div>
+              </div>
+              <select id="wbProviderSelect" class="monitor-job-select" style="width: 100%; font-size: 0.82rem; padding: 8px 10px;" onchange="onWebBridgeProviderChanged()">
+                <option value="auto">⚡ Auto-Detect (Active Tab in Chrome: VideoFX · ChatGPT · Gemini · Claude · Perplexity · DeepSeek · Grok · Qwen · Meta AI)</option>
+                <option value="google_flow">Google Flow (https://flow.google.com/)</option>
+                <option value="chatgpt">ChatGPT / DALL-E (https://chatgpt.com)</option>
+                <option value="gemini">Google Gemini / Imagen (https://gemini.google.com)</option>
+                <option value="claude">Anthropic Claude (https://claude.ai)</option>
+                <option value="perplexity">Perplexity AI (https://www.perplexity.ai)</option>
+                <option value="deepseek">DeepSeek Chat (https://chat.deepseek.com)</option>
+                <option value="grok">xAI Grok (https://grok.com)</option>
+                <option value="qwen">Qwen Chat (https://chat.qwen.ai)</option>
+                <option value="meta_ai">Meta AI / Imagine (https://www.meta.ai)</option>
+                <option value="custom">🛠️ Custom / Generic Web AI Page</option>
+              </select>
+            </div>
+
+            <!-- Prompt Card -->
+            <div class="card" style="margin: 0; padding: 14px; background: #0c1433; border: 1px solid #1c2650;">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                <label id="wbPromptLabel" style="font-weight: 700; font-size: 0.8rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px; margin: 0;">Positive Prompt</label>
+                <label style="display: inline-flex; align-items: center; gap: 5px; font-size: 0.72rem; color: #cbd5e1; cursor: pointer;" title="Click 'New Chat' in the portal before submitting so prior turns do not mix">
+                  <input type="checkbox" id="wbResetSessionCheck" style="accent-color: #3b82f6;"> Start Fresh Thread
+                </label>
+              </div>
+              <textarea id="wbPromptInput" rows="4" style="width: 100%; box-sizing: border-box; background: #070b1c; border: 1px solid #1e293b; border-radius: 6px; color: #f8fafc; font-size: 0.82rem; padding: 10px; resize: vertical;" placeholder="Describe what image you want to generate in your browser... e.g. A cybernetic ronin standing under neon rain, dusk lighting, 8k cinematic photorealism"></textarea>
+
+              <!-- Image Style Tags -->
+              <div id="wbImageTags" style="display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px;">
+                <button type="button" class="btn-tool" style="font-size: 0.7rem;" onclick="appendWbPrompt('cinematic 8k photorealistic lighting')">🎬 Cinematic 8K</button>
+                <button type="button" class="btn-tool" style="font-size: 0.7rem;" onclick="appendWbPrompt('anime manga clean line art cel-shaded')">🎨 Anime / Manga</button>
+                <button type="button" class="btn-tool" style="font-size: 0.7rem;" onclick="appendWbPrompt('gritty post-apocalyptic cyberpunk city')">🏙️ Cyberpunk</button>
+                <button type="button" class="btn-tool" style="font-size: 0.7rem;" onclick="appendWbPrompt('character turnaround sheet 3 angles')">🥋 Turnaround Sheet</button>
+                <button type="button" class="btn-tool" style="font-size: 0.7rem;" onclick="appendWbPrompt('dramatic rim light mist smokestacks')">🌫️ Dramatic Mist</button>
+              </div>
+
+              <!-- Text / Screenplay Tags -->
+              <div id="wbTextTags" style="display: none; gap: 6px; flex-wrap: wrap; margin-top: 8px;">
+                <button type="button" class="btn-tool" style="font-size: 0.7rem;" onclick="setWbTextPreset('anime_review')">🎬 5-Min Anime Review Script</button>
+                <button type="button" class="btn-tool" style="font-size: 0.7rem;" onclick="setWbTextPreset('story_breakdown')">📖 Original Story Chapter Breakdown</button>
+                <button type="button" class="btn-tool" style="font-size: 0.7rem;" onclick="setWbTextPreset('shorts_narration')">🎙️ Viral Shorts Narration (30s)</button>
+                <button type="button" class="btn-tool" style="font-size: 0.7rem;" onclick="setWbTextPreset('continuity_review')">📐 Character Arc &amp; Consistency</button>
+              </div>
+
+              <!-- Vision Inspection Tags -->
+              <div id="wbVisionTags" style="display: none; gap: 6px; flex-wrap: wrap; margin-top: 8px;">
+                <button type="button" class="btn-tool" style="font-size: 0.7rem;" onclick="setWbVisionPreset('anatomy')">🦾 Anatomy &amp; Hands</button>
+                <button type="button" class="btn-tool" style="font-size: 0.7rem;" onclick="setWbVisionPreset('lighting')">💡 Lighting &amp; Atmosphere</button>
+                <button type="button" class="btn-tool" style="font-size: 0.7rem;" onclick="setWbVisionPreset('text')">🔤 Stray Text &amp; Watermarks</button>
+                <button type="button" class="btn-tool" style="font-size: 0.7rem;" onclick="setWbVisionPreset('full')">🎯 Complete Quality Audit</button>
+              </div>
+
+              <!-- Video Motion Tags -->
+              <div id="wbVideoTags" style="display: none; gap: 6px; flex-wrap: wrap; margin-top: 8px;">
+                <button type="button" class="btn-tool" style="font-size: 0.7rem;" onclick="appendWbPrompt('cinematic slow motion camera dolly forward, dramatic atmospheric lighting, 8k render')">🎥 Cinematic Dolly In</button>
+                <button type="button" class="btn-tool" style="font-size: 0.7rem;" onclick="appendWbPrompt('dynamic tracking action camera shot, high speed anime combat, particle effects')">⚡ Tracking Action</button>
+                <button type="button" class="btn-tool" style="font-size: 0.7rem;" onclick="appendWbPrompt('360 orbit camera around character, neon rain reflections, dusk twilight')">🔄 360 Orbit</button>
+                <button type="button" class="btn-tool" style="font-size: 0.7rem;" onclick="appendWbPrompt('slow dramatic zoom into character eyes, tension rising, shallow depth of field')">🔍 Dramatic Zoom</button>
+              </div>
+            </div>
+
+            <!-- Settings: Aspect Ratio & Destination -->
+            <div id="wbImageSettingsCard" class="card" style="margin: 0; padding: 14px; background: #0c1433; border: 1px solid #1c2650; display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+              <div>
+                <label style="font-weight: 700; font-size: 0.75rem; color: #94a3b8; text-transform: uppercase; display: block; margin-bottom: 6px;">Aspect Ratio</label>
+                <select id="wbAspectRatio" class="monitor-job-select" style="width: 100%; font-size: 0.8rem; padding: 6px 8px;">
+                  <option value="16:9">16:9 Landscape (YouTube / Desktop)</option>
+                  <option value="9:16">9:16 Portrait (Shorts / Reels)</option>
+                  <option value="1:1">1:1 Square (Social / Square)</option>
+                </select>
+              </div>
+              <div>
+                <label style="font-weight: 700; font-size: 0.75rem; color: #94a3b8; text-transform: uppercase; display: block; margin-bottom: 6px;">Save Target Folder</label>
+                <select id="wbTargetFolder" class="monitor-job-select" style="width: 100%; font-size: 0.8rem; padding: 6px 8px;">
+                  <option value="default">Default Project Library</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Text Persona Settings -->
+            <div id="wbTextSettingsCard" class="card" style="display: none; margin: 0; padding: 14px; background: #0c1433; border: 1px solid #1c2650; grid-template-columns: 1fr 1fr; gap: 12px;">
+              <div>
+                <label style="font-weight: 700; font-size: 0.75rem; color: #94a3b8; text-transform: uppercase; display: block; margin-bottom: 6px;">AI Persona / Role</label>
+                <select id="wbPersonaSelect" class="monitor-job-select" style="width: 100%; font-size: 0.8rem; padding: 6px 8px;">
+                  <option value="screenwriter">Hollywood / Anime Screenwriter</option>
+                  <option value="director">Cinematic Story Director</option>
+                  <option value="narrator">Engaging Voiceover Narrator</option>
+                  <option value="critic">Manga / Story Critic</option>
+                </select>
+              </div>
+              <div>
+                <label style="font-weight: 700; font-size: 0.75rem; color: #94a3b8; text-transform: uppercase; display: block; margin-bottom: 6px;">Output Format</label>
+                <select id="wbTextFormatSelect" class="monitor-job-select" style="width: 100%; font-size: 0.8rem; padding: 6px 8px;">
+                  <option value="dialogue">Character Dialogue &amp; Narration</option>
+                  <option value="beat_sheet">Scene-by-Scene Beat Sheet</option>
+                  <option value="markdown">Standard Formatted Screenplay</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Vision Inspection Settings -->
+            <div id="wbVisionSettingsCard" class="card" style="display: none; margin: 0; padding: 14px; background: #0c1433; border: 1px solid #1c2650; grid-template-columns: 1fr 1fr; gap: 12px;">
+              <div>
+                <label style="font-weight: 700; font-size: 0.75rem; color: #94a3b8; text-transform: uppercase; display: block; margin-bottom: 6px;">Target Asset to Inspect</label>
+                <select id="wbVisionAssetSelect" class="monitor-job-select" style="width: 100%; font-size: 0.8rem; padding: 6px 8px;">
+                  <option value="">Latest Extracted Asset</option>
+                </select>
+              </div>
+              <div>
+                <label style="font-weight: 700; font-size: 0.75rem; color: #94a3b8; text-transform: uppercase; display: block; margin-bottom: 6px;">Review Strictness</label>
+                <select id="wbVisionStrictnessSelect" class="monitor-job-select" style="width: 100%; font-size: 0.8rem; padding: 6px 8px;">
+                  <option value="strict">Strict (Flag any minor anatomical anomaly)</option>
+                  <option value="balanced">Balanced (Flag severe hand/body defects only)</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Video Generation Settings -->
+            <div id="wbVideoSettingsCard" class="card" style="display: none; margin: 0; padding: 14px; background: #0c1433; border: 1px solid #1c2650; grid-template-columns: 1fr 1fr; gap: 12px;">
+              <div>
+                <label style="font-weight: 700; font-size: 0.75rem; color: #94a3b8; text-transform: uppercase; display: block; margin-bottom: 6px;">Aspect Ratio</label>
+                <select id="wbVideoAspectRatio" class="monitor-job-select" style="width: 100%; font-size: 0.8rem; padding: 6px 8px;">
+                  <option value="16:9">16:9 Landscape (YouTube / Desktop)</option>
+                  <option value="9:16">9:16 Portrait (Shorts / Reels)</option>
+                </select>
+              </div>
+              <div>
+                <label style="font-weight: 700; font-size: 0.75rem; color: #94a3b8; text-transform: uppercase; display: block; margin-bottom: 6px;">Camera &amp; Motion Style</label>
+                <select id="wbCameraMotionSelect" class="monitor-job-select" style="width: 100%; font-size: 0.8rem; padding: 6px 8px;">
+                  <option value="dolly_in">Cinematic Dolly In (Focus &amp; Drama)</option>
+                  <option value="orbit">Orbit (360 Character Turn)</option>
+                  <option value="tracking">Tracking Shot (Follow Action)</option>
+                  <option value="zoom_in">Slow Dramatic Zoom In</option>
+                  <option value="static">Static Shot with Subject Motion</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Interactive Element Inspector ("Teach / Try Selectors") -->
+            <details class="card" style="margin: 0; padding: 12px; background: #080d24; border: 1px solid #182245; border-radius: 6px;">
+              <summary style="font-size: 0.78rem; font-weight: 700; color: #60a5fa; cursor: pointer; user-select: none;">
+                🛠️ Page Element Inspector &amp; Custom Selectors (Teach / Try Selectors)
+              </summary>
+              <div style="margin-top: 10px; font-size: 0.75rem; color: #94a3b8; line-height: 1.4;">
+                The extension automatically knows how to click and type on Meta AI, ChatGPT, and Gemini. If a webpage layout changes or you want to use another site, specify custom CSS selectors below:
+              </div>
+              <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 10px;">
+                <div>
+                  <label style="font-size: 0.7rem; color: #cbd5e1; font-weight: 600;">Input Field Selector:</label>
+                  <input type="text" id="wbCustomInput" placeholder="Default: textarea, #prompt-textarea, [contenteditable='true']" style="width: 100%; box-sizing: border-box; background: #050817; border: 1px solid #1e293b; border-radius: 4px; color: #fff; font-size: 0.75rem; padding: 6px 8px;">
+                </div>
+                <div>
+                  <label style="font-size: 0.7rem; color: #cbd5e1; font-weight: 600;">Submit / Generate Button Selector:</label>
+                  <input type="text" id="wbCustomSubmit" placeholder="Default: button[aria-label*='Send'], button[data-testid='send-button']" style="width: 100%; box-sizing: border-box; background: #050817; border: 1px solid #1e293b; border-radius: 4px; color: #fff; font-size: 0.75rem; padding: 6px 8px;">
+                </div>
+                <div>
+                  <label style="font-size: 0.7rem; color: #cbd5e1; font-weight: 600;">Output Image Selector:</label>
+                  <input type="text" id="wbCustomImage" placeholder="Default: img[src*='oaiusercontent'], img[src*='fbcdn'], article img" style="width: 100%; box-sizing: border-box; background: #050817; border: 1px solid #1e293b; border-radius: 4px; color: #fff; font-size: 0.75rem; padding: 6px 8px;">
+                </div>
+                <div>
+                  <label style="font-size: 0.7rem; color: #cbd5e1; font-weight: 600;">Output Video Selector:</label>
+                  <input type="text" id="wbCustomVideo" placeholder="Default: video, source[type*='mp4']" style="width: 100%; box-sizing: border-box; background: #050817; border: 1px solid #1e293b; border-radius: 4px; color: #fff; font-size: 0.75rem; padding: 6px 8px;">
+                </div>
+                <div>
+                  <label style="font-size: 0.7rem; color: #cbd5e1; font-weight: 600;">Response Text Selector (for Chat / Script):</label>
+                  <input type="text" id="wbCustomResponseText" placeholder="Default: div[data-message-author-role='assistant'], .model-response-text" style="width: 100%; box-sizing: border-box; background: #050817; border: 1px solid #1e293b; border-radius: 4px; color: #fff; font-size: 0.75rem; padding: 6px 8px;">
+                </div>
+                <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 4px;">
+                  <button type="button" class="btn-tool" onclick="testWebBridgeSelectors()" style="font-size: 0.72rem; color: #38bdf8;">🔍 Test on Active Tab</button>
+                  <button type="button" class="btn-tool" onclick="saveWebBridgeSelectors()" style="font-size: 0.72rem; color: #10b981;">💾 Save for Provider</button>
+                  <button type="button" class="btn-tool" onclick="clearWebBridgeSelectors()" style="font-size: 0.72rem; color: #94a3b8;">🗑️ Reset Saved</button>
+                  <span id="wbSelectorTestResult" style="font-size: 0.72rem; color: #94a3b8;"></span>
+                </div>
+              </div>
+            </details>
+
+            <!-- Primary Action Button -->
+            <div>
+              <button type="button" id="btnRunWebBridge" onclick="runAutomatedWebBridgeGeneration()" style="width: 100%; padding: 14px; font-size: 0.92rem; font-weight: 800; border: none; border-radius: 6px; background: linear-gradient(135deg, #2563eb, #06b6d4); color: white; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px; box-shadow: 0 4px 14px rgba(37, 99, 235, 0.4); transition: transform 0.15s ease;">
+                <span id="btnRunWebBridgeIcon">🚀</span>
+                <span id="btnRunWebBridgeText">Run 100% Automated Generation</span>
+              </button>
+              <div style="font-size: 0.72rem; color: #64748b; text-align: center; margin-top: 6px;">
+                ✓ Automatic typing · ✓ Automatic button click · ✓ Automatic asset/text scraping · Zero manual clicks needed.
+              </div>
+            </div>
+          </div>
+
+          <!-- RIGHT COLUMN: Live Automation Monitor & Extracted Assets -->
+          <div style="display: flex; flex-direction: column; gap: 12px;">
+            <!-- Live Progress Terminal -->
+            <div class="card" style="margin: 0; padding: 14px; background: #0c1433; border: 1px solid #1c2650;">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                <span style="font-weight: 800; font-size: 0.8rem; color: #cbd5e1; display: flex; align-items: center; gap: 6px;">
+                  <span>⚡</span> LIVE AUTOMATION MONITOR
+                </span>
+                <span id="wbExecutionBadge" style="font-size: 0.68rem; padding: 2px 8px; border-radius: 10px; background: #1e293b; color: #94a3b8; font-weight: 700;">READY</span>
+              </div>
+              <div id="wbConsoleOutput" style="background: #040817; border: 1px solid #141c38; border-radius: 4px; padding: 10px; font-family: monospace; font-size: 0.75rem; min-height: 180px; max-height: 220px; overflow-y: auto; color: #93c5fd; line-height: 1.5;">
+                <div style="color: #64748b;">// Universal Web AI Bridge ready.</div>
+                <div style="color: #64748b;">// Enter a prompt on the left and click "Run 100% Automated Generation".</div>
+              </div>
+            </div>
+
+            <!-- Vision Quality Review Card -->
+            <div id="wbVisionReviewCard" class="card" style="display: none; margin: 0; padding: 14px; background: #0c1433; border: 1px solid #1c2650;">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                <span style="font-weight: 800; font-size: 0.8rem; color: #cbd5e1; display: flex; align-items: center; gap: 6px;">
+                  <span>🔍</span> MULTIMODAL VISION QUALITY REVIEW
+                </span>
+                <span id="wbVisionVerdictBadge" style="font-size: 0.72rem; padding: 2px 8px; border-radius: 6px; font-weight: 800; background: #1e293b; color: #94a3b8;">VERDICT</span>
+              </div>
+              <div id="wbVisionDefectsList" style="margin-bottom: 8px; font-size: 0.75rem; color: #f87171; display: none;"></div>
+              <div id="wbVisionCritiqueContent" style="background: #040817; border: 1px solid #141c38; border-radius: 4px; padding: 10px; font-size: 0.8rem; color: #e2e8f0; line-height: 1.6; max-height: 240px; overflow-y: auto; white-space: pre-wrap; user-select: text;"></div>
+            </div>
+
+            <!-- Extracted Screenplay & Narration Card -->
+            <div id="wbScreenplayCard" class="card" style="display: none; margin: 0; padding: 14px; background: #0c1433; border: 1px solid #1c2650;">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                <span style="font-weight: 800; font-size: 0.8rem; color: #cbd5e1; display: flex; align-items: center; gap: 6px;">
+                  <span>📝</span> EXTRACTED SCREENPLAY &amp; DIALOGUE (<span id="wbTextCharCount">0 chars</span>)
+                </span>
+                <div style="display: flex; gap: 6px;">
+                  <button type="button" class="btn-tool" onclick="copyWebBridgeScreenplay()" style="font-size: 0.7rem; padding: 2px 8px;">📋 Copy Text</button>
+                  <button type="button" class="btn-tool" onclick="sendToScriptDirector()" style="font-size: 0.7rem; padding: 2px 8px; color: #38bdf8;">🎬 Send to Script Director</button>
+                </div>
+              </div>
+              <div id="wbScreenplayContent" style="background: #040817; border: 1px solid #141c38; border-radius: 4px; padding: 10px; font-size: 0.8rem; color: #e2e8f0; line-height: 1.6; max-height: 280px; overflow-y: auto; white-space: pre-wrap; user-select: text;"></div>
+            </div>
+
+            <!-- Extracted Video Player Card -->
+            <div id="wbVideoPreviewCard" class="card" style="display: none; margin: 0; padding: 14px; background: #0c1433; border: 1px solid #1c2650;">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                <span style="font-weight: 800; font-size: 0.8rem; color: #cbd5e1; display: flex; align-items: center; gap: 6px;">
+                  <span>🎥</span> EXTRACTED WEB AI VIDEO (<span id="wbVideoDurationBadge">0s</span>)
+                </span>
+                <div style="display: flex; gap: 6px;">
+                  <a id="wbVideoDownloadBtn" href="#" download="web_ai_video.mp4" class="btn-tool" style="font-size: 0.7rem; padding: 2px 8px; text-decoration: none;">📥 Download MP4</a>
+                  <button type="button" class="btn-tool" onclick="sendWebBridgeVideoToTimeline()" style="font-size: 0.7rem; padding: 2px 8px; color: #38bdf8;">🎞️ Add to Timeline</button>
+                </div>
+              </div>
+              <div style="width: 100%; aspect-ratio: 16/9; background: #000; border-radius: 6px; overflow: hidden; display: flex; align-items: center; justify-content: center;">
+                <video id="wbVideoPlayer" controls style="width: 100%; height: 100%; object-fit: contain;"></video>
+              </div>
+            </div>
+
+            <!-- Extracted Assets Gallery -->
+            <div id="wbGalleryCard" class="card" style="margin: 0; padding: 14px; background: #0c1433; border: 1px solid #1c2650; min-height: 280px;">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                <span style="font-weight: 800; font-size: 0.8rem; color: #cbd5e1; display: flex; align-items: center; gap: 6px;">
+                  <span>🖼️</span> EXTRACTED WEB AI ASSETS (<span id="wbAssetCount">0</span>)
+                </span>
+                <button type="button" class="btn-tool" onclick="loadWebBridgeRecentAssets()" style="font-size: 0.7rem; padding: 2px 8px;">🔄 Refresh Gallery</button>
+              </div>
+              <div id="wbGalleryEmpty" style="text-align: center; color: #64748b; font-size: 0.78rem; padding: 40px 10px;">
+                No artwork extracted from browser sessions yet.<br>
+                Run automated generation above to generate and import artwork into your project!
+              </div>
+              <div id="wbGalleryGrid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px;"></div>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
 
     
@@ -4413,6 +4863,305 @@
         <div id="orgContent" style="padding: 14px 16px;">
           <div id="orgFolderList" style="display: flex; flex-direction: column; gap: 6px;"></div>
           <div id="orgFileGrid" class="org-file-grid"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 5: UNIFIED CROSS-PROVIDER CHAT & CONTEXT MEMORY -->
+    <div class="tab-content" id="tab-unified-chat">
+      <div class="uc-shell" id="ucShell">
+        <!-- Left Sidebar: Clean ChatGPT/Claude Thread Rail -->
+        <aside class="uc-sidebar">
+          <div class="uc-sidebar-top">
+            <button type="button" class="uc-new-btn" onclick="window.ucToggleNewPopover()">
+              <span>＋</span> New chat
+            </button>
+            <div id="ucNewPopover" class="uc-new-popover" style="display:none;">
+              <input id="ucNewTitle" type="text" placeholder="Topic (e.g. Router refactor)" class="uc-input" onkeydown="if(event.key==='Enter') window.ucCreateThread();" />
+              <div style="display:flex;gap:6px;">
+                <input id="ucNewProject" type="text" value="default" placeholder="Project" class="uc-input" style="flex:1;min-width:0;" />
+                <select id="ucNewProvider" class="uc-select">
+                  <option value="chatgpt">ChatGPT</option>
+                  <option value="claude">Claude</option>
+                  <option value="gemini">Gemini</option>
+                  <option value="perplexity">Perplexity</option>
+                  <option value="deepseek">DeepSeek</option>
+                  <option value="grok">Grok</option>
+                  <option value="qwen">Qwen Chat</option>
+                  <option value="meta_ai">Meta AI</option>
+                  <option value="ollama">Ollama</option>
+                </select>
+              </div>
+              <div style="display:flex;gap:6px;justify-content:flex-end;">
+                <button type="button" class="uc-chip-btn" onclick="window.ucToggleNewPopover(false)">Cancel</button>
+                <button type="button" class="uc-primary-sm" onclick="window.ucCreateThread()">Create</button>
+              </div>
+            </div>
+            <div class="uc-search-wrap">
+              <span class="uc-search-ico">🔍</span>
+              <input id="ucSearchInput" type="text" placeholder="Search memory..." class="uc-search-input"
+                oninput="if(!this.value.trim()) document.getElementById('ucSearchResults').innerHTML='';"
+                onkeydown="if(event.key==='Enter') window.ucSearchFts();" />
+            </div>
+            <div id="ucSearchResults" class="uc-search-results"></div>
+          </div>
+
+          <div class="uc-section-lbl">Threads</div>
+          <div id="ucThreadList" class="uc-thread-list"></div>
+
+          <div class="uc-sidebar-foot">
+            <div class="uc-section-lbl" style="padding:0;margin-bottom:4px;">Providers</div>
+            <div id="ucProviderHealth" class="uc-provider-list"></div>
+            <div class="uc-git-row">
+              <button type="button" class="uc-chip-btn" style="flex:1;" onclick="window.ucExportPortable()" title="Export plaintext memory snapshot to .panelflow/memory/">💾 Backup</button>
+              <button type="button" class="uc-chip-btn" style="flex:1;" onclick="window.ucImportPortable()" title="Rehydrate threads & capsule from .panelflow/memory/">📥 Restore</button>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Center Stage: Clean Centered Chat Stream & Floating Composer -->
+        <main class="uc-main">
+          <header class="uc-topbar">
+            <div class="uc-topbar-left">
+              <span id="ucActiveTitle" class="uc-thread-title">Select or start a chat</span>
+              <span id="ucActiveMeta" class="uc-thread-meta"></span>
+            </div>
+            <div class="uc-topbar-right">
+              <span id="ucToast" class="uc-toast" style="display:none;"></span>
+              <button type="button" class="uc-chip-btn" onclick="window.ucPreviewCompile()" title="Preview exact prompt/capsule compiled for target AI">👁️ Prompt</button>
+              <button type="button" class="uc-chip-btn" onclick="window.ucDistillCapsule()" title="Compact conversation into Handoff Capsule via local Ollama">✨ Compact</button>
+              <button type="button" class="uc-chip-btn" onclick="window.ucExportMarkdown()" title="Download conversation as Markdown">⬇️ MD</button>
+              <button type="button" id="ucDrawerToggleBtn" class="uc-chip-btn uc-memory-btn" onclick="window.ucToggleMemoryDrawer()">🧠 Memory Capsule</button>
+            </div>
+          </header>
+
+          <div id="ucPreviewWrap" class="uc-preview-wrap" style="display:none;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+              <span id="ucPreviewMeta" style="font-size:0.72rem;font-weight:700;color:#93c5fd;">Compiled Context</span>
+              <button type="button" class="uc-chip-btn" onclick="document.getElementById('ucPreviewWrap').style.display='none'">✕</button>
+            </div>
+            <pre id="ucPreviewBox" class="uc-preview-pre"></pre>
+          </div>
+
+          <div id="ucTimeline" class="uc-timeline"></div>
+
+          <!-- Centered Floating Composer (ChatGPT / Claude Reference UX) -->
+          <div class="uc-composer-outer">
+            <div id="ucBroadcastBar" class="uc-broadcast-bar" style="display:none;">
+              <span style="font-weight:600;color:#cbd5e1;">Compare across:</span>
+              <label><input type="checkbox" class="uc-bc-cb" value="chatgpt" checked /> ChatGPT</label>
+              <label><input type="checkbox" class="uc-bc-cb" value="claude" checked /> Claude</label>
+              <label><input type="checkbox" class="uc-bc-cb" value="gemini" checked /> Gemini</label>
+              <label><input type="checkbox" class="uc-bc-cb" value="perplexity" /> Perplexity</label>
+              <label><input type="checkbox" class="uc-bc-cb" value="deepseek" /> DeepSeek</label>
+              <label><input type="checkbox" class="uc-bc-cb" value="grok" /> Grok</label>
+              <label><input type="checkbox" class="uc-bc-cb" value="qwen" /> Qwen</label>
+              <label><input type="checkbox" class="uc-bc-cb" value="meta_ai" /> Meta AI</label>
+              <label><input type="checkbox" class="uc-bc-cb" value="ollama" /> Ollama</label>
+              <button type="button" class="uc-primary-sm" style="margin-left:auto;" onclick="window.ucSendBroadcast()">Run Compare</button>
+            </div>
+
+            <div class="uc-composer-box" id="ucComposerDrop">
+              <div id="ucAttachmentPreview" class="uc-attach-preview" style="display:none;"></div>
+
+              <div id="ucFlowOptionsBar" class="uc-flow-bar" style="display:none;">
+                <span class="uc-flow-tag">🎬 Google Flow</span>
+                <input id="ucFlowProjectId" type="text" class="uc-flow-input"
+                  placeholder="Project / Collection URL: flow.google.com/project/.../collection/..."
+                  oninput="window.ucSaveFlowProjectId(this.value)" />
+                <button type="button" class="uc-chip-btn" onclick="window.ucOpenFlowProject()" title="Open this Google Flow project / collection in Chrome">🔗 Open Project / Collection</button>
+                <select id="ucFlowMode" class="uc-flow-sel" title="Flow generation mode">
+                  <option value="text_to_video">Text → Video</option>
+                  <option value="frames_to_video">Frames → Video</option>
+                  <option value="ingredients_to_video">Ingredients → Video</option>
+                  <option value="text_to_image">Image</option>
+                </select>
+                <select id="ucFlowAspect" class="uc-flow-sel" title="Aspect ratio">
+                  <option value="16:9">16:9 Landscape</option>
+                  <option value="9:16">9:16 Portrait</option>
+                  <option value="1:1">1:1 Square</option>
+                </select>
+                <select id="ucFlowMotion" class="uc-flow-sel" title="Camera motion hint">
+                  <option value="">Motion: Auto</option>
+                  <option value="dolly">Dolly</option>
+                  <option value="pan">Pan</option>
+                  <option value="tilt">Tilt</option>
+                  <option value="zoom">Zoom</option>
+                  <option value="orbit">Orbit</option>
+                  <option value="static">Static</option>
+                </select>
+                <select id="ucFlowOutputs" class="uc-flow-sel" title="Outputs per prompt">
+                  <option value="1">1× Output</option>
+                  <option value="2">2× Outputs</option>
+                  <option value="4">4× Outputs</option>
+                </select>
+                <select id="ucFlowThumbCount" class="uc-flow-sel" title="Also analyze generated video and create thumbnail(s)">
+                  <option value="0">🎨 Thumbnails: None</option>
+                  <option value="1">🎨 1 Single Thumbnail</option>
+                  <option value="2">🎨 2 Thumbnail Variations</option>
+                  <option value="3">🎨 3 Thumbnail Variations</option>
+                  <option value="4">🎨 4 Thumbnail Variations</option>
+                </select>
+              </div>
+
+              <textarea id="ucPromptInput" rows="1" placeholder="Message AI, paste an image, or drop a video... (Enter to send)"
+                class="uc-textarea"
+                oninput="window.ucAutoResize(this)"
+                onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault();window.ucSendStream();}"></textarea>
+
+              <div class="uc-composer-bar">
+                <div class="uc-composer-left">
+                  <select id="ucTargetProvider" class="uc-model-pill" title="Target AI provider">
+                    <option value="zimage_turbo">Z-Image Turbo (Local)</option>
+                    <option value="chatgpt">ChatGPT</option>
+                    <option value="claude">Claude</option>
+                    <option value="gemini">Gemini</option>
+                    <option value="perplexity">Perplexity</option>
+                    <option value="deepseek">DeepSeek</option>
+                    <option value="grok">Grok</option>
+                    <option value="qwen">Qwen Chat</option>
+                    <option value="meta_ai">Meta AI</option>
+                    <option value="google_flow">Google Flow</option>
+                    <option value="ollama">Ollama Local</option>
+                  </select>
+
+                  <div class="uc-mode-pills" id="ucModePills">
+                    <button type="button" class="uc-mode-pill active" data-mode="text" onclick="window.ucSetMode('text')">💬 Chat</button>
+                    <button type="button" class="uc-mode-pill" data-mode="image" onclick="window.ucSetMode('image')">🖼️ Image</button>
+                    <button type="button" class="uc-mode-pill" data-mode="video" onclick="window.ucSetMode('video')">🎬 Video</button>
+                  </div>
+
+                  <input id="ucFileInput" type="file" accept="image/*,video/*" style="display:none;" onchange="window.ucHandleFileSelect(this)" />
+                  <button type="button" class="uc-bar-btn" onclick="document.getElementById('ucFileInput').click()" title="Attach image or video for AI analysis">📎 Analyze Media</button>
+
+                  <div class="uc-opinion-group" title="Ask another provider to review without switching primary">
+                    <select id="ucOpinionProvider" class="uc-select-clean">
+                      <option value="claude">Claude</option>
+                      <option value="gemini">Gemini</option>
+                      <option value="perplexity">Perplexity</option>
+                      <option value="deepseek">DeepSeek</option>
+                      <option value="grok">Grok</option>
+                      <option value="qwen">Qwen Chat</option>
+                      <option value="chatgpt">ChatGPT</option>
+                      <option value="ollama">Ollama</option>
+                    </select>
+                    <button type="button" class="uc-bar-btn" onclick="window.ucAskSecondOpinion()">⚖️ 2nd Opinion</button>
+                  </div>
+
+                  <button type="button" id="ucBroadcastBtn" class="uc-bar-btn" onclick="window.ucToggleBroadcast()">📡 Compare</button>
+                </div>
+
+                <button type="button" id="ucSendBtn" class="uc-send-btn" onclick="window.ucSendStream()" title="Send (Enter)">
+                  <span>Send</span><span>↑</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </main>
+
+        <!-- Slide-Over Context Memory Drawer (Hidden by default for distraction-free chat) -->
+        <aside id="ucMemoryDrawer" class="uc-drawer" style="display:none;">
+          <div class="uc-drawer-head">
+            <div>
+              <div style="font-size:0.86rem;font-weight:700;color:#f1f5f9;">Handoff Capsule</div>
+              <div id="ucCapMeta" style="font-size:0.7rem;color:#94a3b8;">v1 · synced</div>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="uc-primary-sm" onclick="window.ucSaveCapsule()">Save</button>
+              <button type="button" class="uc-chip-btn" onclick="window.ucToggleMemoryDrawer(false)">✕</button>
+            </div>
+          </div>
+          <div class="uc-drawer-body">
+            <label class="uc-field-lbl">Objective
+              <input id="ucCapObjective" type="text" class="uc-input" />
+            </label>
+            <label class="uc-field-lbl">Working Summary
+              <textarea id="ucCapSummary" rows="4" class="uc-input"></textarea>
+            </label>
+            <label class="uc-field-lbl">Locked Decisions (one per line)
+              <textarea id="ucCapDecisions" rows="3" class="uc-input"></textarea>
+            </label>
+            <label class="uc-field-lbl">Constraints &amp; Rejected Paths
+              <textarea id="ucCapConstraints" rows="3" class="uc-input"></textarea>
+            </label>
+            <label class="uc-field-lbl">Open Questions
+              <textarea id="ucCapQuestions" rows="2" class="uc-input"></textarea>
+            </label>
+            <div style="border-top:1px solid rgba(148,163,184,0.14);padding-top:10px;">
+              <div class="uc-section-lbl" style="padding:0;margin-bottom:6px;">Project Locked Decisions</div>
+              <div id="ucProjectDecisions" style="display:flex;flex-direction:column;gap:5px;"></div>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Video Thumbnail Generator Form Modal -->
+        <div id="ucThumbModal" class="uc-modal-backdrop" style="display:none;" onclick="if(event.target===this) window.ucCloseThumbnailForm()">
+          <div class="uc-thumb-modal">
+            <div class="uc-drawer-head">
+              <div>
+                <div style="font-size:0.9rem;font-weight:700;color:#f8fafc;">🎨 Generate Video Thumbnails</div>
+                <div style="font-size:0.7rem;color:#94a3b8;">Enhances your idea + video frames into elaborated variations</div>
+              </div>
+              <button type="button" class="uc-chip-btn" onclick="window.ucCloseThumbnailForm()">✕</button>
+            </div>
+            <div class="uc-drawer-body">
+              <video id="ucThumbVideoPreview" class="uc-thumb-video" controls muted playsinline preload="metadata"></video>
+              <label class="uc-field-lbl">How many thumbnails? (Single vs Multiple Variations)
+                <select id="ucThumbFormCount" class="uc-input">
+                  <option value="1">1 — Single Thumbnail</option>
+                  <option value="2">2 — Thumbnail Variations</option>
+                  <option value="3" selected>3 — Thumbnail Variations</option>
+                  <option value="4">4 — Thumbnail Variations</option>
+                </select>
+              </label>
+              <label class="uc-field-lbl">Thumbnail Visual Style
+                <select id="ucThumbFormStyle" class="uc-input">
+                  <option value="high_contrast">High-Contrast Dramatic Action</option>
+                  <option value="character_closeup">Expressive Character Close-Up</option>
+                  <option value="bold_poster">Bold Poster Composition</option>
+                  <option value="cinematic_split">Cinematic Tension Split</option>
+                </select>
+              </label>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                <label class="uc-field-lbl">Generator
+                  <select id="ucThumbFormProvider" class="uc-input">
+                    <option value="zimage_turbo">Z-Image Turbo (Local)</option>
+                    <option value="gemini">Gemini</option>
+                    <option value="chatgpt">ChatGPT</option>
+                    <option value="google_flow">Google Flow</option>
+                    <option value="grok">Grok</option>
+                    <option value="qwen">Qwen</option>
+                    <option value="meta_ai">Meta AI (Multi-Variation)</option>
+                  </select>
+                </label>
+                <label class="uc-field-lbl">Aspect Ratio
+                  <select id="ucThumbFormAspect" class="uc-input">
+                    <option value="16:9">16:9 Landscape</option>
+                    <option value="9:16">9:16 Portrait</option>
+                    <option value="1:1">1:1 Square</option>
+                  </select>
+                </label>
+              </div>
+              <div class="uc-field-lbl">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                  <span>Abstract Prompt / Hook Idea</span>
+                  <button type="button" id="ucThumbEnhanceBtn" class="uc-btn-enhance" onclick="window.ucEnhanceThumbnailPrompts()">✨ Enhance Prompts</button>
+                </div>
+                <textarea id="ucThumbFormNote" rows="2" class="uc-input" placeholder="Enter an abstract idea (e.g. stickman shadow chase) or click Enhance Prompts..."></textarea>
+              </div>
+              <div id="ucThumbEnhancedWrap" class="uc-thumb-enh-box" style="display:none;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                  <span style="font-size:0.72rem;font-weight:700;color:#93c5fd;">✨ Elaborated Variation Prompts</span>
+                  <span id="ucThumbEnhanceMeta" style="font-size:0.66rem;color:#94a3b8;">Ready for image generator</span>
+                </div>
+                <div id="ucThumbEnhancedList" style="display:flex;flex-direction:column;gap:8px;"></div>
+              </div>
+              <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+                <button type="button" class="uc-chip-btn" onclick="window.ucCloseThumbnailForm()">Cancel</button>
+                <button type="button" id="ucThumbSubmitBtn" class="uc-primary-sm" onclick="window.ucSubmitThumbnailForm()">✨ Analyze &amp; Generate</button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -5517,6 +6266,14 @@
         setTimeout(() => {
           if (typeof openImageStudio === 'function') openImageStudio('timeline');
         }, 200);
+      } else if (_tabFromUrl === 'web-bridge') {
+        setTimeout(() => {
+          switchTab('web-bridge');
+        }, 200);
+      } else if (_tabFromUrl === 'unified-chat') {
+        setTimeout(() => {
+          switchTab('unified-chat');
+        }, 200);
       }
       if (typeof loadStorageLocations === 'function') loadStorageLocations();
     }
@@ -5553,12 +6310,70 @@
     let startTime = Date.now() - (10 * 60 * 1000); // approx elapsed
     let currentJobData = null;
 
-    function switchTab(tabId) {
+    const MORE_TAB_LABELS = {
+      vault: 'Gallery',
+      storyboard: 'Storyboard',
+      organizer: 'Organizer',
+      'web-bridge': 'Web AI Bridge',
+    };
+
+    function closeNavMoreMenu() {
+      const menu = document.getElementById('navMoreMenu');
+      const btn = document.getElementById('navMoreBtn');
+      if (menu) menu.classList.remove('open');
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+    }
+
+    function toggleNavMoreMenu(ev) {
+      if (ev) ev.stopPropagation();
+      const menu = document.getElementById('navMoreMenu');
+      const btn = document.getElementById('navMoreBtn');
+      if (!menu) return;
+      const opening = !menu.classList.contains('open');
+      menu.classList.toggle('open', opening);
+      if (btn) btn.setAttribute('aria-expanded', opening ? 'true' : 'false');
+    }
+
+    function selectMoreTab(tabId) {
+      closeNavMoreMenu();
+      switchTab(tabId);
+    }
+
+    function syncNavSelection(activeTabId) {
       document.querySelectorAll('.nav-tab').forEach(t => t.classList.remove('active'));
+      document.querySelectorAll('.nav-more-item').forEach(m => m.classList.toggle('active', m.dataset.tab === activeTabId));
+      const moreBtn = document.getElementById('navMoreBtn');
+      const moreLbl = document.getElementById('navMoreLabel');
+      if (MORE_TAB_LABELS[activeTabId]) {
+        if (moreBtn) moreBtn.classList.add('active');
+        if (moreLbl) moreLbl.textContent = `More · ${MORE_TAB_LABELS[activeTabId]}`;
+      } else {
+        if (moreLbl) moreLbl.textContent = 'More';
+        const tabBtn = document.querySelector(`.nav-tab[data-tab="${activeTabId}"]`);
+        if (tabBtn) tabBtn.classList.add('active');
+      }
+    }
+
+    document.addEventListener('click', (e) => {
+      const wrap = document.getElementById('navMoreWrap');
+      if (wrap && !wrap.contains(e.target)) closeNavMoreMenu();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeNavMoreMenu();
+    });
+
+    function switchTab(tabId) {
+      closeNavMoreMenu();
+      if (tabId === 'web-bridge') {
+        switchTab('image-studio');
+        openImageStudio('web-bridge');
+        syncNavSelection('web-bridge');
+        document.body.dataset.tab = 'web-bridge';
+        return;
+      }
+
       document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
-      
-      const tabBtn = document.querySelector(`.nav-tab[data-tab="${tabId}"]`);
-      if (tabBtn) tabBtn.classList.add('active');
+      syncNavSelection(tabId);
       const content = document.getElementById(`tab-${tabId}`);
       if (content) content.classList.add('active');
 
@@ -5567,10 +6382,12 @@
       if (tabId === 'timeline-editor') initTimeline();
       if (tabId === 'storyboard') initStoryboard();
       if (tabId === 'organizer') loadOrganizer();
+      if (tabId === 'unified-chat' && typeof window.initUnifiedChat === 'function') window.initUnifiedChat();
       if (window.NLEAudio && tabId !== 'director') NLEAudio.close();   // the Video Studio's quick Audio page stops when you leave the Video Studio
       if (window.SoundEditor) { if (tabId === 'audio') SoundEditor.open(); else SoundEditor.close(); }
 
       document.body.dataset.tab = tabId;   // the page rail only shows on 'director' (see layout.css)
+      try { if (window.parent && window.parent !== window) window.parent.postMessage({ type: 'chronoflow_tab_changed', tab: tabId }, '*'); } catch (e) {}
     }
 
     // Dynamic Timeline Renderer
@@ -7000,10 +7817,13 @@ The AI Director is adjusting the prompt and rendering in ComfyUI.`);
       const landing = document.getElementById('imgStudioLanding');
       const ws = document.getElementById('imgStudioWorkspace');
       const tWS = document.getElementById('imgStoryTimelineWorkspace');
+      const wbWS = document.getElementById('imgWebBridgeWorkspace');
       if (landing) landing.style.display = '';
       if (ws) ws.style.display = 'none';
       if (tWS) tWS.style.display = 'none';
+      if (wbWS) wbWS.style.display = 'none';
       stopStoryPlayback();
+      syncNavSelection('image-studio');
     }
 
     function openImageStudio(mode) {
@@ -7018,6 +7838,20 @@ The AI Director is adjusting the prompt and rendering in ComfyUI.`);
       const landing = document.getElementById('imgStudioLanding');
       const ws = document.getElementById('imgStudioWorkspace');
       const tWS = document.getElementById('imgStoryTimelineWorkspace');
+      const wbWS = document.getElementById('imgWebBridgeWorkspace');
+
+      if (wbWS) wbWS.style.display = 'none';
+
+      if (mode === 'web-bridge') {
+        if (landing) landing.style.display = 'none';
+        if (ws) ws.style.display = 'none';
+        if (tWS) tWS.style.display = 'none';
+        if (wbWS) {
+          wbWS.style.display = 'flex';
+          initWebBridgeScreen();
+        }
+        return;
+      }
 
       if (mode === 'timeline') {
         if (landing) landing.style.display = 'none';
@@ -8201,6 +9035,839 @@ The AI Director is adjusting the prompt and rendering in ComfyUI.`);
       ['imgModelHeaderLabel', 'imgModelCardLabel'].forEach(id => { const el = document.getElementById(id); if (el) el.textContent = label; });
       const refine = document.getElementById('imgRefineToggle');   // auto-refine is built on Qwen
       if (refine) { const q = imageModel === 'qwen_image_21'; refine.disabled = !q; if (!q) refine.checked = false; if (refine.parentElement) refine.parentElement.style.opacity = q ? '' : '.5'; }
+    }
+
+    /* ========================================================= */
+    /* UNIVERSAL WEB AI BRIDGE: MULTI-PROVIDER AUTOMATION        */
+    /* ========================================================= */
+    let wbCommandPollInterval = null;
+    let wbStatusAutoInterval = null;
+    let wbActiveCommandId = null;
+
+    function initWebBridgeScreen() {
+      // Populate project folders
+      const folderSelect = document.getElementById('wbTargetFolder');
+      if (folderSelect && typeof storageLocations !== 'undefined' && storageLocations.length) {
+        folderSelect.innerHTML = storageLocations.map(loc => 
+          `<option value="${escHtml(loc.id || loc.name)}">${escHtml(loc.name || loc.path)}</option>`
+        ).join('');
+      } else if (folderSelect && typeof currentProjectName !== 'undefined' && currentProjectName) {
+        folderSelect.innerHTML = `<option value="${escHtml(currentProjectName)}">${escHtml(currentProjectName)}</option>`;
+      }
+      checkWebBridgeStatus(false);
+      loadWebBridgeRecentAssets();
+      loadSavedSelectorsForProvider();
+      if (wbStatusAutoInterval) clearInterval(wbStatusAutoInterval);
+      wbStatusAutoInterval = setInterval(() => {
+        const wbWS = document.getElementById('imgWebBridgeWorkspace');
+        if (wbWS && wbWS.style.display !== 'none') {
+          checkWebBridgeStatus(false);
+        }
+      }, 4000);
+    }
+
+    function checkWebBridgeStatus(showToast) {
+      fetch('/api/browser-bridge/status')
+        .then(res => res.json())
+        .then(data => {
+          if (!data || !data.success) return;
+
+          // Native Host Pill
+          const hostPill = document.getElementById('wbHostStatusPill');
+          const hostDot = document.getElementById('wbHostDot');
+          const hostText = document.getElementById('wbHostText');
+          if (hostPill && hostText && hostDot) {
+            if (data.native_host_registered) {
+              hostDot.style.background = '#10b981';
+              hostText.textContent = 'Native Host: Connected';
+              hostPill.style.background = 'rgba(16, 185, 129, 0.15)';
+              hostPill.style.borderColor = 'rgba(16, 185, 129, 0.3)';
+              hostPill.style.color = '#6ee7b7';
+            } else {
+              hostDot.style.background = '#f59e0b';
+              hostText.textContent = 'Native Host: Standby';
+            }
+          }
+
+          // Extension Active Pill
+          const extPill = document.getElementById('wbExtStatusPill');
+          const extDot = document.getElementById('wbExtDot');
+          const extText = document.getElementById('wbExtText');
+          if (extPill && extText && extDot) {
+            if (data.extension_active) {
+              extDot.style.background = '#10b981';
+              extText.textContent = 'Extension: Active';
+              extPill.style.background = 'rgba(16, 185, 129, 0.15)';
+              extPill.style.borderColor = 'rgba(16, 185, 129, 0.3)';
+              extPill.style.color = '#6ee7b7';
+            } else {
+              extDot.style.background = '#64748b';
+              extText.textContent = 'Extension: Polling';
+            }
+          }
+
+          // Active Tab Pill
+          const tabPill = document.getElementById('wbActiveTabPill');
+          const tabDot = document.getElementById('wbTabDot');
+          const tabText = document.getElementById('wbTabText');
+          if (tabPill && tabText && tabDot) {
+            let openName = null;
+            if (data.providers) {
+              for (const [pid, pinfo] of Object.entries(data.providers)) {
+                if (pinfo.isOpen) {
+                  openName = pinfo.name;
+                  break;
+                }
+              }
+            }
+            if (openName) {
+              tabDot.style.background = '#10b981';
+              tabText.textContent = `Open: ${openName}`;
+              tabPill.style.background = 'rgba(16, 185, 129, 0.15)';
+              tabPill.style.borderColor = 'rgba(16, 185, 129, 0.3)';
+              tabPill.style.color = '#6ee7b7';
+            } else {
+              tabDot.style.background = '#3b82f6';
+              tabText.textContent = 'Tab: Waiting for Chrome tab';
+              tabPill.style.background = 'rgba(59, 130, 246, 0.15)';
+              tabPill.style.borderColor = 'rgba(59, 130, 246, 0.3)';
+              tabPill.style.color = '#93c5fd';
+            }
+          }
+
+          // Update individual provider status dots & indicators
+          if (data.providers) {
+            for (const [pid, pinfo] of Object.entries(data.providers)) {
+              const dot = document.getElementById(`wbDot_${pid}`);
+              const btn = document.getElementById(`wbTabBtn_${pid}`);
+              if (dot) {
+                if (pinfo.isOpen) {
+                  dot.style.background = '#22c55e';
+                  dot.style.boxShadow = '0 0 6px #22c55e';
+                  if (btn) {
+                    btn.style.borderColor = 'rgba(34, 197, 94, 0.4)';
+                    btn.title = `✓ ${pinfo.name} is open in Chrome! Click to focus tab.`;
+                  }
+                } else {
+                  dot.style.background = '#64748b';
+                  dot.style.boxShadow = 'none';
+                  if (btn) {
+                    btn.style.borderColor = '';
+                    btn.title = `Click to auto-launch ${pinfo.name} in Chrome`;
+                  }
+                }
+              }
+            }
+          }
+
+          if (showToast) {
+            appendWbConsole('✓ Refreshed connection status from PanelFlow Studio engine.');
+          }
+        })
+        .catch(err => {
+          if (showToast) appendWbConsole(`⚠️ Failed to check status: ${err}`);
+        });
+    }
+
+    function openWebBridgeTab(providerId) {
+      appendWbConsole(`🌐 Requesting Chrome extension to launch / focus tab for: ${providerId}...`);
+      fetch('/api/browser-bridge/open-tab', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider_id: providerId })
+      })
+      .then(res => res.json())
+      .then(data => {
+        appendWbConsole(`✓ Dispatched OPEN_TAB (${data.url || providerId}) to Chrome Extension!`);
+        setTimeout(() => checkWebBridgeStatus(false), 800);
+      })
+      .catch(err => {
+        console.warn('Open tab request failed, opening in browser window:', err);
+        let fallbackUrl = 'https://www.meta.ai';
+        if (providerId === 'chatgpt') fallbackUrl = 'https://chatgpt.com';
+        else if (providerId === 'gemini') fallbackUrl = 'https://gemini.google.com';
+        else if (providerId === 'claude') fallbackUrl = 'https://claude.ai';
+        else if (providerId === 'google_flow') fallbackUrl = 'https://flow.google.com/';
+        window.open(fallbackUrl, '_blank');
+      });
+    }
+
+    function loadSavedSelectorsForProvider() {
+      const prov = (document.getElementById('wbProviderSelect') || {}).value || 'auto';
+      fetch(`/api/browser-bridge/selectors?provider_id=${encodeURIComponent(prov)}`)
+        .then(res => res.json())
+        .then(data => {
+          const sel = (data && data.selectors) || {};
+          const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
+          setVal('wbCustomInput', sel.input);
+          setVal('wbCustomSubmit', sel.submit);
+          setVal('wbCustomImage', sel.image);
+          setVal('wbCustomVideo', sel.video);
+          setVal('wbCustomResponseText', sel.responseContainer);
+        })
+        .catch(() => {});
+    }
+
+    function collectWbCustomSelectors() {
+      const getVal = (id) => ((document.getElementById(id) || {}).value || '').trim();
+      const map = {};
+      if (getVal('wbCustomInput')) map.input = getVal('wbCustomInput');
+      if (getVal('wbCustomSubmit')) map.submit = getVal('wbCustomSubmit');
+      if (getVal('wbCustomImage')) map.image = getVal('wbCustomImage');
+      if (getVal('wbCustomVideo')) map.video = getVal('wbCustomVideo');
+      if (getVal('wbCustomResponseText')) map.responseContainer = getVal('wbCustomResponseText');
+      return Object.keys(map).length ? map : null;
+    }
+
+    function saveWebBridgeSelectors() {
+      const prov = (document.getElementById('wbProviderSelect') || {}).value || 'auto';
+      const resEl = document.getElementById('wbSelectorTestResult');
+      const selectors = collectWbCustomSelectors() || {};
+      fetch('/api/browser-bridge/selectors', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider_id: prov, selectors })
+      })
+      .then(res => res.json())
+      .then(data => {
+        if (resEl) resEl.textContent = `✓ Saved custom selectors for ${prov}`;
+        appendWbConsole(`💾 Saved custom selectors for provider: ${prov}`);
+      })
+      .catch(err => {
+        if (resEl) resEl.textContent = `Save failed: ${err}`;
+      });
+    }
+
+    function clearWebBridgeSelectors() {
+      const prov = (document.getElementById('wbProviderSelect') || {}).value || 'auto';
+      const resEl = document.getElementById('wbSelectorTestResult');
+      fetch(`/api/browser-bridge/selectors/${encodeURIComponent(prov)}`, { method: 'DELETE' })
+      .then(res => res.json())
+      .then(() => {
+        ['wbCustomInput', 'wbCustomSubmit', 'wbCustomImage', 'wbCustomVideo', 'wbCustomResponseText'].forEach(id => {
+          const el = document.getElementById(id);
+          if (el) el.value = '';
+        });
+        if (resEl) resEl.textContent = `Cleared saved selectors for ${prov}`;
+        appendWbConsole(`🗑️ Cleared saved custom selectors for: ${prov}`);
+      })
+      .catch(() => {});
+    }
+
+    function onWebBridgeProviderChanged() {
+      const prov = document.getElementById('wbProviderSelect').value;
+      appendWbConsole(`Selected provider mode: ${prov}`);
+      loadSavedSelectorsForProvider();
+    }
+
+    let currentWebBridgeModality = 'image';
+
+    function setWebBridgeModality(mode) {
+      currentWebBridgeModality = mode;
+      const btnImg = document.getElementById('wbModalityImageBtn');
+      const btnVid = document.getElementById('wbModalityVideoBtn');
+      const btnTxt = document.getElementById('wbModalityTextBtn');
+      const btnVis = document.getElementById('wbModalityVisionBtn');
+      const promptLabel = document.getElementById('wbPromptLabel');
+      const promptInput = document.getElementById('wbPromptInput');
+      const imgTags = document.getElementById('wbImageTags');
+      const vidTags = document.getElementById('wbVideoTags');
+      const txtTags = document.getElementById('wbTextTags');
+      const visTags = document.getElementById('wbVisionTags');
+      const imgSettings = document.getElementById('wbImageSettingsCard');
+      const vidSettings = document.getElementById('wbVideoSettingsCard');
+      const txtSettings = document.getElementById('wbTextSettingsCard');
+      const visSettings = document.getElementById('wbVisionSettingsCard');
+      const btnRunText = document.getElementById('btnRunWebBridgeText');
+      const screenplayCard = document.getElementById('wbScreenplayCard');
+      const visionCard = document.getElementById('wbVisionReviewCard');
+      const videoCard = document.getElementById('wbVideoPreviewCard');
+
+      if (btnImg) btnImg.classList.toggle('active', mode === 'image');
+      if (btnVid) btnVid.classList.toggle('active', mode === 'video');
+      if (btnTxt) btnTxt.classList.toggle('active', mode === 'text');
+      if (btnVis) btnVis.classList.toggle('active', mode === 'vision');
+
+      if (mode === 'video') {
+        if (promptLabel) promptLabel.textContent = 'Video Scene & Motion Description';
+        if (promptInput) promptInput.placeholder = 'Describe the camera motion, subject action, and cinematic atmosphere... e.g. Dynamic slow motion tracking shot of a cybernetic warrior running through neon-lit rain, reflections in puddles, dramatic cinematic lighting';
+        if (imgTags) imgTags.style.display = 'none';
+        if (vidTags) vidTags.style.display = 'flex';
+        if (txtTags) txtTags.style.display = 'none';
+        if (visTags) visTags.style.display = 'none';
+        if (imgSettings) imgSettings.style.display = 'none';
+        if (vidSettings) vidSettings.style.display = 'grid';
+        if (txtSettings) txtSettings.style.display = 'none';
+        if (visSettings) visSettings.style.display = 'none';
+        if (btnRunText) btnRunText.textContent = 'Generate Video in Browser (Google Flow)';
+        if (screenplayCard) screenplayCard.style.display = 'none';
+        if (visionCard) visionCard.style.display = 'none';
+        if (videoCard) videoCard.style.display = 'block';
+        appendWbConsole('Switched to Video Generation mode (Google Flow / VideoFX).');
+      } else if (mode === 'vision') {
+        if (promptLabel) promptLabel.textContent = 'Vision Inspection & Critique Criteria';
+        if (promptInput) promptInput.placeholder = 'Describe criteria to inspect in the image... e.g. Inspect this comic panel closely for anatomical accuracy (hands, fingers, limbs), facial symmetry, stray text or watermarks, and dramatic lighting. Conclude with VERDICT: PASS or DEFECTS and itemized bullet points.';
+        if (imgTags) imgTags.style.display = 'none';
+        if (vidTags) vidTags.style.display = 'none';
+        if (txtTags) txtTags.style.display = 'none';
+        if (visTags) visTags.style.display = 'flex';
+        if (imgSettings) imgSettings.style.display = 'none';
+        if (vidSettings) vidSettings.style.display = 'none';
+        if (txtSettings) txtSettings.style.display = 'none';
+        if (visSettings) visSettings.style.display = 'grid';
+        if (btnRunText) btnRunText.textContent = 'Run Multimodal Vision Inspection';
+        if (screenplayCard) screenplayCard.style.display = 'none';
+        if (visionCard) visionCard.style.display = 'block';
+        if (videoCard) videoCard.style.display = 'none';
+        populateWbVisionAssetDropdown();
+        appendWbConsole('Switched to Multimodal Vision Review mode (ChatGPT / Gemini).');
+      } else if (mode === 'text') {
+        if (promptLabel) promptLabel.textContent = 'Screenplay, Dialogue, or Story Architecture Prompt';
+        if (promptInput) promptInput.placeholder = 'Describe your scene, narration, or story prompt... e.g. Write a dramatic 5-minute anime review script for Solo Leveling Episode 12, focusing on the shadow monarch awakening.';
+        if (imgTags) imgTags.style.display = 'none';
+        if (vidTags) vidTags.style.display = 'none';
+        if (txtTags) txtTags.style.display = 'flex';
+        if (visTags) visTags.style.display = 'none';
+        if (imgSettings) imgSettings.style.display = 'none';
+        if (vidSettings) vidSettings.style.display = 'none';
+        if (txtSettings) txtSettings.style.display = 'grid';
+        if (visSettings) visSettings.style.display = 'none';
+        if (btnRunText) btnRunText.textContent = 'Generate Screenplay / Dialogue in Browser';
+        if (screenplayCard) screenplayCard.style.display = 'block';
+        if (visionCard) visionCard.style.display = 'none';
+        if (videoCard) videoCard.style.display = 'none';
+        appendWbConsole('Switched to Script & Narration Chat mode (ChatGPT / Gemini / Meta AI).');
+      } else {
+        if (promptLabel) promptLabel.textContent = 'Positive Prompt';
+        if (promptInput) promptInput.placeholder = 'Describe what image you want to generate in your browser... e.g. A cybernetic ronin standing under neon rain, dusk lighting, 8k cinematic photorealism';
+        if (imgTags) imgTags.style.display = 'flex';
+        if (vidTags) vidTags.style.display = 'none';
+        if (txtTags) txtTags.style.display = 'none';
+        if (visTags) visTags.style.display = 'none';
+        if (imgSettings) imgSettings.style.display = 'grid';
+        if (vidSettings) vidSettings.style.display = 'none';
+        if (txtSettings) txtSettings.style.display = 'none';
+        if (visSettings) visSettings.style.display = 'none';
+        if (btnRunText) btnRunText.textContent = 'Run 100% Automated Generation';
+        if (screenplayCard) screenplayCard.style.display = 'none';
+        if (visionCard) visionCard.style.display = 'none';
+        if (videoCard) videoCard.style.display = 'none';
+        appendWbConsole('Switched to Art & Image Generation mode.');
+      }
+    }
+
+    function setWbVisionPreset(preset) {
+      const promptEl = document.getElementById('wbPromptInput');
+      if (!promptEl) return;
+      if (preset === 'anatomy') {
+        promptEl.value = 'Inspect this image thoroughly for anatomical accuracy: check hands, fingers, limb proportions, symmetry, joints, and any doubled body parts. Format with VERDICT: PASS or DEFECTS followed by itemized bullet points of any issues.';
+      } else if (preset === 'lighting') {
+        promptEl.value = 'Analyze the lighting, contrast, and atmosphere: identify light source directions, rim lighting consistency, unnatural shadows, overexposure, and color harmony. Format with VERDICT: PASS or DEFECTS.';
+      } else if (preset === 'text') {
+        promptEl.value = 'Inspect this image for stray letters, gibberish typography, accidental watermarks, or unwanted speech bubble text. Format with VERDICT: PASS or DEFECTS.';
+      } else if (preset === 'full') {
+        promptEl.value = 'Conduct a comprehensive comic panel quality inspection: (1) Anatomical correctness (fingers, limbs, faces), (2) Stray text or watermarks, (3) Lighting and background continuity. End with VERDICT: PASS or DEFECTS with bullet points for any issues.';
+      }
+      promptEl.focus();
+    }
+
+    function populateWbVisionAssetDropdown() {
+      fetch('/api/browser-bridge/recent-assets')
+        .then(res => res.json())
+        .then(data => {
+          const select = document.getElementById('wbVisionAssetSelect');
+          if (!select) return;
+          const assets = data.assets || [];
+          const curVal = select.value;
+          select.innerHTML = '<option value="">Latest Extracted Asset</option>' + 
+            assets.map(a => `<option value="${escHtml(a.id)}">${escHtml(a.filename)} (${escHtml((a.prompt || a.id).slice(0, 30))})</option>`).join('');
+          if (curVal) select.value = curVal;
+        })
+        .catch(err => console.warn('Could not populate vision asset dropdown:', err));
+    }
+
+    function setWbTextPreset(preset) {
+      const promptEl = document.getElementById('wbPromptInput');
+      if (!promptEl) return;
+      if (preset === 'anime_review') {
+        promptEl.value = 'Write a thrilling, cinematic 5-minute anime episode review narration script. Structure with: [Hook], [Visual Analysis], [Key Turning Points], [Climax Breakdown], and [Final Verdict]. Include speaker cues for Narrator.';
+      } else if (preset === 'story_breakdown') {
+        promptEl.value = 'Create a cinematic manga chapter breakdown with 6 detailed scenes. For each scene specify: Location, Camera Angle & Lighting, Character Action & Emotion, and Dialogue Lines.';
+      } else if (preset === 'shorts_narration') {
+        promptEl.value = 'Write a fast-paced 30-second viral YouTube Shorts / Reels voiceover script with extreme tension and a sudden plot twist. Use punchy, spoken-word cadence.';
+      } else if (preset === 'continuity_review') {
+        promptEl.value = 'Analyze the narrative arc, character visual consistency, and pacing for this chapter. Highlight any logical discrepancies or plot holes.';
+      }
+      promptEl.focus();
+    }
+
+    function copyWebBridgeScreenplay() {
+      const contentEl = document.getElementById('wbScreenplayContent');
+      if (!contentEl || !contentEl.textContent) return;
+      navigator.clipboard.writeText(contentEl.textContent).then(() => {
+        alert('Copied screenplay to clipboard!');
+      });
+    }
+
+    function sendToScriptDirector() {
+      const contentEl = document.getElementById('wbScreenplayContent');
+      if (!contentEl || !contentEl.textContent) {
+        alert('No screenplay generated yet.');
+        return;
+      }
+      const sdInput = document.getElementById('scriptDirectorInput') || document.getElementById('narrationScriptInput');
+      if (sdInput) {
+        sdInput.value = contentEl.textContent;
+        sdInput.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      alert('Screenplay sent to Script Director pipeline!');
+    }
+
+    function appendWbPrompt(tag) {
+      const el = document.getElementById('wbPromptInput');
+      if (!el) return;
+      const cur = el.value.trim();
+      el.value = cur ? `${cur}, ${tag}` : tag;
+      el.focus();
+    }
+
+    function appendWbConsole(msg) {
+      const consoleEl = document.getElementById('wbConsoleOutput');
+      if (!consoleEl) return;
+      const line = document.createElement('div');
+      line.style.margin = '2px 0';
+      line.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+      consoleEl.appendChild(line);
+      consoleEl.scrollTop = consoleEl.scrollHeight;
+    }
+
+    function testWebBridgeSelectors() {
+      const resEl = document.getElementById('wbSelectorTestResult');
+      if (resEl) resEl.textContent = 'Testing active tab...';
+      const providerId = (document.getElementById('wbProviderSelect') || {}).value || 'auto';
+
+      fetch('/api/browser-bridge/test-selectors', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider_id: providerId,
+          custom_selectors: collectWbCustomSelectors()
+        })
+      })
+      .then(res => res.json())
+      .then(data => {
+        if (resEl) resEl.textContent = '✓ Selector test dispatched! Watch Live Monitor for result.';
+        appendWbConsole('🔍 Dispatched element selector test to active browser tab.');
+        if (data && data.command_id) {
+          pollWebBridgeCommand(data.command_id);
+        }
+      })
+      .catch(err => {
+        if (resEl) resEl.textContent = 'Failed to test selectors: ' + err;
+      });
+    }
+
+    function runWebBridgeVisionInspection(assetId) {
+      setWebBridgeModality('vision');
+      const select = document.getElementById('wbVisionAssetSelect');
+      if (select && assetId) select.value = assetId;
+
+      const promptEl = document.getElementById('wbPromptInput');
+      const promptText = (promptEl ? promptEl.value : '').trim() || 
+        'Inspect this comic panel closely. Check for: 1. Anatomy defects (extra/missing arms, hands, distorted fingers/face). 2. Doubled objects or artifacts. 3. Stray text or watermarks. 4. Lighting & composition. Conclude with a clear verdict: PASS or DEFECTS, followed by an itemized list of any issues.';
+
+      const btn = document.getElementById('btnRunWebBridge');
+      const icon = document.getElementById('btnRunWebBridgeIcon');
+      const text = document.getElementById('btnRunWebBridgeText');
+      const badge = document.getElementById('wbExecutionBadge');
+
+      btn.disabled = true;
+      btn.style.opacity = '0.7';
+      if (icon) icon.textContent = '⏳';
+      if (text) text.textContent = 'Inspecting in Chrome...';
+      if (badge) {
+        badge.textContent = 'RUNNING';
+        badge.style.background = '#2563eb';
+        badge.style.color = '#fff';
+      }
+
+      const providerId = (document.getElementById('wbProviderSelect') || {}).value || 'auto';
+
+      appendWbConsole(`🔍 Starting Multimodal Vision Inspection for asset: ${assetId || 'latest'}`);
+      appendWbConsole(`Target Provider: ${providerId} (ChatGPT / Gemini / Claude)`);
+
+      fetch('/api/browser-bridge/inspect-image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider_id: providerId,
+          asset_id: assetId || undefined,
+          prompt: promptText,
+          custom_selectors: collectWbCustomSelectors()
+        })
+      })
+      .then(res => res.json())
+      .then(data => {
+        if (!data.success) throw new Error(data.detail || 'Inspection queue failed');
+        wbActiveCommandId = data.command_id;
+        appendWbConsole(`✓ Vision Inspection registered (ID: ${wbActiveCommandId.slice(0, 8)}). Monitoring progress...`);
+        pollWebBridgeCommand(wbActiveCommandId);
+      })
+      .catch(err => {
+        btn.disabled = false;
+        btn.style.opacity = '';
+        if (icon) icon.textContent = '🚀';
+        if (text) text.textContent = 'Run Multimodal Vision Inspection';
+        if (badge) {
+          badge.textContent = 'FAILED';
+          badge.style.background = '#ef4444';
+          badge.style.color = '#fff';
+        }
+        appendWbConsole(`❌ Failed to start vision inspection: ${err}`);
+        alert('Could not trigger vision inspection: ' + err);
+      });
+    }
+
+    function runAutomatedWebBridgeGeneration() {
+      const modality = currentWebBridgeModality || 'image';
+      if (modality === 'vision') {
+        const targetAssetId = (document.getElementById('wbVisionAssetSelect') || {}).value || undefined;
+        runWebBridgeVisionInspection(targetAssetId);
+        return;
+      }
+
+      const promptEl = document.getElementById('wbPromptInput');
+      const promptText = (promptEl ? promptEl.value : '').trim();
+      if (!promptText) {
+        alert('Please enter a prompt first.');
+        return;
+      }
+
+      const btn = document.getElementById('btnRunWebBridge');
+      const icon = document.getElementById('btnRunWebBridgeIcon');
+      const text = document.getElementById('btnRunWebBridgeText');
+      const badge = document.getElementById('wbExecutionBadge');
+
+      btn.disabled = true;
+      btn.style.opacity = '0.7';
+      if (icon) icon.textContent = '⏳';
+      if (text) text.textContent = 'Automating in Chrome...';
+      if (badge) {
+        badge.textContent = 'RUNNING';
+        badge.style.background = '#2563eb';
+        badge.style.color = '#fff';
+      }
+
+      const providerId = (document.getElementById('wbProviderSelect') || {}).value || 'auto';
+      const aspectRatio = (modality === 'video') ? 
+        ((document.getElementById('wbVideoAspectRatio') || {}).value || '16:9') : 
+        ((document.getElementById('wbAspectRatio') || {}).value || '16:9');
+      const resetSession = Boolean((document.getElementById('wbResetSessionCheck') || {}).checked);
+
+      appendWbConsole(`🚀 Starting 100% automated ${modality} generation for: "${promptText.slice(0, 50)}..."`);
+      appendWbConsole(`Target Provider: ${providerId} | Modality: ${modality}${resetSession ? ' | Fresh Thread' : ''}`);
+
+      const payload = {
+        provider_id: providerId,
+        prompt: promptText,
+        modality: modality,
+        project_id: (typeof currentProjectName !== 'undefined' && currentProjectName) ? currentProjectName : 'default',
+        aspect_ratio: aspectRatio,
+        style_preset: 'manga_cinematic',
+        reset_session: resetSession,
+        custom_selectors: collectWbCustomSelectors()
+      };
+
+      fetch('/api/browser-bridge/execute-automated', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      })
+      .then(res => res.json())
+      .then(data => {
+        if (!data.success) throw new Error(data.detail || 'Execution failed');
+        wbActiveCommandId = data.command_id;
+        appendWbConsole(`✓ Command registered (ID: ${wbActiveCommandId.slice(0, 8)}). Monitoring progress...`);
+        pollWebBridgeCommand(wbActiveCommandId);
+      })
+      .catch(err => {
+        btn.disabled = false;
+        btn.style.opacity = '';
+        if (icon) icon.textContent = '🚀';
+        if (text) {
+          if (modality === 'text') text.textContent = 'Generate Screenplay / Dialogue in Browser';
+          else if (modality === 'video') text.textContent = 'Generate Video in Browser (Google Flow)';
+          else text.textContent = 'Run 100% Automated Generation';
+        }
+        if (badge) {
+          badge.textContent = 'FAILED';
+          badge.style.background = '#ef4444';
+          badge.style.color = '#fff';
+        }
+        appendWbConsole(`❌ Failed to start automated generation: ${err}`);
+        alert('Could not trigger automated generation: ' + err);
+      });
+    }
+
+    function playWebBridgeVideo(url, prompt) {
+      const card = document.getElementById('wbVideoPreviewCard');
+      const player = document.getElementById('wbVideoPlayer');
+      const dlBtn = document.getElementById('wbVideoDownloadBtn');
+      if (card) card.style.display = 'block';
+      if (player) {
+        player.src = url;
+        player.play().catch(() => {});
+      }
+      if (dlBtn) dlBtn.href = url;
+      appendWbConsole(`▶ Playing video: "${(prompt || 'Web AI Video').slice(0, 50)}..."`);
+    }
+
+    function sendWebBridgeVideoToTimeline(videoUrl, videoPrompt, videoDur) {
+      const player = document.getElementById('wbVideoPlayer');
+      const url = videoUrl || (player ? player.src : '');
+      if (!url) {
+        alert('No video available to send to timeline.');
+        return;
+      }
+      const dur = parseFloat(videoDur) || 5.0;
+      const prompt = videoPrompt || 'Web AI Generative Clip';
+
+      if (window.NLE && typeof window.NLE.addShotToTimeline === 'function') {
+        try {
+          window.NLE.addShotToTimeline({
+            src: url,
+            label: `Web AI (${prompt.slice(0, 20)}...)`,
+            srcDur: dur,
+            prompt: prompt
+          });
+          appendWbConsole(`✓ Added Web AI video shot directly to ChronoFlow NLE timeline!`);
+          switchTab('director');
+          if (window.NLE.status) {
+            window.NLE.status(`✨ Added Web AI video shot to timeline (${dur}s)`);
+          }
+          return;
+        } catch (err) {
+          console.warn('NLE addShotToTimeline error:', err);
+        }
+      }
+      appendWbConsole(`✓ Video asset registered: ready for ChronoFlow timeline sequencing!`);
+      switchTab('director');
+    }
+
+    let wbCommandEventSource = null;
+
+    function handleWbCommandSnapshot(cmd, state) {
+      if (!cmd) return false;
+      const steps = cmd.steps || [];
+      while (state.seenStepCount < steps.length) {
+        appendWbConsole(steps[state.seenStepCount]);
+        state.seenStepCount++;
+      }
+
+      const isCompleted = cmd.status === 'COMPLETED' ||
+        (steps.some(s => s.includes('Automated generation complete') || s.includes('Successfully scraped') || s.includes('Screenplay / Narration generated') || s.includes('Vision inspection complete') || s.includes('video generation complete') || s.includes('Selector test finished')) && cmd.status !== 'QUEUED');
+      const isFailed = cmd.status === 'FAILED' ||
+        (steps.some(s => s.includes('❌ Error during generation') || s.includes('❌ Generation failed')) && !isCompleted);
+
+      if (!isCompleted && !isFailed) return false;
+
+      if (wbCommandPollInterval) { clearInterval(wbCommandPollInterval); wbCommandPollInterval = null; }
+      if (wbCommandEventSource) { wbCommandEventSource.close(); wbCommandEventSource = null; }
+      return { isCompleted, isFailed };
+    }
+
+    function pollWebBridgeCommand(cmdId) {
+      if (wbCommandPollInterval) { clearInterval(wbCommandPollInterval); wbCommandPollInterval = null; }
+      if (wbCommandEventSource) { wbCommandEventSource.close(); wbCommandEventSource = null; }
+      const state = { seenStepCount: 0 };
+
+      const applyFinal = (cmd, outcome) => {
+        const { isCompleted, isFailed } = outcome;
+        if (isCompleted) {
+          const btn = document.getElementById('btnRunWebBridge');
+          const icon = document.getElementById('btnRunWebBridgeIcon');
+          const text = document.getElementById('btnRunWebBridgeText');
+          const badge = document.getElementById('wbExecutionBadge');
+          if (btn) { btn.disabled = false; btn.style.opacity = ''; }
+          if (icon) icon.textContent = '✓';
+          if (text) text.textContent = 'Task Complete!';
+          setTimeout(() => {
+            if (text) {
+              if (currentWebBridgeModality === 'text') text.textContent = 'Generate Screenplay / Dialogue in Browser';
+              else if (currentWebBridgeModality === 'vision') text.textContent = 'Run Multimodal Vision Inspection';
+              else if (currentWebBridgeModality === 'video') text.textContent = 'Generate Video in Browser (Google Flow)';
+              else text.textContent = 'Run 100% Automated Generation';
+            }
+            if (icon) icon.textContent = '🚀';
+          }, 4000);
+          if (badge) {
+            badge.textContent = 'COMPLETED';
+            badge.style.background = '#10b981';
+            badge.style.color = '#fff';
+          }
+
+          if (cmd.imported_videos && cmd.imported_videos.length > 0) {
+            const vid = cmd.imported_videos[0];
+            playWebBridgeVideo(vid.url || vid.output_url, cmd.rawPrompt);
+            const durBadge = document.getElementById('wbVideoDurationBadge');
+            if (durBadge) durBadge.textContent = `${Math.round(vid.duration || 5)}s`;
+            appendWbConsole(`🎥 Video generation complete! Video imported and playing in preview panel.`);
+            loadWebBridgeRecentAssets();
+          } else if (cmd.verdict) {
+            const visCard = document.getElementById('wbVisionReviewCard');
+            const badgeEl = document.getElementById('wbVisionVerdictBadge');
+            const defectsList = document.getElementById('wbVisionDefectsList');
+            const critiqueContent = document.getElementById('wbVisionCritiqueContent');
+
+            if (visCard) visCard.style.display = 'block';
+            if (badgeEl) {
+              badgeEl.textContent = cmd.verdict;
+              badgeEl.style.background = cmd.verdict === 'PASS' ? '#10b981' : '#ef4444';
+              badgeEl.style.color = '#fff';
+            }
+            if (defectsList) {
+              if (cmd.defects && cmd.defects.length > 0) {
+                defectsList.style.display = 'block';
+                defectsList.innerHTML = '<strong>Flagged Defects:</strong><ul style="margin: 4px 0 0 16px; padding: 0;">' +
+                  cmd.defects.map(d => `<li>${escHtml(d)}</li>`).join('') + '</ul>';
+              } else {
+                defectsList.style.display = 'none';
+                defectsList.innerHTML = '';
+              }
+            }
+            if (critiqueContent) {
+              critiqueContent.textContent = cmd.text || cmd.markdown || 'No detailed critique returned.';
+            }
+            appendWbConsole(`🔍 Vision Inspection complete! Verdict: ${cmd.verdict} (${(cmd.defects || []).length} defect(s) flagged)`);
+            loadWebBridgeRecentAssets();
+          } else if (cmd.text) {
+            const spCard = document.getElementById('wbScreenplayCard');
+            const spContent = document.getElementById('wbScreenplayContent');
+            const spCount = document.getElementById('wbTextCharCount');
+            if (spCard) spCard.style.display = 'block';
+            if (spContent) spContent.textContent = cmd.text;
+            if (spCount) spCount.textContent = `${cmd.text.length} chars`;
+            appendWbConsole(`📝 Screenplay ready (${cmd.text.length} chars). Review in panel on right!`);
+          } else {
+            appendWbConsole(`🎉 Successfully generated and imported asset(s)!`);
+            loadWebBridgeRecentAssets();
+          }
+        } else if (isFailed) {
+          const btn = document.getElementById('btnRunWebBridge');
+          const icon = document.getElementById('btnRunWebBridgeIcon');
+          const text = document.getElementById('btnRunWebBridgeText');
+          const badge = document.getElementById('wbExecutionBadge');
+          if (btn) { btn.disabled = false; btn.style.opacity = ''; }
+          if (icon) icon.textContent = '❌';
+          if (text) text.textContent = 'Generation Failed (Retry)';
+          if (badge) {
+            badge.textContent = 'FAILED';
+            badge.style.background = '#ef4444';
+            badge.style.color = '#fff';
+          }
+          appendWbConsole(`❌ Generation failed: ${cmd.error || 'Unknown error'}`);
+        }
+      };
+
+      const startPollingFallback = () => {
+        if (wbCommandPollInterval) return;
+        wbCommandPollInterval = setInterval(() => {
+          fetch(`/api/browser-bridge/command-status/${cmdId}`)
+            .then(res => res.json())
+            .then(data => {
+              const out = handleWbCommandSnapshot(data.command, state);
+              if (out) applyFinal(data.command, out);
+            })
+            .catch(() => {});
+        }, 700);
+      };
+
+      if (typeof EventSource !== 'undefined') {
+        try {
+          wbCommandEventSource = new EventSource(`/api/browser-bridge/command-stream/${cmdId}`);
+          wbCommandEventSource.onmessage = (ev) => {
+            try {
+              const data = JSON.parse(ev.data);
+              const out = handleWbCommandSnapshot(data.command, state);
+              if (out) applyFinal(data.command, out);
+            } catch {}
+          };
+          wbCommandEventSource.onerror = () => {
+            if (wbCommandEventSource) { wbCommandEventSource.close(); wbCommandEventSource = null; }
+            startPollingFallback();
+          };
+          return;
+        } catch {}
+      }
+      startPollingFallback();
+    }
+
+    function loadWebBridgeRecentAssets() {
+      fetch('/api/browser-bridge/recent-assets')
+        .then(res => res.json())
+        .then(data => {
+          const assets = data.assets || [];
+          const grid = document.getElementById('wbGalleryGrid');
+          const empty = document.getElementById('wbGalleryEmpty');
+          const count = document.getElementById('wbAssetCount');
+          if (count) count.textContent = assets.length;
+          if (!grid || !empty) return;
+
+          if (!assets.length) {
+            empty.style.display = 'block';
+            grid.innerHTML = '';
+            return;
+          }
+
+          empty.style.display = 'none';
+          grid.innerHTML = assets.map(a => {
+            const isVid = a.asset_type === 'video';
+            const vr = a.vision_review;
+            const badgeHtml = vr ? `<span style="position: absolute; top: 4px; right: 4px; font-size: 0.62rem; padding: 1px 5px; border-radius: 4px; background: ${vr.verdict === 'PASS' ? '#10b981' : '#ef4444'}; color: #fff; font-weight: 800;">${escHtml(vr.verdict)}</span>` : '';
+            const vidPill = isVid ? `<span style="position: absolute; top: 4px; right: 4px; font-size: 0.62rem; padding: 1px 5px; border-radius: 4px; background: #8b5cf6; color: #fff; font-weight: 800;">VIDEO</span>` : '';
+
+            const mediaPreview = isVid ? `
+              <div style="position: relative; width: 100%; aspect-ratio: 16/9; background: #000; overflow: hidden; display: flex; align-items: center; justify-content: center; cursor: pointer;" onclick="playWebBridgeVideo('${escHtml(a.url)}', '${escHtml(a.prompt)}')">
+                <video src="${escHtml(a.url)}" muted loop style="width: 100%; height: 100%; object-fit: cover;" onmouseenter="this.play()" onmouseleave="this.pause(); this.currentTime=0;"></video>
+                <div style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,0.3); font-size: 1.4rem;">▶</div>
+                <span style="position: absolute; bottom: 4px; left: 4px; font-size: 0.62rem; padding: 1px 5px; border-radius: 4px; background: rgba(0,0,0,0.75); color: #c084fc; font-weight: 700; text-transform: uppercase;">${escHtml(a.provider || 'FLOW')}</span>
+                ${vidPill}
+              </div>
+            ` : `
+              <div style="position: relative; width: 100%; aspect-ratio: 16/9; background: #000; overflow: hidden;">
+                <img src="${escHtml(a.url)}" style="width: 100%; height: 100%; object-fit: cover;" alt="${escHtml(a.prompt)}" title="${escHtml(a.prompt)}">
+                <span style="position: absolute; bottom: 4px; left: 4px; font-size: 0.62rem; padding: 1px 5px; border-radius: 4px; background: rgba(0,0,0,0.75); color: #60a5fa; font-weight: 700; text-transform: uppercase;">${escHtml(a.provider || 'AI')}</span>
+                ${badgeHtml}
+              </div>
+            `;
+
+            const actionButtons = isVid ? `
+              <button type="button" class="btn-tool" style="flex: 1; font-size: 0.65rem; padding: 2px 4px;" onclick="playWebBridgeVideo('${escHtml(a.url)}', '${escHtml(a.prompt)}')" title="Play Video">▶ Play</button>
+              <button type="button" class="btn-tool" style="flex: 1; font-size: 0.65rem; padding: 2px 4px; color: #a78bfa;" onclick="sendWebBridgeVideoToTimeline('${escHtml(a.url)}', '${escHtml(a.prompt || '')}', ${a.duration || 5.0})" title="Add to Timeline">🎞️ Timeline</button>
+            ` : `
+              <button type="button" class="btn-tool" style="flex: 1; font-size: 0.65rem; padding: 2px 4px;" onclick="runWebBridgeVisionInspection('${escHtml(a.id)}')" title="Inspect with Vision AI">🔍 Review</button>
+              <button type="button" class="btn-tool" style="flex: 1; font-size: 0.65rem; padding: 2px 4px;" onclick="openImageStudioStory('${typeof currentStorySlug !== 'undefined' ? currentStorySlug : ''}')" title="Insert into Story Timeline">🎞️ Story</button>
+              <button type="button" class="btn-tool" style="flex: 1; font-size: 0.65rem; padding: 2px 4px;" onclick="openImageStudioEdit('${escHtml(a.url)}', '${escHtml(a.filename)}')" title="Open in Image Editor">🖌️ Edit</button>
+            `;
+
+            return `
+            <div style="background: #070b1c; border: 1px solid #1c2650; border-radius: 6px; overflow: hidden; display: flex; flex-direction: column;">
+              ${mediaPreview}
+              <div style="padding: 6px 8px; display: flex; flex-direction: column; gap: 4px; flex: 1;">
+                <div style="font-size: 0.68rem; color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${escHtml(a.prompt)}">${escHtml(a.prompt || a.filename)}</div>
+                <div style="display: flex; gap: 4px; margin-top: auto;">
+                  ${actionButtons}
+                </div>
+              </div>
+            </div>
+            `;
+          }).join('');
+
+          populateWbVisionAssetDropdown();
+        })
+        .catch(err => {
+          console.warn('Failed to load recent assets:', err);
+        });
     }
 
     async function generateImage() {
@@ -12058,7 +13725,11 @@ The AI Director is adjusting the prompt and rendering in ComfyUI.`);
         css.rel = 'stylesheet'; css.href = `${STATIC_BASE}/nle/${sheet}?${tq}`; document.head.appendChild(css);
       });
       const load = (f) => new Promise((res, rej) => { const s = document.createElement('script'); s.src = `${STATIC_BASE}/nle/${f}?${tq}`; s.onload = res; s.onerror = () => rej(new Error(`could not load ${f}`)); document.head.appendChild(s); });
-      return ['model.js', 'nle.js', 'frame-edit.js', 'grade.js', 'color.js', 'fusion-graph.js', 'fusion.js', 'deliver.js', 'library.js', 'audio-model.js', 'audio.js', 'sound-editor.js', 'panels.js', 'newvideo.js'].reduce((p, f) => p.then(() => load(f)), Promise.resolve());
+      const loadRoot = (f) => new Promise((res, rej) => { const s = document.createElement('script'); s.src = `${STATIC_BASE || '/chronoflow/static'}/${f}?${tq}`; s.onload = () => { if (document.body.dataset.tab === 'unified-chat' && typeof window.initUnifiedChat === 'function') window.initUnifiedChat(); res(); }; s.onerror = () => rej(new Error(`could not load ${f}`)); document.head.appendChild(s); });
+      const ucReady = loadRoot('unified_chat.js');
+      const nleReady = ['model.js', 'webgpu-monitor.js', 'nle.js', 'frame-edit.js', 'grade.js', 'color.js', 'fusion-graph.js', 'fusion.js', 'colorfx.js', 'deliver.js', 'library.js', 'audio-model.js', 'audio.js', 'sound-editor.js', 'panels.js', 'newvideo.js']
+        .reduce((p, f) => p.then(() => load(f)), Promise.resolve());
+      return Promise.all([ucReady, nleReady]);
     }
 
     async function initApp() {
@@ -12073,17 +13744,11 @@ The AI Director is adjusting the prompt and rendering in ComfyUI.`);
         if (window.NLEColor && typeof NLEColor.mount === 'function') {
           NLEColor.mount();
         }
-        if (window.NLEDeliver && typeof NLEDeliver.mount === 'function') {
-          NLEDeliver.mount();
-        }
-        if (window.NLEAudio && typeof NLEAudio.mount === 'function') {
-          NLEAudio.mount();
-        }
         if (window.NLEFusion && typeof NLEFusion.mount === 'function') {
           NLEFusion.mount();
         }
-        if (window.NLEAudio && typeof NLEAudio.mount === 'function') {
-          NLEAudio.mount();
+        if (window.NLEColorFX && typeof NLEColorFX.mount === 'function') {
+          NLEColorFX.mount();
         }
         if (window.NewVideo) {
           window._newVideo = NewVideo.mount({
@@ -12147,6 +13812,7 @@ The AI Director is adjusting the prompt and rendering in ComfyUI.`);
       const wantedJob = _urlParams.get('job');            // the dashboard's "Open in ChronoFlow" card
       if (wantedJob) onSelectProjectJob(wantedJob);
       if (typeof initTimeline === 'function') initTimeline();
+      if (document.body.dataset.tab === 'unified-chat' && typeof window.initUnifiedChat === 'function') window.initUnifiedChat();
     }
 
     // Start timer

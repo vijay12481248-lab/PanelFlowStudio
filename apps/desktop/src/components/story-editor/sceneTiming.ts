@@ -84,3 +84,47 @@ export function trimSceneTiming(state: StoryEditorState, id: string, duration: n
   const scenes = state.ripple_edit === false ? next : packSceneTiming(next);
   return { ...state, scenes, narration_clips: alignLinkedNarration(scenes, state.narration_clips, before) };
 }
+
+/**
+ * Automatically expands a parent scene to fit a newly lengthened or re-recorded narration take,
+ * rippling subsequent scenes and linked voice tracks cleanly.
+ */
+export function syncSceneToNarrationDuration(
+  state: StoryEditorState,
+  clipId: string,
+  minPaddingSec: number = 0.2
+): StoryEditorState {
+  const clip = state.narration_clips.find((c) => c.id === clipId);
+  if (!clip || !clip.scene_id || clip.linked_to_scene === false) {
+    return state;
+  }
+
+  const before = resolveSceneTiming(state.scenes);
+  const sceneIndex = before.findIndex((s) => s.id === clip.scene_id);
+  if (sceneIndex < 0) return state;
+
+  const parentScene = before[sceneIndex];
+  const offset = clip.scene_offset_sec ?? 0;
+  const neededDuration = Math.round((offset + clip.duration_sec + minPaddingSec) * 10) / 10;
+
+  if (parentScene.duration_sec >= neededDuration) {
+    return state;
+  }
+
+  const maxDuration =
+    state.ripple_edit === false && before[sceneIndex + 1]
+      ? before[sceneIndex + 1].start_time_sec - parentScene.start_time_sec
+      : Infinity;
+
+  const targetDuration = Math.min(maxDuration, Math.max(0.8, neededDuration));
+  const nextScenes = before.map((s, idx) =>
+    idx === sceneIndex ? { ...s, duration_sec: targetDuration } : s
+  );
+
+  const scenes = state.ripple_edit === false ? nextScenes : packSceneTiming(nextScenes);
+  return {
+    ...state,
+    scenes,
+    narration_clips: alignLinkedNarration(scenes, state.narration_clips, before),
+  };
+}

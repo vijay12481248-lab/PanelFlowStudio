@@ -61,7 +61,7 @@ def test_prompt_director_establish_constraints_cinema():
     constraints = pd.establish_constraints(raw)
     assert constraints.aspect_ratio == "16:9"
     assert constraints.resolution == (1344, 768)
-    assert constraints.image_engine == ImageEngineModel.HIDREAM_I1_FAST
+    assert constraints.image_engine == ImageEngineModel.ZIMAGE_TURBO
     assert constraints.positive_framing_required is True
     assert constraints.camera_drift_lock is True
 
@@ -114,8 +114,8 @@ def test_compile_image_prompt_unnaming_and_positive():
     compiled_img = pd.compile_image_prompt(shot1, style_anchor, script, constraints)
 
     assert isinstance(compiled_img, CompiledImagePrompt)
-    assert compiled_img.workflow_id == "hidream_i1_fast"
-    assert compiled_img.cfg_scale == 1.0
+    assert compiled_img.workflow_id == "zimage_turbo"
+    assert compiled_img.cfg_scale == 2.0
     # Verify camera words are eliminated
     assert "camera" not in compiled_img.positive_prompt.lower()
     assert "close-up" not in compiled_img.positive_prompt.lower()

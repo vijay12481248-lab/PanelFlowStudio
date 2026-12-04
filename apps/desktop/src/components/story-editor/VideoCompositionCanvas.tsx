@@ -12,6 +12,9 @@ import {
   evaluateSceneTransition,
   computeMotionPathPoints,
 } from "./animationEngine";
+import { WebGPUViewport } from "../preview/WebGPUViewport";
+import { SubtitlePillOverlay } from "../preview/SubtitlePillOverlay";
+import { computeSceneCameraParams } from "../preview/cameraAdapter";
 
 interface VideoCompositionCanvasProps {
   previewOnly?: boolean;
@@ -432,6 +435,86 @@ export const VideoCompositionCanvas: React.FC<VideoCompositionCanvasProps> = ({
   const camera = activeScene ? evaluateCameraTransform(activeScene, state.playhead_sec) : { zoom: 1.0, panX: 0, panY: 0 };
   const transition = activeScene ? evaluateSceneTransition(activeScene, state.playhead_sec) : null;
 
+  const [webGpuSourceImg, setWebGpuSourceImg] = useState<HTMLImageElement | null>(null);
+  const [webGpuTransitionImg, setWebGpuTransitionImg] = useState<HTMLImageElement | null>(null);
+  const [webGpuAvailable, setWebGpuAvailable] = useState<boolean>(true);
+
+  // Preload primary image for WebGPU viewport
+  useEffect(() => {
+    if (!previewOnly || !activeScene || activeScene.layers.length === 0) {
+      setWebGpuSourceImg(null);
+      return;
+    }
+    const primaryLayer = activeScene.layers[0];
+    const url = getLayerImageUrl(primaryLayer);
+    if (!url) {
+      setWebGpuSourceImg(null);
+      return;
+    }
+    let active = true;
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.src = url;
+    img.onload = () => {
+      if (active) {
+        setWebGpuSourceImg(img);
+        if (img.naturalWidth && img.naturalHeight) {
+          setImageSizes((prev) =>
+            prev[url]?.width === img.naturalWidth && prev[url]?.height === img.naturalHeight
+              ? prev
+              : { ...prev, [url]: { width: img.naturalWidth, height: img.naturalHeight } }
+          );
+        }
+      }
+    };
+    img.onerror = () => {
+      if (active) setWebGpuSourceImg(null);
+    };
+    return () => {
+      active = false;
+    };
+  }, [previewOnly, activeScene?.id, activeScene?.layers?.[0]?.image_url, activeScene?.layers?.[0]?.crop_filename]);
+
+  // Preload next scene image for transition
+  useEffect(() => {
+    if (!previewOnly || !activeScene) {
+      setWebGpuTransitionImg(null);
+      return;
+    }
+    const nextIdx = state.scenes.findIndex((s) => s.id === activeScene.id) + 1;
+    const nextScene = nextIdx > 0 && nextIdx < state.scenes.length ? state.scenes[nextIdx] : null;
+    const nextLayer = nextScene?.layers[0];
+    const nextUrl = nextLayer ? getLayerImageUrl(nextLayer) : null;
+    if (!nextUrl) {
+      setWebGpuTransitionImg(null);
+      return;
+    }
+    let active = true;
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.src = nextUrl;
+    img.onload = () => {
+      if (active) setWebGpuTransitionImg(img);
+    };
+    img.onerror = () => {
+      if (active) setWebGpuTransitionImg(null);
+    };
+    return () => {
+      active = false;
+    };
+  }, [previewOnly, activeScene?.id, state.scenes]);
+
+  const primaryLayerUrl = activeScene?.layers[0] ? getLayerImageUrl(activeScene.layers[0]) : "";
+  const primaryDimensions = primaryLayerUrl ? imageSizes[primaryLayerUrl] : undefined;
+  const webGpuCameraParams = computeSceneCameraParams(
+    activeScene,
+    state.playhead_sec,
+    viewport.width,
+    viewport.height,
+    primaryDimensions?.width || 1920,
+    primaryDimensions?.height || 1080
+  );
+
   return (
     <div className="pf-composition-workspace flex-1 min-w-0 min-h-0 flex flex-col relative overflow-hidden select-none" aria-label="Video composition workspace">
       <div ref={frameRef} className="pf-composition-frame flex-1 min-h-0 relative overflow-auto">
@@ -457,17 +540,28 @@ export const VideoCompositionCanvas: React.FC<VideoCompositionCanvasProps> = ({
             }
           }}
         >
-          {activeScene && background && <BackgroundPreview key={`${activeScene.id}:${backgroundSourceUrl || "color"}`} settings={background} sourceUrl={backgroundSourceUrl} sourceLayer={backgroundSource} width={viewport.width} height={viewport.height} progress={(state.playhead_sec - activeScene.start_time_sec) / Math.max(.001, activeScene.duration_sec)} />}
-          {/* Camera Viewport Stage (Separates camera zoom/pan from layer transforms) */}
-          <div
-            className="w-full h-full relative overflow-hidden"
-            style={{
-              transform: `scale(${camera.zoom}) translate(${camera.panX}%, ${camera.panY}%)`,
-              clipPath: transition?.clipPath,
-              filter: transition?.filter || "none",
-              transition: state.is_playing ? "none" : "transform 0.05s ease-out",
-            }}
-          >
+          {/* WebGPU 60 FPS Subpixel Preview Viewport (When in preview mode and available) */}
+          {previewOnly && webGpuAvailable && webGpuSourceImg ? (
+            <WebGPUViewport
+              params={webGpuCameraParams}
+              sourceImage={webGpuSourceImg}
+              transitionImage={webGpuTransitionImg}
+              className="absolute inset-0 w-full h-full object-contain"
+              onError={() => setWebGpuAvailable(false)}
+            />
+          ) : (
+            <>
+              {activeScene && background && <BackgroundPreview key={`${activeScene.id}:${backgroundSourceUrl || "color"}`} settings={background} sourceUrl={backgroundSourceUrl} sourceLayer={backgroundSource} width={viewport.width} height={viewport.height} progress={(state.playhead_sec - activeScene.start_time_sec) / Math.max(.001, activeScene.duration_sec)} />}
+              {/* Camera Viewport Stage (Separates camera zoom/pan from layer transforms) */}
+              <div
+                className="w-full h-full relative overflow-hidden"
+                style={{
+                  transform: `scale(${camera.zoom}) translate(${camera.panX}%, ${camera.panY}%)`,
+                  clipPath: transition?.clipPath,
+                  filter: transition?.filter || "none",
+                  transition: state.is_playing ? "none" : "transform 0.05s ease-out",
+                }}
+              >
             {/* Active Scene Layers */}
             {activeScene && activeScene.layers.length > 0 ? (
               activeScene.layers
@@ -765,6 +859,8 @@ export const VideoCompositionCanvas: React.FC<VideoCompositionCanvasProps> = ({
               );
             })()}
           </div>
+            </>
+          )}
 
           {/* Canvas Drag-over Dropzone Visual Cue */}
           {isCanvasDragOver && (
@@ -810,6 +906,14 @@ export const VideoCompositionCanvas: React.FC<VideoCompositionCanvasProps> = ({
               )}
             </div>
           )}
+
+          {/* Subtitle Dialogue Pill Overlay */}
+          <SubtitlePillOverlay
+            narrationClips={state.narration_clips}
+            playheadSec={state.playhead_sec}
+            visible={true}
+            aspectRatio={state.aspect_ratio === "9:16" ? "9:16" : "16:9"}
+          />
         </div>
       </div>
 

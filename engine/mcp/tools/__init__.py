@@ -17,6 +17,7 @@ from engine.mcp.tools import (
     reels_tools,
     team_tools,
     team_manager_tools,
+    browser_bridge_tools,
     game_asset_tools,
 )
 
@@ -37,5 +38,6 @@ __all__ = [
     "reels_tools",
     "team_tools",
     "team_manager_tools",
+    "browser_bridge_tools",
     "game_asset_tools",
 ]

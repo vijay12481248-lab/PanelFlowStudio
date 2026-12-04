@@ -195,24 +195,53 @@ export function duplicateAudioClip(
 /**
  * Computes ducking attenuation factor for BGM based on active narration
  * Returns a multiplier between 0.0 and 1.0 (1.0 = no ducking)
+ * Smoothly ramps down during attack (0.25s default) and ramps up during release (0.40s default)
  */
 export function computeBgmDuckingMultiplier(
   playheadSec: number,
   narrationClips: NarrationClip[],
   duckingEnabled: boolean = true,
-  duckingAmountDb: number = -12
+  duckingAmountDb: number = -8,
+  attackSec: number = 0.25,
+  releaseSec: number = 0.40
 ): number {
-  if (!duckingEnabled) return 1.0;
+  if (!duckingEnabled || !narrationClips || narrationClips.length === 0) return 1.0;
 
-  // Check if any narration clip is active at current playhead position
-  const isNarrationActive = narrationClips.some((n) => {
-    return playheadSec >= n.start_time_sec && playheadSec <= n.start_time_sec + n.duration_sec;
-  });
+  const targetGain = Math.max(0.01, Math.pow(10, duckingAmountDb / 20));
+  let minGain = 1.0;
 
-  if (!isNarrationActive) return 1.0;
+  for (const clip of narrationClips) {
+    const start = clip.start_time_sec;
+    const end = start + Math.max(0.1, clip.duration_sec);
+    const attackEnd = start + attackSec;
+    const releaseEnd = end + releaseSec;
 
-  // Convert dB attenuation to linear gain multiplier: gain = 10^(dB / 20)
-  return Math.max(0.05, Math.pow(10, duckingAmountDb / 20));
+    if (playheadSec < start || playheadSec > releaseEnd) {
+      continue;
+    }
+
+    let clipGain = 1.0;
+    if (playheadSec >= attackEnd && playheadSec <= end) {
+      // In fully ducked window
+      clipGain = targetGain;
+    } else if (playheadSec >= start && playheadSec < attackEnd) {
+      // Attack phase (smoothstep down from 1.0 to targetGain)
+      const t = (playheadSec - start) / Math.max(0.001, attackSec);
+      const ease = t * t * (3 - 2 * t);
+      clipGain = 1.0 - (1.0 - targetGain) * ease;
+    } else if (playheadSec > end && playheadSec <= releaseEnd) {
+      // Release phase (smoothstep up from targetGain to 1.0)
+      const t = (playheadSec - end) / Math.max(0.001, releaseSec);
+      const ease = t * t * (3 - 2 * t);
+      clipGain = targetGain + (1.0 - targetGain) * ease;
+    }
+
+    if (clipGain < minGain) {
+      minGain = clipGain;
+    }
+  }
+
+  return Math.max(targetGain, Math.min(1.0, minGain));
 }
 
 /**

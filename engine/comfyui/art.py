@@ -1,8 +1,8 @@
 """The image-generation engine of PanelFlow Studio.
 
 Every feature that needs a picture (Original Stories, ChronoFlow, the Comfy image screen, YouTube thumbnails, autopilot) calls
-`ArtEngine.generate`, which runs the default text-to-image workflow `hidream_i1_fast` (HiDream-I1 Fast, MIT transformer). `zimage_turbo`
-(Z-Image Turbo) is the owner's second approved text-to-image model, picked per job. Both are text to image only (no reference pictures).
+`ArtEngine.generate`, which runs the default text-to-image workflow `zimage_turbo` (Z-Image Turbo). `hidream_i1_fast`
+(HiDream-I1 Fast, MIT transformer) is the owner's second approved text-to-image model, picked per job. Both are text to image only (no reference pictures).
 The graphs live in `workflows/*.api.json` and are registered (checksum, models, patch slots) in `workflow_registry.json`.
 FLUX.2 klein was the art model until 2026-11-16 and was removed from disk at the owner's request; Qwen Image 2.1 was retired earlier
 (non-commercial licence). Both ids stay in the registry as `retired_*` entries only.
@@ -28,15 +28,16 @@ from PIL import Image
 
 from engine.comfyui import ComfyUIClient, ComfyWorkflowRegistry
 
-ART_WORKFLOW_ID = "hidream_i1_fast"  # HiDream-I1 Fast: the default text-to-image model.
-ZIMAGE_WORKFLOW_ID = "zimage_turbo"  # Z-Image Turbo: the second text-to-image model, chosen per job.
+ZIMAGE_WORKFLOW_ID = "zimage_turbo"  # Z-Image Turbo: the default text-to-image model.
+HIDREAM_WORKFLOW_ID = "hidream_i1_fast"  # HiDream-I1 Fast: the second text-to-image model, chosen per job.
+ART_WORKFLOW_ID = ZIMAGE_WORKFLOW_ID
 # Qwen Image 2.1 Turbo is under the non-commercial Qwen Research Licence, so it stopped being the art model on 2026-11-16. Its id survives only so the
 # opt-in refine / inpaint code that was built on its weights can say clearly that it is gone; it is not an image workflow any more.
 LEGACY_QWEN_WORKFLOW_ID = "qwen_image_21"
 EDIT_WORKFLOW_ID = "minimax_h3_image_edit"  # MiniMax-H3-Image: edit an existing picture from a written instruction
-# What an image job may run. HiDream is the default everywhere; the H3-Image graph with no picture bound is text to image
-# (the same registered graph as the edit, not a second text_to_image entry), chosen per job by its caller.
-IMAGE_WORKFLOW_IDS = (ART_WORKFLOW_ID, ZIMAGE_WORKFLOW_ID, EDIT_WORKFLOW_ID)
+# What an image job may run. Z-Image Turbo is the default everywhere; HiDream-I1 Fast and the H3-Image graph with no picture bound
+# (the same registered graph as the edit, not a second text_to_image entry) are chosen per job by their caller.
+IMAGE_WORKFLOW_IDS = (ART_WORKFLOW_ID, HIDREAM_WORKFLOW_ID, EDIT_WORKFLOW_ID)
 REFINE_RETIRED = ("Auto-refine was built on Qwen Image 2.1, which is retired (non-commercial licence); turn it off. "
                   "It stays off until the review -> repair loop is rebuilt on the current art model.")
 
@@ -454,7 +455,7 @@ class ArtEngine:
                                     dimension_policy=policy)  # rejects a request the workflow cannot honour before any GPU time is spent
         if seed is None:
             seed = random.randint(1, 2**31 - 1)
-        if workflow_id == ART_WORKFLOW_ID:
+        if workflow_id == HIDREAM_WORKFLOW_ID:
             prompt = _drop_text_negations(prompt)
 
         if (reference_image is not None or reference_images is not None) and "reference_image" not in metadata["patch_slots"]:
@@ -492,7 +493,7 @@ class ArtEngine:
             raise ComfyImageGenerationError("ComfyUI returned an invalid image artifact") from exc
         _validate_output_dimensions(actual_width=actual_width, actual_height=actual_height, requested_width=width, requested_height=height,
                                     dimension_policy=policy)
-        if workflow_id == ART_WORKFLOW_ID:
+        if workflow_id == HIDREAM_WORKFLOW_ID:
             raw = _trim_corner_and_scale(raw, actual_width, actual_height)
 
         decision = None

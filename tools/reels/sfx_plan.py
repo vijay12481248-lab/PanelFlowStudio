@@ -385,7 +385,8 @@ def shots_from_reel(reel: dict, d: Path, voice_off: float = 0.12, video: Path | 
         wav = d / "audio" / f"s{i}.wav"
         if line and wav.exists():
             wt = word_times(wav, line, d / "audio" / f"s{i}.wtimes.json")
-            words = [(starts[i - 1] + voice_off + a, starts[i - 1] + voice_off + b, tok) for (a, b), tok in zip(wt, line.split())]
+            off = 0.0 if (d / "audio" / f"s{i}.sync.json").exists() else voice_off   # a voice-synced shot's wav carries its own lead silence
+            words = [(starts[i - 1] + off + a, starts[i - 1] + off + b, tok) for (a, b), tok in zip(wt, line.split())]
         mo = motion_in(mt, onset, starts[i - 1], end) if mt is not None else None
         shots.append(Shot(i, starts[i - 1], end, sc.get("img", ""), sc.get("act", ""), line, words, sc.get("beat", ""), "", (), mo,
                           tuple(sc.get("sfx", ()))))

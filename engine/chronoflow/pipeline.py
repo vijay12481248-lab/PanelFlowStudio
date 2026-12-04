@@ -639,6 +639,25 @@ class ChronoFlowPipeline:
         tmp.replace(video_path)
         return True
 
+    _nvenc_available = None
+
+    @classmethod
+    def _video_encoder_args(cls):
+        """Returns hardware-accelerated NVENC args for NVIDIA GPUs (e.g. RTX 5060 Ti) with automatic CPU fallback."""
+        if cls._nvenc_available is None:
+            try:
+                res = subprocess.run(
+                    ["ffmpeg", "-y", "-f", "lavfi", "-i", "testsrc=duration=0.1:size=320x240:rate=24",
+                     "-c:v", "h264_nvenc", "-preset", "p4", "-cq", "19", "-f", "null", "-"],
+                    capture_output=True, text=True
+                )
+                cls._nvenc_available = (res.returncode == 0)
+            except Exception:
+                cls._nvenc_available = False
+        if cls._nvenc_available:
+            return ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "19"]
+        return ["-c:v", "libx264", "-crf", "18", "-preset", "fast"]
+
     def stitch_chunks(self, chunk_paths, output_stitched_path, crossfade_sec=0.3):
         if not chunk_paths:
             return None
@@ -658,9 +677,7 @@ class ChronoFlowPipeline:
             "-f", "concat",
             "-safe", "0",
             "-i", str(list_file),
-            "-c:v", "libx264",
-            "-crf", "18",
-            "-preset", "fast",
+            *self._video_encoder_args(),
             "-c:a", "aac",
             "-b:a", "192k",
             str(output_stitched_path)
@@ -692,6 +709,21 @@ class ChronoFlowPipeline:
                              capture_output=True, text=True)
         return "audio" in out.stdout
 
+    @staticmethod
+    def _build_atempo_filter(speed: float) -> str:
+        """Builds chained atempo filters for speeds 0.25x to 4.0x (ffmpeg atempo is limited to 0.5-2.0 per instance)."""
+        spd = max(0.25, min(4.0, float(speed)))
+        parts = []
+        curr = spd
+        while curr > 2.0:
+            parts.append("atempo=2.0")
+            curr /= 2.0
+        while curr < 0.5:
+            parts.append("atempo=0.5")
+            curr /= 0.5
+        parts.append(f"atempo={curr:.4f}")
+        return ",".join(parts)
+
     def stitch_with_transitions(self, paths, transitions, output_path):
         """Join clips like an NLE: transitions[i] = (kind, seconds) overlaps clip i-1 -> i (xfade + acrossfade), None is a hard cut.
 
@@ -717,7 +749,14 @@ class ChronoFlowPipeline:
                 # ffmpeg's built-in fadeblack is lopsided (black at ~20%); the editor previews a symmetric dip: black exactly at the midpoint
                 dip = ("custom:expr='st(0,if(lt(P,0.5),1-2*P,2*P-1));st(1,if(eq(PLANE,0),16,128));"
                        "ld(1)+(if(lt(P,0.5),A,B)-ld(1))*ld(0)'")
-                name = dip if kind == "fadeblack" else "fade"
+                if kind == "fadeblack":
+                    name = dip
+                elif kind == "j_cut":
+                    name = "custom:expr='if(lt(P,1),A,B)'"
+                elif kind == "l_cut":
+                    name = "custom:expr='if(gte(P,0),B,A)'"
+                else:
+                    name = "fade"
                 graph.append(f"{cur_v}[sv{i}]xfade=transition={name}:duration={d:.3f}:offset={cur_len - d:.3f}[xv{i}]")
                 graph.append(f"{cur_a}[sa{i}]acrossfade=d={d:.3f}[xa{i}]")
                 cur_v, cur_a, cur_len = f"[xv{i}]", f"[xa{i}]", cur_len + durs[i] - d
@@ -731,7 +770,7 @@ class ChronoFlowPipeline:
             graph.append("".join(v + a for v, a in groups) + f"concat=n={len(groups)}:v=1:a=1[outv][outa]")
             out_v, out_a = "[outv]", "[outa]"
         cmd = ["ffmpeg", "-y", *inputs, "-filter_complex", ";".join(graph), "-map", out_v, "-map", out_a,
-               "-c:v", "libx264", "-crf", "18", "-preset", "fast", "-c:a", "aac", "-b:a", "192k", str(output_path)]
+               *self._video_encoder_args(), "-c:a", "aac", "-b:a", "192k", str(output_path)]
         res = subprocess.run(cmd, capture_output=True, text=True)
         if res.returncode != 0 or not Path(output_path).exists():
             raise RuntimeError(f"transition render failed: {res.stderr[-400:]}")
@@ -757,7 +796,7 @@ class ChronoFlowPipeline:
             return
         tmp = master_path.with_name(master_path.stem + ".ovl.mp4")
         cmd = ["ffmpeg", "-y", *inputs, "-filter_complex", ";".join(graph), "-map", last, "-map", "0:a?",
-               "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy", str(tmp)]
+               *self._video_encoder_args(), "-pix_fmt", "yuv420p", "-c:a", "copy", str(tmp)]
         res = subprocess.run(cmd, capture_output=True, text=True)
         if res.returncode != 0 or not tmp.exists():
             raise RuntimeError(f"overlay render failed: {res.stderr[-300:]}")
@@ -789,7 +828,7 @@ class ChronoFlowPipeline:
         return (f"scale=in_range=tv:in_color_matrix=bt709:flags={flags},format=rgb24,lut3d=file={cube_name}:interp=tetrahedral,"
                 f"scale=out_range=tv:out_color_matrix=bt709:flags={flags},format=yuv420p,")
 
-    def render_timeline_edl(self, clips, output_master_path, overlays=None, luts=None, audio=None):
+    def render_timeline_edl(self, clips, output_master_path, overlays=None, luts=None, audio=None, aspect_ratio="16:9"):
         """Renders an NLE timeline Edit Decision List (V1 clips + V2 still overlays) into a final mastered video.
         luts: {grade id: .cube text}; a clip with "lut": <id> is colour graded by that LUT before scaling."""
         if not clips:
@@ -807,15 +846,19 @@ class ChronoFlowPipeline:
 
         processed_chunks = []
         transitions = []   # parallel to processed_chunks: (kind, seconds) into that clip, or None
-        out_w, out_h = 1344, 768
-        for clip in clips:   # output size follows the first readable clip (the old fixed 1344x768 letterboxed square clips)
-            first = clip.get("filename") or Path(clip.get("url", "")).name
-            found = next((d / first for d in (STUDIO_OUTPUT_DIR, COMFY_OUTPUT_DIR, COMFY_INPUT_DIR) if first and (d / first).is_file()), None)
-            if found:
-                w, h, _ = self._probe_size_and_duration(found)
-                if w and h:
-                    out_w, out_h = w - w % 2, h - h % 2
-                break
+        is_vertical = str(aspect_ratio).strip() in ("9:16", "vertical")
+        if is_vertical:
+            out_w, out_h = 1080, 1920
+        else:
+            out_w, out_h = 1344, 768
+            for clip in clips:   # output size follows the first readable clip (the old fixed 1344x768 letterboxed square clips)
+                first = clip.get("filename") or Path(clip.get("url", "")).name
+                found = next((d / first for d in (STUDIO_OUTPUT_DIR, COMFY_OUTPUT_DIR, COMFY_INPUT_DIR) if first and (d / first).is_file()), None)
+                if found:
+                    w, h, _ = self._probe_size_and_duration(found)
+                    if w and h:
+                        out_w, out_h = w - w % 2, h - h % 2
+                    break
         try:
             for idx, clip in enumerate(clips):
                 src_filename = clip.get("filename") or Path(clip.get("url", "")).name
@@ -850,23 +893,21 @@ class ChronoFlowPipeline:
                 v_filter = f"setpts={pts_factor:.4f}*PTS,{grade_f}{fusion_f}scale={out_w}:{out_h}:force_original_aspect_ratio=decrease,pad={out_w}:{out_h}:(ow-iw)/2:(oh-ih)/2"
                 
                 # Audio tempo
-                atempo = max(0.5, min(2.0, speed))
-                a_filter = f"volume={volume:.2f},atempo={atempo:.2f}"
+                atempo_str = self._build_atempo_filter(speed)
+                a_filter = f"volume={volume:.2f},{atempo_str}"
 
                 cmd.extend([
                     "-filter_complex", f"[0:v]{v_filter}[v];[0:a]{a_filter}[a]",
                     "-map", "[v]",
                     "-map", "[a]",
-                    "-c:v", "libx264",
-                    "-crf", "18",
-                    "-preset", "fast",
+                    *self._video_encoder_args(),
                     "-c:a", "aac",
                     "-b:a", "192k",
                     str(out_chunk)
                 ])
 
                 res = subprocess.run(cmd, capture_output=True, text=True, cwd=temp_dir)   # cwd: grade .cube files are named relative to it
-                join = (clip.get("transition"), float(clip.get("trans_dur") or 0.5)) if clip.get("transition") in ("dissolve", "fadeblack") else None
+                join = (clip.get("transition"), float(clip.get("trans_dur") or 0.5)) if clip.get("transition") in ("dissolve", "fadeblack", "j_cut", "l_cut") else None
                 if res.returncode == 0 and out_chunk.exists():
                     processed_chunks.append(out_chunk)
                     transitions.append(join)
@@ -876,8 +917,7 @@ class ChronoFlowPipeline:
                         "ffmpeg", "-y",
                         "-i", str(src_path),
                         "-vf", v_filter,
-                        "-c:v", "libx264",
-                        "-crf", "18",
+                        *self._video_encoder_args(),
                         "-an",
                         str(out_chunk)
                     ]

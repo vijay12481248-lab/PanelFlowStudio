@@ -20,6 +20,7 @@ class Backend(str, Enum):
     AGY = "agy"
     GATEWAY = "gateway"
     OLLAMA = "ollama"
+    WEB_BRIDGE = "web_bridge"
 
 
 class BrainTarget(BaseModel):

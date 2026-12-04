@@ -22,6 +22,52 @@ def test_valid_fight_plan_has_no_problems():
     assert validate_plan(_fight(), load_playbook("fight")) == []
 
 
+def test_two_fighters_both_squared_to_the_camera_rejected():
+    """The failure that shipped three reels: every body turned to the lens, so the duel read as two men posing."""
+    plan = _fight(actors=[ActorPlan(id="hero", description="x", side="left", action_state="striking", facing="camera"),
+                          ActorPlan(id="villain", description="y", side="right", action_state="blocking", facing="camera")])
+    problems = validate_plan(plan, load_playbook("fight"))
+    assert len(problems) == 1 and "faces the viewer" in problems[0]
+
+
+def test_fight_with_nobody_facing_the_other_rejected():
+    plan = _fight(actors=[ActorPlan(id="hero", description="x", side="left", action_state="striking", facing="away_from_camera"),
+                          ActorPlan(id="villain", description="y", side="right", action_state="blocking", facing="away_from_camera")])
+    problems = validate_plan(plan, load_playbook("fight"))
+    assert len(problems) == 1 and "turned toward the other" in problems[0]
+
+
+def test_striker_turned_away_from_his_target_rejected():
+    plan = _fight(actors=[ActorPlan(id="hero", description="x", side="left", action_state="striking", facing="screen_left"),
+                          ActorPlan(id="villain", description="y", side="right", action_state="blocking")])
+    problems = validate_plan(plan, load_playbook("fight"))
+    assert len(problems) == 1 and "faces left but strikes villain" in problems[0]
+
+
+def test_a_lone_actor_is_never_penalised_for_facing():
+    plan = _fight(actors=[ActorPlan(id="hero", description="x", side="center", action_state="readying", facing="camera")], contacts=[])
+    assert validate_plan(plan, load_playbook("fight")) == []
+
+
+def test_impact_from_a_side_is_valid_for_a_reaction_shot():
+    plan = _fight(actors=[ActorPlan(id="villain", description="y", side="center", action_state="struck", impact_from="left")], contacts=[])
+    assert validate_plan(plan, load_playbook("fight")) == []
+
+
+def test_impact_from_contradicts_an_attacker_in_the_picture():
+    """If the other fighter is in frame hitting him, the blow cannot also come from off-frame."""
+    plan = _fight(actors=[ActorPlan(id="hero", description="x", side="left", action_state="striking"),
+                          ActorPlan(id="villain", description="y", side="right", action_state="struck", impact_from="left")])
+    problems = validate_plan(plan, load_playbook("fight"))
+    assert any("contradicts" in p for p in problems)
+
+
+def test_impact_from_the_centre_is_refused():
+    plan = _fight(actors=[ActorPlan(id="villain", description="y", side="center", action_state="struck", impact_from="center")], contacts=[])
+    problems = validate_plan(plan, load_playbook("fight"))
+    assert any("left or right" in p for p in problems)
+
+
 def test_same_side_fighters_rejected():
     plan = _fight(actors=[ActorPlan(id="hero", description="x", side="left", action_state="striking"),
                           ActorPlan(id="villain", description="y", side="left", action_state="blocking")])

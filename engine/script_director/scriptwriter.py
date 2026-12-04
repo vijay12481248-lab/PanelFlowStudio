@@ -45,8 +45,10 @@ You communicate collaboratively with the Director. When given Directorial Notes,
 class ScriptwriterAgent:
     """The Cinema Scriptwriter Agent."""
 
-    def __init__(self, brain_router: Any = None) -> None:
+    def __init__(self, brain_router: Any = None, use_frontier: bool = False, frontier_provider: str = "auto") -> None:
         self.router = brain_router
+        self.use_frontier = use_frontier
+        self.frontier_provider = frontier_provider
 
     # -------------------------------------------------------------------------
     # Phase 1: Create Treatment & High-Concept Pitch
@@ -54,6 +56,16 @@ class ScriptwriterAgent:
     def create_treatment(self, brief: DirectorialBrief, raw_input: RawCopyInput) -> ScriptTreatment:
         """Develops a comprehensive treatment from the Director's brief and raw copy."""
         log.info("Scriptwriter formulating treatment for %r", brief.title)
+
+        # 1. Frontier Web AI Bridge (Free web portal tier)
+        if self.use_frontier:
+            try:
+                from .frontier import generate_frontier_treatment
+                treatment = generate_frontier_treatment(brief, raw_input, provider=self.frontier_provider)
+                if treatment:
+                    return treatment
+            except Exception as exc:
+                log.warning("Scriptwriter frontier treatment generation fell back: %s", exc)
 
         # Attempt brain router call if available
         if self.router:
@@ -77,6 +89,16 @@ class ScriptwriterAgent:
     ) -> Screenplay:
         """Writes the production draft screenplay, incorporating all directorial notes."""
         log.info("Scriptwriter writing production screenplay for %r", treatment.title)
+
+        # 1. Frontier Web AI Bridge (Free web portal tier)
+        if self.use_frontier:
+            try:
+                from .frontier import generate_frontier_screenplay
+                script = generate_frontier_screenplay(treatment, brief, notes, provider=self.frontier_provider)
+                if script:
+                    return script
+            except Exception as exc:
+                log.warning("Scriptwriter frontier screenplay generation fell back: %s", exc)
 
         if self.router:
             try:
@@ -568,7 +590,7 @@ class ScriptwriterAgent:
     # LLM Structured Brain Methods (When active)
     # -------------------------------------------------------------------------
     def _ask_brain_for_treatment(self, brief: DirectorialBrief, raw_input: RawCopyInput) -> Optional[ScriptTreatment]:
-        from ..schemas import BrainRequest  # noqa: PLC0415
+        from engine.studio_team.schemas import BrainRequest  # noqa: PLC0415
 
         prompt = (
             f"{SCRIPTWRITER_SYSTEM_PROMPT}\n\n"
@@ -590,7 +612,7 @@ class ScriptwriterAgent:
         brief: DirectorialBrief,
         notes: Optional[DirectorialNotes],
     ) -> Optional[Screenplay]:
-        from ..schemas import BrainRequest  # noqa: PLC0415
+        from engine.studio_team.schemas import BrainRequest  # noqa: PLC0415
 
         notes_str = notes.model_dump_json(indent=2) if notes else "No notes; proceed to shooting draft."
         prompt = (

@@ -1,0 +1,15 @@
+{
+  "name": "@panelflow/browser-extension",
+  "version": "1.0.0",
+  "private": true,
+  "description": "PanelFlow Studio Universal Browser Bridge Extension for Manifest V3",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "npx esbuild src/background/service_worker.ts --bundle --target=es2022 --format=esm --outfile=dist/background/service_worker.js && npx esbuild src/content/content_script.ts --bundle --target=es2022 --format=iife --outfile=dist/content/content_script.js && npx esbuild src/content/net_interceptor.ts --bundle --target=es2022 --format=iife --outfile=dist/content/net_interceptor.js && npx esbuild src/popup/popup.ts --bundle --target=es2022 --format=iife --outfile=dist/popup/popup.js && node -e \"require('fs').copyFileSync('src/popup/popup.html', 'dist/popup/popup.html')\""
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.280",
+    "typescript": "^5.7.2"
+  }
+}

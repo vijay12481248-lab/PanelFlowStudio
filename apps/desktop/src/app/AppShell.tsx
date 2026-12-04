@@ -24,7 +24,14 @@ const DOCK_ITEMS: DockItem[] = [
 
 /** Routes that take the whole window (their screens bring their own toolbar and back button). */
 export function isImmersive(pathname: string): boolean {
-  return pathname.startsWith("/editor/") || pathname.startsWith("/create/chronoflow");
+  return (
+    pathname.startsWith("/editor/") ||
+    pathname.startsWith("/create/chronoflow") ||
+    pathname.startsWith("/create/unified-chat") ||
+    pathname === "/unified-chat" ||
+    pathname.startsWith("/create/web-bridge") ||
+    pathname === "/web-bridge"
+  );
 }
 
 /** The dock destination is the first path segment ("/settings/providers" belongs to Settings); the editor belongs to Projects. */

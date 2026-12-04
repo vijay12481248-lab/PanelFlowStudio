@@ -91,6 +91,9 @@ apps/desktop/src-tauri/resources/engine_runtime/
 # Graphify knowledge graph cache
 graphify-out/
 
+# Engine run caches (ACE-Step progress estimates etc.)
+.cache/
+
 # Misc temporary
 initial_screen.png
 chapter-923-panels.txt

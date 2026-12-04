@@ -54,17 +54,18 @@ def test_requirements_cover_count_sides_states_contacts_camera():
     who_h = f"an adult man with {HERO}"
     who_v = f"an adult man with {VILLAIN}"
     got = [(c.text, c.critical, c.kind) for c in reqs]
-    assert got[:8] == [
+    assert got[:9] == [
         ("exactly two figures are in the picture", True, "subject"),
         (f"{who_h} is on the left of the picture", True, "placement"),
         (f"{who_h} is striking", True, "pose"),
         (f"{who_v} is on the right of the picture", True, "placement"),
         (f"{who_v} is blocking", True, "pose"),
         (f"{who_h} reaches {who_v} with the sword, aimed down-right", True, "pose"),
+        ("the two figures are turned toward each other across the frame, not squared to the viewer", True, "blocking"),
         ("the camera looks up at the scene from a low angle", True, "camera"),
         ("the framing is a medium shot", False, "framing"),
     ]
-    rest = {(c.text, c.critical) for c in reqs[8:]}
+    rest = {(c.text, c.critical) for c in reqs[9:]}
     assert ("the main light comes from behind the subjects", False) in rest
     assert ("the foreground shows flying sparks", False) in rest
 
@@ -94,8 +95,36 @@ def test_low_angle_gets_the_strong_camera_sentence_from_the_start():
 
 
 def test_eye_level_gets_no_extra_camera_sentence():
+    from engine.original.scene_prompt import CAMERA_FIX
     positive, _, _ = compile_scene_prompt(fight_plan(camera=CameraPlan(angle="eye_level", distance="medium")))
-    assert "Remember" not in positive
+    assert CAMERA_FIX["eye_level"] not in positive
+
+
+def test_two_figures_always_get_the_blocking_sentence():
+    """The staging sentence is what stops a duel being drawn as two men facing the lens; it must not depend on a lesson."""
+    from engine.original.scene_prompt import BLOCKING_RULE
+    positive, _, _ = compile_scene_prompt(fight_plan())
+    assert BLOCKING_RULE in positive
+
+
+def test_a_single_figure_gets_no_blocking_sentence():
+    from engine.original.scene_prompt import BLOCKING_RULE
+    one = fight_plan().model_copy(update={"actors": fight_plan().actors[:1], "contacts": []})
+    positive, _, _ = compile_scene_prompt(one)
+    assert BLOCKING_RULE not in positive
+
+
+def test_a_hit_reaction_says_which_edge_the_blow_comes_from():
+    """Measured: the replay insert came back as the champion throwing his own punch at the lens."""
+    from engine.original.scene_prompt import IMPACT_TEXT
+    from engine.original.scene_plan import ActorPlan, CameraPlan, LightPlan, ScenePlan
+    plan = ScenePlan(scene_type="fight", brief="a close-up of the villain taking a punch",
+                     actors=[ActorPlan(id="villain", description="tall, black armour", side="center", action_state="struck", impact_from="left")],
+                     camera=CameraPlan(angle="eye_level", distance="close"), light=LightPlan(direction="left"))
+    positive, _, _ = compile_scene_prompt(plan)
+    assert IMPACT_TEXT["left"] in positive
+    claim = [c for c in plan_requirements(plan) if c.kind == "impact"]
+    assert len(claim) == 1 and claim[0].critical and "left edge" in claim[0].text
 
 
 def test_the_camera_sentence_is_not_repeated_when_a_lesson_already_says_it():

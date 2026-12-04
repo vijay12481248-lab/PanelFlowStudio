@@ -1,0 +1,94 @@
+{
+  "manifest_version": 3,
+  "name": "PanelFlow Studio \u2013 Universal Browser Bridge",
+  "version": "1.0.0",
+  "description": "Connects PanelFlow Studio with authenticated browser-based AI creative services.",
+  "icons": {
+    "16": "assets/icons/icon16.png",
+    "48": "assets/icons/icon48.png",
+    "128": "assets/icons/icon128.png"
+  },
+  "background": {
+    "service_worker": "dist/background/service_worker.js",
+    "type": "module"
+  },
+  "permissions": [
+    "tabs",
+    "scripting",
+    "storage",
+    "downloads",
+    "nativeMessaging",
+    "alarms"
+  ],
+  "host_permissions": [
+    "https://*.meta.ai/*",
+    "https://*.chatgpt.com/*",
+    "https://*.openai.com/*",
+    "https://*.gemini.google.com/*",
+    "https://*.claude.ai/*",
+    "https://*.perplexity.ai/*",
+    "https://*.deepseek.com/*",
+    "https://*.grok.com/*",
+    "https://x.com/i/grok*",
+    "https://*.qwen.ai/*",
+    "https://flow.google.com/*",
+    "https://*.flow.google.com/*",
+    "https://*.labs.google/*",
+    "https://*.aitestkitchen.withgoogle.com/*",
+    "http://127.0.0.1:8765/*",
+    "http://localhost:8765/*",
+    "https://*/*"
+  ],
+  "action": {
+    "default_popup": "dist/popup/popup.html",
+    "default_title": "PanelFlow Browser Bridge"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.meta.ai/*",
+        "https://*.chatgpt.com/*",
+        "https://*.openai.com/*",
+        "https://*.gemini.google.com/*",
+        "https://*.claude.ai/*",
+        "https://*.perplexity.ai/*",
+        "https://*.deepseek.com/*",
+        "https://*.grok.com/*",
+        "https://x.com/i/grok*",
+        "https://*.qwen.ai/*",
+        "https://flow.google.com/*",
+        "https://*.flow.google.com/*",
+        "https://*.labs.google/*",
+        "https://*.aitestkitchen.withgoogle.com/*"
+      ],
+      "js": [
+        "dist/content/net_interceptor.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://*.meta.ai/*",
+        "https://*.chatgpt.com/*",
+        "https://*.openai.com/*",
+        "https://*.gemini.google.com/*",
+        "https://*.claude.ai/*",
+        "https://*.perplexity.ai/*",
+        "https://*.deepseek.com/*",
+        "https://*.grok.com/*",
+        "https://x.com/i/grok*",
+        "https://*.qwen.ai/*",
+        "https://flow.google.com/*",
+        "https://*.flow.google.com/*",
+        "https://*.labs.google/*",
+        "https://*.aitestkitchen.withgoogle.com/*"
+      ],
+      "js": [
+        "dist/content/content_script.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA8SpToiwFH0rWKyKRrHsFJCXW5j4z/qXDH5kRii0Ad6d83MZKhA8BoCnWWBM54OWJ8dRV0e++ieny2Qr74Ty027CXso+WY4niihN+29MKvbLYPVwH1qZZXG8zPKpmhdDNYs4sv3idgZvAF1t9FdpMuwlNRnvpFZi/gYRM0fCVmLHGEyqYCIy9zDVOry8BK6oWI3qEWLh+RVNyK1+Kki/UTyb/4kDZ3RiA3LuGDzHDwvpsl3x6/ForuoFqaIMiuAs6Oyp3D9SR+Q/SNMOOnCad/4pIsWAxwu269iSsw45NSxblwF5rIUAJEt6OnS4qmP85eHfE6YVnkEjpmjzvMrSiaQIDAQAB"
+}

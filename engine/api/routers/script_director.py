@@ -43,6 +43,8 @@ class CollaborateRequest(BaseModel):
     visual_style: Optional[str] = None
     target_duration_s: float = Field(default=30.0)
     session_id: Optional[str] = None
+    use_frontier: bool = Field(default=False, description="Generate screenplay via frontier browser AI (ChatGPT / Gemini)")
+    frontier_provider: Optional[str] = Field(default="auto", description="Target provider: auto, chatgpt, gemini, meta_ai")
 
 
 class TreatmentRequest(BaseModel):
@@ -111,7 +113,10 @@ class BatchCharacterTurnaroundRequest(BaseModel):
 def collaborate_script_director(req: CollaborateRequest) -> ProductionPackage:
     """Runs full bilateral collaboration between Scriptwriter and Director to produce a master production package."""
     try:
-        collab = ScriptDirectorCollaborator()
+        collab = ScriptDirectorCollaborator(
+            use_frontier=req.use_frontier,
+            frontier_provider=req.frontier_provider or "auto",
+        )
         package = collab.collaborate(
             raw_copy=req.raw_copy,
             target_format=req.target_format,
@@ -124,6 +129,14 @@ def collaborate_script_director(req: CollaborateRequest) -> ProductionPackage:
     except Exception as exc:
         log.exception("Collaboration failed: %s", exc)
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+
+@router.post("/collaborate-frontier", response_model=ProductionPackage)
+def collaborate_script_director_frontier(req: CollaborateRequest) -> ProductionPackage:
+    """Explicitly runs collaboration leveraging frontier browser AI (ChatGPT / Gemini / Meta AI)."""
+    req.use_frontier = True
+    return collaborate_script_director(req)
 
 
 @router.post("/brief", response_model=DirectorialBrief)

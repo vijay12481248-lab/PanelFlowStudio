@@ -47,7 +47,7 @@ def is_allowed_local_origin(origin: str | None, allowed_origins: frozenset[str] 
             host = parsed.hostname or ""
             if host in {"localhost", "127.0.0.1", "::1"} or host.endswith(".localhost"):
                 return True
-        elif parsed.scheme == "tauri":
+        elif parsed.scheme in {"tauri", "chrome-extension"}:
             return True
     except Exception:
         pass
@@ -112,12 +112,12 @@ class LocalApiSecurityMiddleware(BaseHTTPMiddleware):
                 request.scope["raw_path"] = clean_path.encode("ascii")
                 path = clean_path
 
-        if request.method in {"GET", "HEAD"} and path in {
+        if (request.method in {"GET", "HEAD"} and path in {
             "/api/system/health",
             "/chronoflow/ui",
             "/chronoflow",
             "/api/chronoflow/ui",
-        }:
+        }) or path.startswith("/api/browser-bridge/"):
             response = await call_next(request)
             response.headers["Referrer-Policy"] = "no-referrer"
             return response
@@ -148,6 +148,7 @@ class LocalApiSecurityMiddleware(BaseHTTPMiddleware):
             or "/samples/" in path
             or "/chronoflow/" in path
             or path.startswith(("/outputs/", "/inputs/"))
+            or path.startswith(("/api/audio/studio/stream", "/api/audio/studio/plans/"))
             or (path.startswith("/api/motion_bank/motions/") and path.endswith(("/control_video", "/thumbnail")))  # <video>/<img> in Motion Studio
             or path.startswith("/api/motion_bank/generated/")
             or (path.startswith("/api/original/scene/runs/") and path.endswith("/image"))  # the Scene review picture, shown by an <img> tag

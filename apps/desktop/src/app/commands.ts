@@ -22,6 +22,8 @@ const GO_TO: Array<[id: string, label: string, to: string, keywords?: string[]]>
   ["create-anime", "Open anime review", paths.create("anime")],
   ["create-chronoflow", "Open ChronoFlow", paths.create("chronoflow"), ["h3", "video", "storyboard"]],
   ["create-script-director", "Open scriptwriter and director", paths.create("script-director"), ["script", "screenplay", "director", "writer", "prompt", "hollywood"]],
+  ["create-web-bridge", "Open Universal Web AI Bridge", paths.create("web-bridge"), ["chatgpt", "gemini", "meta", "videofx", "web", "bridge", "browser"]],
+  ["create-unified-chat", "Open Unified AI Chat & Memory", paths.create("unified-chat"), ["chat", "memory", "capsule", "failover", "second opinion", "claude"]],
   ["create-image", "Create an image", paths.create("image"), ["comfyui", "generate"]],
   ["jobs", "Open jobs", paths.jobs(), ["queue", "running", "failed"]],
   ["library", "Open library", paths.library(), ["audio", "music", "assets"]],

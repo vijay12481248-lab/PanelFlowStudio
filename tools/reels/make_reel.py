@@ -98,9 +98,17 @@ def check_spec(reel: dict) -> list[str]:
     if not scenes:
         bad.append("no scenes")
     for i, s in enumerate(scenes, 1):
-        for key in ("img", "act", "line"):
-            if not str(s.get(key, "")).strip():
-                bad.append(f"scene {i}: empty {key}")
+        if not str(s.get("img", "")).strip():
+            bad.append(f"scene {i}: empty img")
+        if s.get("still"):          # an insert shot: only the picture moves (camera + sfx), no clip and no narration
+            continue
+        if not str(s.get("act", "")).strip():
+            bad.append(f"scene {i}: empty act")
+        if not str(s.get("line") or s.get("cap") or "").strip():   # `cap` = a burned caption with no voice
+            bad.append(f"scene {i}: empty line")
+    if reel.get("lipsync"):
+        import lip_check
+        bad += lip_check.spec_problems(reel)
     return bad
 
 
@@ -197,8 +205,22 @@ def _engine():
     return client, ComfyWorkflowRegistry(client), ArtEngine
 
 
+def staging_clause(s: dict) -> str:
+    """The Scene Director's staging rule, reused verbatim so a reel and a director scene cannot drift apart: two figures in one frame are
+    turned toward each other in profile, and a blow that lands from out of frame says which edge it comes from.
+    Measured on the fight reels: without the first the image model squares everyone to the lens; without the second a "hit" still comes
+    back as the subject punching the viewer."""
+    from engine.original.scene_prompt import BLOCKING_RULE, IMPACT_TEXT
+    clause = ""
+    if s.get("two_shot"):
+        clause += " " + BLOCKING_RULE
+    if s.get("impact_from"):
+        clause += " " + IMPACT_TEXT[s["impact_from"]] + "."
+    return clause
+
+
 def still_prompt(r: dict, s: dict) -> str:
-    return f"{r.get('style', STYLE)}. {r['palette']}. Characters: {r['chars']}. Scene: {s['img']}."
+    return f"{r.get('style', STYLE)}. {r['palette']}. Characters: {s.get('chars') or r['chars']}. Scene: {s['img']}.{staging_clause(s)}"
 
 
 def anatomy_draw(engine, img_wf: str | None = None, **kw):
@@ -278,9 +300,19 @@ LORA4 = "minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors"
 CLIP_W, CLIP_H = int(os.environ.get("REEL_CLIP_W", "480")), int(os.environ.get("REEL_CLIP_H", "832"))
 
 
+def listening_clause(r: dict, s: dict) -> str:
+    """For a shot whose line is spoken by someone NOT drawn in it (phone voice, narrator) the drawn character must not talk: the silent clip model otherwise
+    invents mouth motion that reads as him speaking the other voice's words (tools/reels/lip_check.py rule)."""
+    import lip_check
+    if s.get("line") and lip_check.speaker_mode(s, r) == "closed":
+        return " He is listening and not speaking: his lips stay gently closed for the whole shot, no talking, no open mouth."
+    return ""
+
+
 def turbo_prompt(r: dict, s: dict) -> str:
-    return (f"{r['chars']}. {s['act']}. The camera is a static shot, fixed on a tripod. Only the action of this moment moves; "
-            + r.get("clip_style", "everything else stays exactly as drawn in the same flat hand-drawn doodle cartoon style, no new objects appear."))
+    return (f"{s.get('chars') or r['chars']}. {s['act']}.{listening_clause(r, s)} The camera is a static shot, fixed on a tripod. Only the action of this moment moves; "
+            + r.get("clip_style", "everything else stays exactly as drawn in the same flat hand-drawn doodle cartoon style, no new objects appear.")
+            + staging_clause(s))
 
 
 def turbo_clip(panel: Path, prompt: str, seed: int, tag: str) -> bytes:
@@ -318,6 +350,8 @@ def _clips_one(r: dict, out: Path, mode: str, setup: dict, seed_bump: int = 0, r
     made = []
     for i, s in enumerate(r["scenes"], 1):
         clip, panel = rdir(r, "clips", f"s{i}.mp4", out=out), rdir(r, "panels", f"s{i}.png", out=out)
+        if r.get("lipsync") and not s.get("still") and __import__("lip_check").speaker_mode(s, r) == "speak":
+            continue   # a lip-sync reel draws its speaking shots from their voice: tools/reels/lipsync.py
         if (have(clip) and not redraw) or s.get("still") or s.get("reuse"):  # "still" = an insert shot that is only a picture with camera moves (tools/reels/cine.py)
             continue
         if not have(panel):
@@ -327,7 +361,7 @@ def _clips_one(r: dict, out: Path, mode: str, setup: dict, seed_bump: int = 0, r
         t0 = time.monotonic()
         if mode == "fast8":
             prompt = ("For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.\n"
-                      f"integrated_multimodal_description: [Shot 1] {r['chars']}. {s['act']}. The camera is a Static Shot, fixed on a tripod. "
+                      f"integrated_multimodal_description: [Shot 1] {s.get('chars') or r['chars']}. {s['act']}.{listening_clause(r, s)} The camera is a Static Shot, fixed on a tripod. "
                       "Only the action of this moment moves; " + r.get("clip_style", "everything else stays exactly as drawn in the same flat hand-drawn doodle cartoon style.") + "\n\n"
                       "overall_soundscape: quiet light room tone, no dialogue.\n\nnon_diegetic_music: none.")
             patched = setup["patch"](setup["workflow"], setup["slots"], prompt, negative_prompt="", width=480, height=832, seed=seed,
@@ -405,6 +439,13 @@ def read_mono(p: Path) -> np.ndarray:
     return d
 
 
+def sync_info(d: Path, i: int) -> dict | None:
+    """audio/sN.sync.json: written by tools/reels/lipsync.py for a shot whose clip was generated FROM its voice (the wav is already padded to the clip: lead
+    silence + line + tail, same length as the clip), so the assembly lays it at the shot start with no extra offset and no extra hold."""
+    p = d / "audio" / f"s{i}.sync.json"
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+
+
 def compute_timing(reel: dict, out: Path | None = None) -> dict:
     """Scene starts and voice lengths exactly as the assembly lays them out (from the narration files)."""
     d, starts, durs, t = rdir(reel, out=out), [], [], 0.0
@@ -413,7 +454,7 @@ def compute_timing(reel: dict, out: Path | None = None) -> dict:
         a = read_mono(d / "audio" / f"s{i}.wav").size / SR
         starts.append(t)
         durs.append(a)
-        t += max(float(reel["scenes"][i - 1].get("min_scene", floor)), a + hold)
+        t += max(float(reel["scenes"][i - 1].get("min_scene", floor)), a if sync_info(d, i) else a + hold)
     return {"starts": starts, "voice_dur": durs, "total": t}
 
 
@@ -432,7 +473,8 @@ def do_assembly(reel: dict, out: Path | None = None, force: bool = False) -> dic
     for i in range(1, n + 1):
         v = read_mono(d / "audio" / f"s{i}.wav")
         a = v.size / SR
-        dur = max(float(r["scenes"][i - 1].get("min_scene", floor)), a + hold)
+        sync = sync_info(d, i)
+        dur = max(float(r["scenes"][i - 1].get("min_scene", floor)), a if sync else a + hold)
         clip = d / "clips" / f"s{i}.mp4"
         cdur = probe_duration(clip)
         seg = d / "seg" / f"s{i}.mp4"
@@ -443,7 +485,7 @@ def do_assembly(reel: dict, out: Path | None = None, force: bool = False) -> dic
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(clip), "-vf", vf, "-t", f"{dur:.3f}", "-an",
                         "-c:v", "libx264", "-crf", "16", "-preset", "fast", "-pix_fmt", "yuv420p", str(seg)], check=True)
         pad = np.zeros(round(dur * SR), dtype=np.float32)
-        off = round(0.12 * SR)
+        off = 0 if sync else round(0.12 * SR)      # a synced shot's wav already carries its lead silence
         pad[off:off + v.size] = v[:pad.size - off]
         voice_parts.append(pad)
         starts.append(t)

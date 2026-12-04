@@ -285,9 +285,41 @@
     'Faded matte': (n) => { n.lift = { x: 0, y: 0, m: 0.12 }; n.contrast = 0.92; n.saturation = 0.9; n.curves.y = [[0, 0.06], [1, 0.94]]; },
     'Vivid pop': (n) => { n.boost = 40; n.saturation = 1.2; n.contrast = 1.1; },
     'Noir': (n) => { n.saturation = 0; n.contrast = 1.32; n.curves.y = [[0, 0], [0.3, 0.2], [0.7, 0.8], [1, 1]]; },
+    'Vintage Sepia': (n) => { n.saturation = 0.35; n.contrast = 1.12; n.temp = 32; n.tint = 12; n.lift = { x: 0.18, y: 0.12, m: 0.04 }; n.curves.y = [[0, 0.04], [0.5, 0.48], [1, 0.94]]; },
   };
   function addLook(name) {
     change((c) => { c.grade = c.grade || G.newGrade(); const n = G.newNode(name); LOOKS[name](n); c.grade.nodes.push(n); S.ni = c.grade.nodes.length - 1; });
+  }
+  function applyLook(c, name, strength = 1.0) {
+    if (!c || !LOOKS[name]) return;
+    c.grade = G.newGrade();
+    c.grade.on = true;
+    const n = G.newNode(name);
+    LOOKS[name](n);
+    if (strength != null && strength < 1.0) {
+      const s = Math.max(0, Math.min(1.0, strength));
+      n.contrast = 1.0 + (n.contrast - 1.0) * s;
+      n.saturation = 1.0 + (n.saturation - 1.0) * s;
+      if (n.boost) n.boost *= s;
+      if (n.temp) n.temp *= s;
+      if (n.tint) n.tint *= s;
+      if (n.highlights) n.highlights *= s;
+      if (n.lift) { n.lift.x *= s; n.lift.y *= s; n.lift.m *= s; }
+      if (n.gain) { n.gain.x *= s; n.gain.y *= s; n.gain.m *= s; }
+      if (n.gamma) { n.gamma.x *= s; n.gamma.y *= s; n.gamma.m *= s; }
+    }
+    c.grade.nodes = [n];
+    c.gradeLook = name;
+    c.gradeStrength = strength;
+    tables.delete(c.id);
+    tableFor(c);
+  }
+  function clearGrade(c) {
+    if (!c) return;
+    c.grade = null;
+    delete c.gradeLook;
+    delete c.gradeStrength;
+    tables.delete(c.id);
   }
 
   // ---------- controls ----------
@@ -540,5 +572,9 @@
   }
   function close() { if (!wrap || !S.open) return; S.open = false; wrap.classList.remove('is-color'); updateWipeHandle(); if (el.stillOverlay) el.stillOverlay.style.display = 'none'; }
 
-  window.NLEColor = { mount, open, close, lutFor, gradedCount, tableFor, get state() { return S; }, get lib() { return S.lib; } };
+  window.NLEColor = {
+    mount, open, close, lutFor, gradedCount, tableFor,
+    LOOKS, applyLook, clearGrade, importCube,
+    get state() { return S; }, get lib() { return S.lib; }
+  };
 })();

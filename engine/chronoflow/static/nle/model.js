@@ -4,7 +4,7 @@
 (function (root) {
   'use strict';
 
-  const TRANSITIONS = ['cut', 'dissolve', 'fadeblack'];
+  const TRANSITIONS = ['cut', 'dissolve', 'fadeblack', 'j_cut', 'l_cut'];
   const DEFAULT_TRANS = 0.5;
   const MIN_FRAMES = 2;               // a clip never gets shorter than this many frames
   const SPEED_MIN = 0.25, SPEED_MAX = 4;
@@ -12,7 +12,7 @@
   const r6 = (v) => Math.round(v * 1e6) / 1e6;
 
   function create(fps) {
-    return { fps: fps || 24, clips: [], overlays: [], audio: [], markers: [], dismissedSrcs: [], inPoint: null, outPoint: null, nextId: 1 };
+    return { fps: fps || 24, clips: [], overlays: [], audio: [], markers: [], dismissedSrcs: [], inPoint: null, outPoint: null, nextId: 1, aspect: '16:9' };
   }
   const newId = (tl, p) => `${p}${tl.nextId++}`;
   const clipDur = (c) => (c.out - c.in) / c.speed;
@@ -367,7 +367,7 @@
           clips.push({ filename: s.src, in_point: s.in, out_point: s.out, speed: s.speed || 1, volume: c.volume, transition: 'cut', ...lut, ...fx });
         });
       } else {
-        clips.push({ filename: c.src, in_point: c.in, out_point: c.out, speed: c.speed, volume: c.volume, transition: c.transition || 'cut', trans_dur: c.transDur || DEFAULT_TRANS, ...lut, ...fx });
+        clips.push({ filename: c.src, in_point: c.in, out_point: c.out, speed: c.speed, volume: c.volume, transition: c.transition || 'cut', trans_dur: c.transDur || DEFAULT_TRANS, motion: c.motion || null, ...lut, ...fx });
       }
     });
     return {
@@ -375,6 +375,7 @@
       overlays: tl.overlays.map((o) => ({ filename: o.src, start: o.start, duration: o.dur })),
       audio: (tl.audio || []).filter((a) => !(tl.mutedTracks || []).includes(a.track)).map((a) => ({ sound: a.sound, version: a.version, track: a.track, start: a.start, in: a.in, out: a.out, gain_db: a.gain_db, fade_in: a.fadeIn, fade_out: a.fadeOut })),
       luts: luts,
+      aspect_ratio: tl.aspect || '16:9',
     };
   }
 

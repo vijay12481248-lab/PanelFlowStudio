@@ -62,6 +62,8 @@ export const ScriptDirectorScreen: React.FC = () => {
   const [generatingTurnarounds, setGeneratingTurnarounds] = React.useState<Record<string, boolean>>({});
   const [batchGeneratingTurnarounds, setBatchGeneratingTurnarounds] = React.useState(false);
   const [activeViewFilter, setActiveViewFilter] = React.useState<Record<string, string>>({});
+  const [useFrontierAI, setUseFrontierAI] = React.useState(false);
+  const [frontierProvider, setFrontierProvider] = React.useState<"auto" | "chatgpt" | "gemini">("auto");
 
   const handleGenerateTurnaround = async (character: any) => {
     setGeneratingTurnarounds((prev) => ({ ...prev, [character.id]: true }));
@@ -122,6 +124,8 @@ export const ScriptDirectorScreen: React.FC = () => {
           target_format: targetFormat,
           genre,
           target_duration_s: duration,
+          use_frontier: useFrontierAI,
+          frontier_provider: frontierProvider,
         });
         setPkg(result);
       }
@@ -316,10 +320,39 @@ export const ScriptDirectorScreen: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center justify-between border-t border-edge pt-3">
-          <span className="text-xs text-fg-dim">
-            Engine Stack: <strong>{targetFormat === "vertical_reel_short" ? "Z-Image Turbo" : "HiDream-I1 Fast"}</strong> + <strong>FastH3</strong> + <strong>Kokoro (2.8 WPS)</strong> + <strong>ACE-Step</strong>
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-4 border-t border-edge pt-3">
+          <div className="flex flex-wrap items-center gap-4">
+            <span className="text-xs text-fg-dim">
+              Engine Stack: <strong>{targetFormat === "vertical_reel_short" ? "Z-Image Turbo" : "HiDream-I1 Fast"}</strong> + <strong>FastH3</strong> + <strong>Kokoro (2.8 WPS)</strong>
+            </span>
+            <div className="flex items-center gap-2 border-l border-edge pl-4">
+              <label className="flex items-center gap-1.5 cursor-pointer text-xs font-semibold text-fg">
+                <input
+                  type="checkbox"
+                  checked={useFrontierAI}
+                  onChange={(e) => setUseFrontierAI(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded accent-accent"
+                />
+                <span className="flex items-center gap-1">
+                  <span>⚡ Frontier AI</span>
+                  <span className="text-[10px] px-1 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-bold">
+                    Zero VRAM
+                  </span>
+                </span>
+              </label>
+              {useFrontierAI && (
+                <select
+                  value={frontierProvider}
+                  onChange={(e) => setFrontierProvider(e.target.value as any)}
+                  className="rounded-ctl border border-edge bg-glass px-2 py-0.5 text-xs text-fg focus:outline-none"
+                >
+                  <option value="auto">Auto-Detect Browser Tab</option>
+                  <option value="chatgpt">ChatGPT (GPT-4o)</option>
+                  <option value="gemini">Google Gemini 2.0</option>
+                </select>
+              )}
+            </div>
+          </div>
           <Button
             disabled={!rawCopy.trim() || busy}
             loading={busy}
@@ -329,6 +362,8 @@ export const ScriptDirectorScreen: React.FC = () => {
             <Clapperboard size={16} />
             {busy
               ? "Collaborating Across Agents..."
+              : useFrontierAI
+              ? "Generate via Frontier Web AI"
               : workflowMode === "producer"
               ? "Launch Executive Producer Session"
               : "Run 3-Tier Collaboration"}

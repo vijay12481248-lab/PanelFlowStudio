@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { api } from "@panelflow/api-client";
 import { InboxTab } from "../InboxTab";
+import { AutonomousTab } from "../AutonomousTab";
 import { BriefsTab } from "../BriefsTab";
 import { ProvidersTab } from "../ProvidersTab";
 import { TeamScreen } from "../TeamScreen";
@@ -102,5 +103,40 @@ test("the Team screen opens on the inbox and says how many cards wait", async ()
   await view.settle();
   assert.ok(text(view.document).includes("1 waiting for you"));
   assert.ok(text(view.document).includes("Finished video"));
+  await view.cleanup();
+});
+
+test("AutonomousTab launches a single-sentence viral brief and renders agent dialogue", async () => {
+  const launched: any[] = [];
+  A.teamFrontierStatus = async () => ({
+    frontier: { browser_bridge_active: true, open_web_portals: ["chatgpt"], cloud_gateways: [], sdk_configured: false, agy_enabled: false, ready: true },
+    local_gpu: { backend: "ollama", model: "qwen3.5:9b", ready: true },
+  });
+  A.teamBriefs = async () => [];
+  A.teamChannels = async () => [];
+  A.teamProduceViral = async (body: any) => {
+    launched.push(body);
+    return { id: "v1", channel_id: "local_studio", spec_slug: "bv1_ai", job_id: "j1", template: "viral_short", prefer_frontier: true, status: "planned" };
+  };
+  A.teamViralDialogue = async () => ({
+    work_order_id: "v1", channel_id: "local_studio", template: "viral_short", status: "running", error: null,
+    prompt: "Trending AI coding tools", spec_slug: "bv1_ai", prefer_frontier: true,
+    stages: [{ key: "trend_research", role: "producer", status: "done", attempts: 1, error: null, result: null }],
+    messages: [{ id: 1, ts: Date.now() / 1000, kind: "task", sender: "producer", recipient: "director", stage_key: "trend_research", subject: "Research trending angles", body: {} }],
+    trending_concept: { refined_topic: "AI coding tools at 3AM", chosen_hook: "AI SAID TRUST ME", presentation_format: "relatable_comedy", enjoyable_factors: ["Relatable dev panic"], brain_used: "web_bridge:chatgpt", fallback_from: null },
+    concept_summary: { viral_pre_score: 8.8, is_fun_and_watchable: true, brain_used: "web_bridge:chatgpt" },
+    review_summary: null, packaging_summary: null,
+  });
+
+  const view = await mountPage(<AutonomousTab />);
+  await view.settle();
+  assert.ok(text(view.document).includes("Frontier: chatgpt"));
+  await view.setValue(view.document.querySelector('input:not([type="checkbox"])') as HTMLInputElement, "Trending AI coding tools");
+  await view.click(button(view.document, "Launch Autonomous Crew")!);
+  await view.settle();
+  assert.equal(launched[0].prompt, "Trending AI coding tools");
+  assert.equal(launched[0].prefer_frontier, true);
+  assert.ok(text(view.document).includes("AI SAID TRUST ME"));
+  assert.ok(text(view.document).includes("producer → director"));
   await view.cleanup();
 });

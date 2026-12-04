@@ -1,4 +1,4 @@
-"""HiDream-I1 Fast is the default art model, Z-Image Turbo the second; FLUX.2 klein (removed from disk) and Qwen Image 2.1 are retired."""
+"""Z-Image Turbo is the default art model, HiDream-I1 Fast the second; FLUX.2 klein (removed from disk) and Qwen Image 2.1 are retired."""
 import hashlib
 import json
 from pathlib import Path
@@ -6,16 +6,16 @@ from pathlib import Path
 import pytest
 
 from engine.comfyui import art as art_mod
-from engine.comfyui.art import ART_WORKFLOW_ID, LEGACY_QWEN_WORKFLOW_ID, ZIMAGE_WORKFLOW_ID, ArtEngine, ComfyImageGenerationError
+from engine.comfyui.art import ART_WORKFLOW_ID, HIDREAM_WORKFLOW_ID, LEGACY_QWEN_WORKFLOW_ID, ZIMAGE_WORKFLOW_ID, ArtEngine, ComfyImageGenerationError
 
 COMFY = Path(art_mod.__file__).parent
 REGISTRY = {e["id"]: e for e in json.loads((COMFY / "workflow_registry.json").read_text(encoding="utf-8"))}
-TEXT_TO_IMAGE = (ART_WORKFLOW_ID, ZIMAGE_WORKFLOW_ID)
+TEXT_TO_IMAGE = (ZIMAGE_WORKFLOW_ID, HIDREAM_WORKFLOW_ID)
 
 
-def test_hidream_is_the_default_zimage_the_second_and_klein_and_qwen_are_not_selectable():
-    assert ART_WORKFLOW_ID == "hidream_i1_fast" and ZIMAGE_WORKFLOW_ID == "zimage_turbo"
-    assert REGISTRY[ART_WORKFLOW_ID]["purpose"] == "text_to_image" and REGISTRY[ZIMAGE_WORKFLOW_ID]["purpose"] == "text_to_image_alt"
+def test_zimage_is_the_default_hidream_the_second_and_klein_and_qwen_are_not_selectable():
+    assert ART_WORKFLOW_ID == "zimage_turbo" and ZIMAGE_WORKFLOW_ID == "zimage_turbo" and HIDREAM_WORKFLOW_ID == "hidream_i1_fast"
+    assert REGISTRY[ZIMAGE_WORKFLOW_ID]["purpose"] == "text_to_image" and REGISTRY[HIDREAM_WORKFLOW_ID]["purpose"] == "text_to_image_alt"
     for wid in TEXT_TO_IMAGE:
         assert wid in art_mod.IMAGE_WORKFLOW_IDS
     for retired in (LEGACY_QWEN_WORKFLOW_ID, "flux2_klein_4b", "flux2_klein_4b_ref"):
@@ -61,7 +61,7 @@ def _submit(**kw):
     return client.submitted[0]
 
 
-@pytest.mark.parametrize("workflow_id,text_node,latent_node,seed_node", [(ART_WORKFLOW_ID, "85", "84", "94"), (ZIMAGE_WORKFLOW_ID, "5", "7", "8")])
+@pytest.mark.parametrize("workflow_id,text_node,latent_node,seed_node", [(HIDREAM_WORKFLOW_ID, "85", "84", "94"), (ZIMAGE_WORKFLOW_ID, "5", "7", "8")])
 def test_prompt_size_and_seed_reach_the_graph(workflow_id, text_node, latent_node, seed_node):
     graph = _submit(workflow_id=workflow_id)
     assert graph[text_node]["inputs"]["text"] == "the dad whistles"
@@ -76,7 +76,7 @@ def test_text_to_image_models_refuse_reference_pictures_before_any_gpu_time(work
 
 def test_hidream_prompt_loses_its_text_negations_but_zimage_keeps_the_prompt_as_written():
     styled = "flat cartoon, thick outlines, no text, no letters, no numbers, no words, no speech bubbles. Scene: a guy"
-    for wf, node, expect in ((ART_WORKFLOW_ID, "85", "flat cartoon, thick outlines. Scene: a guy"), (ZIMAGE_WORKFLOW_ID, "5", styled)):
+    for wf, node, expect in ((HIDREAM_WORKFLOW_ID, "85", "flat cartoon, thick outlines. Scene: a guy"), (ZIMAGE_WORKFLOW_ID, "5", styled)):
         client = _Client()
         with pytest.raises(RuntimeError, match="stop after submit"):
             ArtEngine(client=client, registry=_Registry()).generate(styled, width=768, height=1344, seed=5, workflow_id=wf)

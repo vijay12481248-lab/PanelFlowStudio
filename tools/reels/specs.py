@@ -245,9 +245,12 @@ from spec_coffee import COFFEE  # noqa: E402  (r16: two-voice dialogue reel, cof
 
 from spec_thief import THIEF  # noqa: E402  (r18: stickman dialogue reel, voices anchored into H3 - tools/reels/dialogue_shot.py)
 
-REELS += [MOSQUITO, SAMOSA, GHOST, GHOST2, GHOSTCAT, COFFEE, THIEF]
+from spec_mito import MITO  # noqa: E402  (r17: ~60 s educational mitochondria explainer, cinematic path)
+
+REELS += [MOSQUITO, SAMOSA, GHOST, GHOST2, GHOSTCAT, COFFEE, THIEF, MITO]
 
 # Scenes drawn WITHOUT the scene-1 reference picture, because the setting changes (the reference otherwise drags the old room along).
 NO_REF = {"r06_exam_brain": {2, 3, 4, 5}, "r07_snooze_mafia": {4, 5}, "r09_group_project": {4, 5}, "r10_dad_love": {2, 3, 4, 5},
           "r12_last_samosa": {3, 8, 11},
-          "r11_mosquito_war": {3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}}
+          "r11_mosquito_war": {3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16},
+          "r17_mito_powerhouse": {2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}}

@@ -42,6 +42,8 @@ OPS: dict[str, dict[str, Any]] = {
     "denoise": {"group": "Clean up", "label": "Reduce noise", "selection": "any", "params": {"amount": ["light", "strong"]}},
     "deess": {"group": "Clean up", "label": "De-ess (soften s sounds)", "selection": "any", "params": {}},
     "remove_silence": {"group": "Clean up", "label": "Shorten long silences", "selection": "none", "params": {"longer_than": (0.2, 5.0, 0.6), "keep": (0.05, 1.0, 0.25)}},
+    "trim_silence": {"group": "Clean up", "label": "Trim leading & trailing silence", "selection": "none", "params": {"threshold_db": (-70.0, -24.0, -48.0), "pad_ms": (0.0, 250.0, 20.0)}},
+    "seamless_loop": {"group": "Edit", "label": "Make seamless loop", "selection": "none", "params": {"crossfade_sec": (0.1, 8.0, 1.5), "bpm": (0.0, 240.0, 0.0)}},
     "hum": {"group": "Clean up", "label": "Remove hum", "selection": "any", "params": {"mains": ["50", "60"]}},
 }
 
@@ -209,6 +211,17 @@ def _region(x: np.ndarray, sr: int, op: str, p: dict[str, Any], whole: bool) -> 
     """The operation applied to a whole piece of sound (the selection, or the whole sound)."""
     if op == "loop":
         return join([x] * p["times"], sr)
+    if op == "trim_silence":
+        from engine.audio.studio.loop import trim_dead_silence
+        return trim_dead_silence(x, sr, threshold_db=float(p["threshold_db"]), pad_ms=float(p["pad_ms"]))
+    if op == "seamless_loop":
+        from engine.audio.studio.loop import create_seamless_loop
+        with tempfile.TemporaryDirectory(prefix="pf-loop-op-") as tmp:
+            src, dst = Path(tmp) / "in.wav", Path(tmp) / "out.wav"
+            sf.write(str(src), x, sr, subtype="FLOAT")
+            create_seamless_loop(src, dst, crossfade_sec=float(p["crossfade_sec"]), bpm=float(p["bpm"]) if p["bpm"] >= 40.0 else None, trim_silence=True)
+            y, _ = sf.read(str(dst), dtype="float32", always_2d=True)
+            return y
     if op == "gain":
         return x * np.float32(10 ** (p["db"] / 20))
     if op in ("fade_in", "fade_out"):

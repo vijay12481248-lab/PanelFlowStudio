@@ -8,7 +8,13 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import os
+import re
+import subprocess
+import tempfile
+import time
+import urllib.parse
 import uuid
 from pathlib import Path
 from typing import Any
@@ -115,6 +121,272 @@ def generate_speech_operation(db: Session, progress, is_cancelled, *, project_id
     return result
 
 
+CANONICAL_VOICE_NAMES = {
+    "marcus_male", "marcus_deep", "marcus_young", "marcus_boy", "marcus_male_cinematic",
+    "aria_female", "aria_female_narrator", "aria_bright", "aria_low",
+    "seraphina_female", "seraphina_female_cinematic", "seraphina_low", "seraphina_main"
+}
+
+CANONICAL_VOICE_INFO: dict[str, dict[str, str]] = {
+    "marcus_deep": {
+        "name": "Marcus Deep",
+        "gender": "Male",
+        "timbre": "Deep, resonant cinematic storyteller",
+        "transcript": "Some call me nature. Others call me Mother Nature."
+    },
+    "marcus_male": {
+        "name": "Marcus",
+        "gender": "Male",
+        "timbre": "Standard heroic male protagonist",
+        "transcript": "Some call me nature. Others call me Mother Nature."
+    },
+    "marcus_young": {
+        "name": "Marcus Young",
+        "gender": "Male",
+        "timbre": "Youthful adventurous warrior",
+        "transcript": "Some call me nature. Others call me Mother Nature."
+    },
+    "marcus_boy": {
+        "name": "Marcus Boy",
+        "gender": "Male",
+        "timbre": "Young boy / apprentice protagonist",
+        "transcript": "Some call me nature. Others call me Mother Nature."
+    },
+    "aria_female_narrator": {
+        "name": "Aria Narrator",
+        "gender": "Female",
+        "timbre": "Elegant, measured acoustic warmth narrator",
+        "transcript": "The examination and testimony of the experts enabled the commission to conclude that five shots may have been fired."
+    },
+    "aria_female": {
+        "name": "Aria",
+        "gender": "Female",
+        "timbre": "Clear, expressive female lead",
+        "transcript": "The examination and testimony of the experts enabled the commission to conclude that five shots may have been fired."
+    },
+    "aria_bright": {
+        "name": "Aria Bright",
+        "gender": "Female",
+        "timbre": "Bright, lively female character",
+        "transcript": "The examination and testimony of the experts enabled the commission to conclude that five shots may have been fired."
+    },
+    "aria_low": {
+        "name": "Aria Low",
+        "gender": "Female",
+        "timbre": "Calm, serious female scholar",
+        "transcript": "The examination and testimony of the experts enabled the commission to conclude that five shots may have been fired."
+    },
+    "seraphina_main": {
+        "name": "Seraphina",
+        "gender": "Female",
+        "timbre": "Fierce, dramatic rogue / assassin",
+        "transcript": "I sleep with the dagger. If you so much as move to touch me, I will save your manhood. You understand?"
+    },
+    "seraphina_low": {
+        "name": "Seraphina Low",
+        "gender": "Female",
+        "timbre": "Intimate, tense whisperer",
+        "transcript": "I sleep with the dagger. If you so much as move to touch me, I will save your manhood. You understand?"
+    },
+}
+
+
+def get_voice_manifest() -> dict[str, Any]:
+    manifest_path = VOICE_REFERENCE_DIR / "voice_manifest.json"
+    if manifest_path.exists():
+        try:
+            return json.loads(manifest_path.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+    return {}
+
+
+def save_voice_manifest(manifest: dict[str, Any]) -> None:
+    VOICE_REFERENCE_DIR.mkdir(parents=True, exist_ok=True)
+    manifest_path = VOICE_REFERENCE_DIR / "voice_manifest.json"
+    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
+
+def get_qwen3_voice_profiles() -> list[dict[str, Any]]:
+    """List detailed profiles for all registered Qwen3-TTS voices (built-in and custom cloned)."""
+    voices = qwen3_voices()
+    manifest = get_voice_manifest()
+    profiles: list[dict[str, Any]] = []
+
+    for vid, vpath in sorted(voices.items()):
+        is_custom = vid not in CANONICAL_VOICE_NAMES
+        man_entry = manifest.get(vid, {})
+        canon_entry = CANONICAL_VOICE_INFO.get(vid, {})
+
+        display_name = man_entry.get("name") or canon_entry.get("name") or vid.replace("_", " ").title()
+        gender = man_entry.get("gender") or canon_entry.get("gender") or ("Female" if "female" in vid or "aria" in vid or "seraphina" in vid else "Male")
+        timbre = man_entry.get("description") or canon_entry.get("timbre") or ("Custom cloned voice" if is_custom else "Built-in reference voice")
+        transcript = man_entry.get("transcript") or canon_entry.get("transcript") or ""
+
+        duration_s = man_entry.get("duration_s")
+        if duration_s is None:
+            try:
+                import soundfile as sf
+                info = sf.info(str(vpath))
+                duration_s = round(info.duration, 2)
+            except Exception:
+                duration_s = 3.0
+
+        sample_url = f"/api/audio/studio/stream?path={urllib.parse.quote(str(vpath.resolve()))}"
+        profiles.append({
+            "id": vid,
+            "name": display_name,
+            "filename": vpath.name,
+            "is_custom": is_custom,
+            "gender": gender,
+            "timbre": timbre,
+            "ref_text": transcript,
+            "duration_s": duration_s,
+            "sample_url": sample_url,
+        })
+    return profiles
+
+
+def register_cloned_voice(
+    file_bytes: bytes,
+    name: str,
+    transcript: str = "",
+    gender: str = "Neutral",
+    description: str = "",
+) -> dict[str, Any]:
+    """Register a new cloned voice reference for Qwen3-TTS zero-shot voice cloning."""
+    safe_name = re.sub(r"[^a-z0-9_]", "", name.lower().replace(" ", "_")).strip("_")
+    if not safe_name:
+        raise ValueError("Invalid voice name. Please use alphanumeric characters and underscores.")
+    if safe_name in CANONICAL_VOICE_NAMES:
+        raise ValueError(f"'{safe_name}' is a protected built-in voice name. Please choose a custom name.")
+
+    VOICE_REFERENCE_DIR.mkdir(parents=True, exist_ok=True)
+    target_wav = VOICE_REFERENCE_DIR / f"{safe_name}.wav"
+
+    with tempfile.TemporaryDirectory() as td:
+        in_file = Path(td) / "input_raw"
+        in_file.write_bytes(file_bytes)
+        cmd = [
+            "ffmpeg", "-y", "-v", "error",
+            "-i", str(in_file),
+            "-ac", "1",
+            "-ar", "24000",
+            str(target_wav),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0 or not target_wav.exists():
+            raise RuntimeError(f"Audio conversion to 24kHz mono WAV failed: {res.stderr or 'unknown error'}")
+
+    dur_s = 0.0
+    try:
+        import soundfile as sf
+        info = sf.info(str(target_wav))
+        dur_s = round(info.duration, 2)
+    except Exception:
+        dur_s = 3.0
+
+    manifest = get_voice_manifest()
+    manifest[safe_name] = {
+        "name": name.strip() or safe_name,
+        "gender": gender,
+        "transcript": transcript.strip(),
+        "description": description.strip(),
+        "is_custom": True,
+        "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "duration_s": dur_s,
+    }
+    save_voice_manifest(manifest)
+
+    sample_url = f"/api/audio/studio/stream?path={urllib.parse.quote(str(target_wav.resolve()))}"
+    return {
+        "id": safe_name,
+        "name": manifest[safe_name]["name"],
+        "filename": target_wav.name,
+        "gender": gender,
+        "is_custom": True,
+        "ref_text": transcript.strip(),
+        "description": description.strip(),
+        "duration_s": dur_s,
+        "sample_url": sample_url,
+    }
+
+
+def delete_cloned_voice(name: str) -> bool:
+    """Delete a custom cloned voice reference."""
+    safe_name = name.lower().strip()
+    if safe_name in CANONICAL_VOICE_NAMES:
+        raise ValueError(f"Cannot delete built-in canonical voice '{name}'")
+    manifest = get_voice_manifest()
+    wav_path = VOICE_REFERENCE_DIR / f"{safe_name}.wav"
+    mp3_path = VOICE_REFERENCE_DIR / f"{safe_name}.mp3"
+    deleted = False
+    if wav_path.exists():
+        wav_path.unlink()
+        deleted = True
+    if mp3_path.exists():
+        mp3_path.unlink()
+        deleted = True
+    if safe_name in manifest:
+        del manifest[safe_name]
+        save_voice_manifest(manifest)
+        deleted = True
+    return deleted
+
+
+def synthesize_test_speech(voice: str, text: str, language: str = "English") -> dict[str, Any]:
+    """Synthesize test speech using Qwen3-TTS with zero-shot voice cloning."""
+    voices = qwen3_voices()
+    if voice not in voices:
+        raise ValueError(f"Voice '{voice}' not found in Qwen3-TTS references. Available: {', '.join(sorted(voices.keys()))}")
+    if not (QWEN3_TTS_PYTHON.exists() and QWEN3_TTS_RUNNER.exists()):
+        raise RuntimeError(f"Qwen3-TTS runner not found ({QWEN3_TTS_PYTHON} / {QWEN3_TTS_RUNNER})")
+
+    manifest = get_voice_manifest()
+    ref_text = manifest.get(voice, {}).get("transcript") or CANONICAL_VOICE_INFO.get(voice, {}).get("transcript")
+
+    samples_dir = Path("output/studio_audio_samples")
+    samples_dir.mkdir(parents=True, exist_ok=True)
+    text_hash = hashlib.sha256(f"{voice}:{text}:{language}".encode()).hexdigest()[:12]
+    out_file = samples_dir / f"test_{voice}_{text_hash}.wav"
+
+    cmd = [
+        str(QWEN3_TTS_PYTHON), str(QWEN3_TTS_RUNNER), "synth",
+        "--text", text,
+        "--output", str(out_file),
+        "--ref-audio", str(voices[voice]),
+        "--language", language,
+    ]
+    if ref_text:
+        cmd += ["--ref-text", ref_text]
+
+    env = {**os.environ, "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "PYTHONIOENCODING": "utf-8"}
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
+    if proc.returncode != 0 or not out_file.exists():
+        err_msg = (proc.stderr or proc.stdout or "").strip()
+        filtered = "\n".join(l for l in err_msg.splitlines() if not any(w in l for w in ("Warning: flash-attn", "SoX could not be found")))
+        raise RuntimeError(f"Qwen3-TTS synthesis failed: {filtered[-300:].strip() or 'process error'}")
+
+    dur_s = 0.0
+    try:
+        import soundfile as sf
+        info = sf.info(str(out_file))
+        dur_s = round(info.duration, 2)
+    except Exception:
+        dur_s = 3.0
+
+    sample_url = f"/api/audio/studio/stream?path={urllib.parse.quote(str(out_file.resolve()))}"
+    return {
+        "success": True,
+        "voice": voice,
+        "text": text,
+        "duration_s": dur_s,
+        "sample_rate": 24000,
+        "file_url": sample_url,
+        "file_path": str(out_file.resolve()),
+    }
+
+
 def qwen3_voices() -> dict[str, Path]:
     """Voice name -> reference clip. Qwen3-TTS clones the voice of a reference recording, so the available voices are the files in the reference folder."""
     if not VOICE_REFERENCE_DIR.is_dir():
@@ -137,13 +409,26 @@ def _qwen3_speech(db: Session, progress, is_cancelled, project_id: str, text: st
     if is_cancelled():
         raise StudioAudioError("Speech generation cancelled before it started")
     progress(0.1, f"Speaking with Qwen3-TTS, voice {voice}")
+
+    manifest = get_voice_manifest()
+    ref_text = manifest.get(voice, {}).get("transcript") or CANONICAL_VOICE_INFO.get(voice, {}).get("transcript")
+
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "line.wav"
         env = {**os.environ, "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "PYTHONIOENCODING": "utf-8"}
         proc = None
+        cmd = [
+            str(QWEN3_TTS_PYTHON), str(QWEN3_TTS_RUNNER), "synth",
+            "--text", text,
+            "--output", str(out),
+            "--ref-audio", str(voices[voice]),
+            "--language", language,
+        ]
+        if ref_text:
+            cmd += ["--ref-text", ref_text]
+
         for attempt in range(2):
-            proc = subprocess.run([str(QWEN3_TTS_PYTHON), str(QWEN3_TTS_RUNNER), "synth", "--text", text, "--output", str(out), "--ref-audio", str(voices[voice]),
-                                   "--language", language], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900, env=env)
+            proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900, env=env)
             if proc.returncode == 0 and out.exists():
                 break
             if attempt == 0 and proc.returncode in (-1073741819, 3221225477, 1):

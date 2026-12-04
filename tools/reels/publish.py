@@ -119,6 +119,20 @@ COPY = {
         ig="He never said I love you. He says: did you eat? ❤️ Send this to your dad.",
         ig_hash="#dad #fatherlove #family #emotional #wholesome #relatable #stickman #animation",
         pin="What does your dad say instead of 'I love you'? ❤️"),
+    "r17_mito_powerhouse": dict(
+        yt_title="The Powerhouse of the Cell: Mitochondria Explained in 60 Seconds ⚡",
+        yt_desc=("Why is the mitochondrion called the powerhouse of the cell? In one minute: the outer membrane, the inner membrane and its "
+                 "cristae folds, the proton-storing intermembrane space, the matrix and the Krebs cycle, its very own DNA, and the ATP synthase "
+                 "turbine that mints ATP - the energy currency every cell spends. ⚡🔬\n\n"
+                 "Which part surprised you most? Tell me in the comments, and follow for more tiny machines inside you.\n\n"
+                 "AI-generated visuals and voice. Subscribe for more 60-second science explainers."),
+        yt_hash="#shorts #mitochondria #biology",
+        tags=["mitochondria", "powerhouse of the cell", "mitochondria explained", "cell biology", "atp", "cristae", "mitochondrial dna",
+              "cellular respiration", "biology shorts", "science explained"],
+        common_tags=["shorts", "biology", "science", "education", "cell biology", "mitochondria", "animation", "learn"],
+        ig="The powerhouse of the cell, explained in 60 seconds. ⚡🔬 Outer membrane, cristae, matrix, its own DNA, and the ATP synthase turbine. Which part surprised you?",
+        ig_hash="#mitochondria #biology #cellbiology #science #education #atp #learn #science_reels",
+        pin="Quick quiz: which part of the mitochondrion makes the ATP - the matrix, the cristae, or the outer membrane? 👀"),
 }
 
 

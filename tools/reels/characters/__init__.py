@@ -22,9 +22,9 @@ def load(name: str) -> dict:
 
 
 def reel_fields(name: str) -> dict:
-    """The spec keys a character fixes: chars, style, clip_style."""
+    """The spec keys a character fixes: chars, style, clip_style, who (how a clip prompt names the drawn speaker)."""
     c = load(name)
-    return {"chars": c["chars"], "style": c["style"], "clip_style": c["clip_style"]}
+    return {"chars": c["chars"], "style": c["style"], "clip_style": c["clip_style"], "who": c.get("who", "the character")}
 
 
 def refs(name: str) -> list[Path]:

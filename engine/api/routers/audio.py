@@ -56,6 +56,8 @@ def generate_audio_job(project_id: str, req: GenerateAudioRequest, db: Session =
         project_id,
         "AUDIO_GENERATION",
         operation,
+        requires_gpu=(provider_id == "qwen3_tts"),
+        gpu_vram_mb=3500 if provider_id == "qwen3_tts" else 0,
         job_input=job_input,
     )
     return {"job_id": job_id}

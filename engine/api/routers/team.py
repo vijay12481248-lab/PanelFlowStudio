@@ -27,6 +27,7 @@ from engine.studio_team.backends.base import BrainBackend
 from engine.studio_team.backends.openai_compat import OpenAICompatBackend, ollama_backend
 from engine.studio_team.backends.openai_compat import _KEY_OK
 from engine.studio_team.backends.sdk import GEMINI_SECRET_REF, SdkBackend
+from engine.studio_team.backends.web_bridge import web_bridge_backend
 from engine.studio_team.ledger import Ledger
 from engine.studio_team.router import BrainRouter
 from engine.studio_team.schemas import (
@@ -89,6 +90,7 @@ def build_services(config_dir: Path) -> TeamServices:
         Backend.SDK: SdkBackend(secrets),
         # Off until the owner switches it on (PUT /api/team/settings); the switch is read on every call.
         Backend.AGY: AgyBackend(team_settings),
+        Backend.WEB_BRIDGE: lambda target: web_bridge_backend(),
     }
     brain_router = BrainRouter(profiles, providers, ledger, backends)
     return TeamServices(secrets, providers, profiles, team_settings, ledger, brain_router)

@@ -21,7 +21,7 @@ from engine.original.review import (
 from engine.original.scene_plan import ScenePlan, load_playbook
 from engine.original.scene_prompt import compile_scene_prompt, describe_actor, plan_requirements
 
-SPATIAL_KINDS = {"pose", "placement", "camera"}
+SPATIAL_KINDS = {"pose", "placement", "camera", "blocking", "impact"}
 SIDE_ORDER = {"left": 0, "center": 1, "right": 2}
 SEEN_ANGLE = {"eye_level": "level", "low": "looks_up", "high": "looks_down", "dutch": "tilted"}
 
@@ -29,6 +29,7 @@ SEEN_ANGLE = {"eye_level": "level", "low": "looks_up", "high": "looks_down", "du
 class _Blind(BaseModel):
     camera: Literal["looks_up", "level", "looks_down", "tilted"]
     figures: list[str]  # one action word per person, left to right
+    facing: Literal["each_other", "viewer", "mixed", "away"] | None = None  # which way the bodies are turned; None = the model did not answer
 
 
 def _same_state(seen: str, wanted: str, groups: list[list[str]]) -> bool:
@@ -42,7 +43,10 @@ async def _blind_read(provider, image: Path | bytes, states: list[str]) -> _Blin
               "1. camera: is the camera looking UP at the subjects from below (looks_up), level with them (level), looking DOWN on them from above "
               "(looks_down), or tilted sideways (tilted)?\n"
               f"2. figures: list every person from the LEFT of the picture to the RIGHT. For each, give the one word from {states} that best "
-              "describes what that person's body is doing.")
+              "describes what that person's body is doing.\n"
+              "3. facing: with more than one person, are their bodies turned toward each other (each_other), is each of them squared to the camera "
+              "(viewer), is one turned and one squared (mixed), or are they seen from behind (away)? With one person or none, answer viewer if the "
+              "person faces the camera, away if from behind, mixed otherwise.")
     try:
         raw = await provider.analyze_vision(image, prompt, format_schema=_Blind.model_json_schema(), max_tokens=200, temperature=0.0)
         return _Blind(**raw) if isinstance(raw, dict) else _Blind.model_validate_json(raw)
@@ -113,6 +117,13 @@ async def check_scene(provider, image: Path | bytes, plan: ScenePlan, *, full: b
                 grounded[k] = g.model_copy(update={"status": "incorrect", "evidence": f"a blind read saw '{seen}': {g.evidence}"[:200]})
             else:
                 witnessed[k] = g.status == "correct"
+        elif c.kind == "blocking" and blind and blind.facing:
+            if blind.facing != "each_other":
+                grounded[k] = g.model_copy(update={"status": "incorrect", "evidence": f"a blind read saw the figures facing {blind.facing}: {g.evidence}"[:200]})
+            else:
+                witnessed[k] = g.status == "correct"
+        # impact (a hit reaction from out of frame) is deliberately NOT gated here: the 9B model reads "knocked back" and "throwing" as the
+        # same word (measured on the replay insert, see scene_prompt.IMPACT_TEXT). The claim stays critical=False and is reported only.
         elif c.kind == "placement":
             side_ok = _side_witness(c.text, _valid_box(g.bbox_1000))
             if side_ok is False:
@@ -123,7 +134,7 @@ async def check_scene(provider, image: Path | bytes, plan: ScenePlan, *, full: b
     review = combine(claims, [_QA(n=n + 1, answer=STATUS_TO_ANSWER[g.status], evidence=g.evidence) for n, g in enumerate(grounded)], witnessed)
     _annotate(review, claims, grounded)
     # camera and action states rest on the agreeable yes/no witness alone when the blind read is missing or unusable: flagged, never a plain accept
-    lacking = [c.text for k, c in enumerate(claims) if (c.kind == "camera" or c.text in state_claim) and not witnessed[k] and grounded[k].status == "correct"]
+    lacking = [c.text for k, c in enumerate(claims) if (c.kind in ("camera", "blocking") or c.text in state_claim) and not witnessed[k] and grounded[k].status == "correct"]
     if lacking and review.decision == "accept":
         review.decision = "accept_low"
         review.reasons.append("no second witness for: " + "; ".join(lacking))

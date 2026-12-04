@@ -192,7 +192,10 @@ async def propose(provider, brief: str, scene_type: str | None = None) -> Propos
         f"Brief: \"{brief}\"\nScene type: {scene_type}.\nPlan this single picture. Only include people the brief mentions or clearly implies "
         f"(a picture of a place alone has no actors). Fill: actors (id = one short lowercase word such as hero or guard, description = comma-separated visual tags such as hair, clothes, build, "
         f"species = human unless it is a creature, gender male|female|neutral, age_group child|teen|adult|elder, side left|center|right, "
-        f"depth, action_state, expression), contacts only between the actors (source, target, body_part, direction as seen on screen), camera (angle eye_level|low|high|dutch, "
+        f"depth, action_state, expression, facing (where the BODY is turned: other_actor to face the other person across the frame, camera, "
+        f"away_from_camera, screen_left, screen_right), eyeline (other_actor, camera, down, up, away), impact_from (only when a blow lands from "
+        f"someone OUTSIDE the picture: left or right, the edge it comes in from; leave it out when the other actor strikes this one)), "
+        f"contacts only between the actors (source, target, body_part, direction as seen on screen), camera (angle eye_level|low|high|dutch, "
         f"distance close|medium|wide), light (direction front|back|left|right|top|below), depth layers, mood, setting. Leave camera or light fields out when "
         f"the brief does not say them.\nAllowed action_state values: {playbook.action_states}.\nStaging rules:\n- " + "\n- ".join(playbook.staging_rules))
 

@@ -335,3 +335,78 @@ def test_stationary_zero_blur_preserves_sharp_color_boundaries():
     assert cleaned_full[30, 52, 2] > 180, "Boundary blurred to the right"
 
 
+def _create_translucent_watermark_video(path: Path, num_frames: int = 36, width: int = 160, height: int = 120) -> None:
+    """Synthesizes a video with changing scenes, a floor line in early frames, and a semi-transparent white watermark."""
+    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+    out = cv2.VideoWriter(str(path), fourcc, 24.0, (width, height))
+    for i in range(num_frames):
+        frame = np.zeros((height, width, 3), dtype=np.uint8)
+        # Background intensity varies across frames from dark (30) to bright (220)
+        bg_val = int(30 + (i / max(1, num_frames - 1)) * 190)
+        frame[:, :] = [bg_val, bg_val, bg_val]
+        # Sharp white horizontal floor line in the first third of the video (like a scene cut)
+        if i < num_frames // 3:
+            frame[78:82, :] = [255, 255, 255]
+        # Semi-transparent white watermark (alpha = 0.30) at (105..135, 85..110)
+        wm_region = frame[85:110, 105:135].astype(np.float32)
+        frame[85:110, 105:135] = np.clip(0.70 * wm_region + 0.30 * 255.0, 0, 255).astype(np.uint8)
+        out.write(frame)
+    out.release()
+
+
+def test_detect_and_auto_remove_translucent_watermark_preserves_clean_box_details():
+    """Verify AUTO mode detects semi-transparent watermarks and preserves adjacent sharp lines."""
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        video_path = Path(tmp_dir) / "translucent.mp4"
+        out_path = Path(tmp_dir) / "translucent_cleaned.mp4"
+        _create_translucent_watermark_video(video_path, num_frames=36)
+
+        # 1. Detector must find the semi-transparent watermark
+        cands = detect_static_watermarks(video_path, num_samples=30, max_candidates=3)
+        assert len(cands) > 0, "Failed to detect semi-transparent watermark"
+
+        # 2. User draws a wider box that also includes the white horizontal floor line at y=78..82
+        wide_box = WatermarkBoundingBox(x=95, y=72, width=50, height=45)
+        preview = preview_watermark_removal(
+            WatermarkRemovalParams(video_path=str(video_path), box=wide_box, mode=WatermarkMode.AUTO),
+            time_sec=0.1,
+        )
+        assert preview.mode_used == WatermarkMode.INVERSE_ALPHA
+
+        # 3. Full export with INVERSE_ALPHA and alpha_estimate=None (UI default)
+        res = remove_video_watermark(
+            WatermarkRemovalParams(
+                video_path=str(video_path),
+                output_path=str(out_path),
+                box=wide_box,
+                mode=WatermarkMode.AUTO,
+                use_gpu=False,
+            )
+        )
+        cap = cv2.VideoCapture(str(res))
+        ret, f0 = cap.read()
+        cap.release()
+        assert ret
+        # Clean white floor line inside box (y=80, x=120) must remain bright white (>230)
+        assert int(np.mean(f0[80, 120])) > 230
+        # Watermark center (y=97, x=120) should be recovered close to dark background (~30), not left bright (~97)
+        assert int(np.mean(f0[97, 120])) < 55
+
+
+def test_exemplar_inpaint_continues_sharp_lines_without_blur():
+    """Verify exemplar_inpaint extends sharp edges cleanly instead of blurring."""
+    img = np.full((80, 80, 3), 40, dtype=np.uint8)
+    img[36:44, :] = [240, 240, 240]  # Sharp horizontal white line
+    mask = np.zeros((80, 80), dtype=np.uint8)
+    mask[32:48, 32:48] = 255  # Hole crossing the white line
+
+    inpainter = FlowInpainter(WatermarkBoundingBox(x=32, y=32, width=16, height=16))
+    cleaned = inpainter.exemplar_inpaint(img, mask, patch_size=7)
+
+    # White line continues sharply across the center (y=40, x=40) while dark areas stay dark
+    assert int(np.mean(cleaned[40, 40])) > 200
+    assert int(np.mean(cleaned[33, 40])) < 65
+    assert int(np.mean(cleaned[46, 40])) < 65
+
+
+

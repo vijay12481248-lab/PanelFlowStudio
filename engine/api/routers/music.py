@@ -79,13 +79,13 @@ def get_music_service_health():
 def get_sfx_capability_report():
     """
     Reports honest local SFX capabilities.
-    Explicitly clarifies whether local AI SFX generation is available or
-    if curated library audio is used.
+    Explicitly clarifies procedural Foley/Ambient/Game-SFX synthesis vs. neural SFX diffusion.
     """
     return SFXCapabilityReport(
         local_ai_sfx_model_available=False,
-        detected_models=["Chatterbox Turbo (TTS)", "ACE-Step 1.5 (Music/Ambience)"],
+        detected_models=["Qwen3-TTS 1.7B (Voice)", "ACE-Step 1.5 (Music/Stems)"],
         curated_sfx_library_available=True,
+        procedural_sfx_engines=["panelflow-foley-v2", "panelflow-ambient-v2", "panelflow-synth-v2"],
         available_categories=[
             "movement",
             "impact",
@@ -94,11 +94,12 @@ def get_sfx_capability_report():
             "environmental",
             "character",
             "transitions",
+            "ui",
         ],
         notes=(
-            "No dedicated local neural sound-effects generator (such as AudioLDM or AudioGen) "
-            "is installed in C:\\Tools. To uphold Chapter 9 audio fidelity and avoid arbitrary sample "
-            "clipping from music, PanelFlow uses its high-fidelity curated SFX library with precise timeline placement."
+            "No dedicated local neural SFX diffusion model is installed. "
+            "PanelFlow provides physically-modeled procedural Foley (7 footstep surfaces, jump, land, slash, parry, impacts, explosions), "
+            "seamless Ambient beds (wind, cavern_water, forge_ambience, astral_wind, rain, fire), FFmpeg DSP editing, and Openverse CC0 search."
         ),
     ).model_dump()
 
@@ -209,9 +210,9 @@ async def generate_music_for_cue(
         take_index = len(target_cue.takes) + 1 if target_cue else 1
 
         loop = asyncio.get_running_loop()
-        take_record = await loop.run_in_executor(
+        take_records = await loop.run_in_executor(
             None,
-            lambda: local_music_provider.generate_music_take(
+            lambda: local_music_provider.generate_music_candidates(
                 project_id=project_id,
                 cue_id=cue_id,
                 workspace_music_dir=music_dir,
@@ -225,20 +226,38 @@ async def generate_music_for_cue(
                 inference_steps=req.inference_steps,
                 guidance_scale=req.guidance_scale,
                 model=req.model,
-                take_index=take_index,
+                take_index_start=take_index,
+                thinking=req.thinking,
+                task_type=req.task_type,
+                reference_audio_path=req.reference_audio_path,
+                src_audio_path=req.src_audio_path,
+                audio_cover_strength=req.audio_cover_strength,
+                repainting_start=req.repainting_start,
+                repainting_end=req.repainting_end,
+                repaint_mode=req.repaint_mode,
+                repaint_strength=req.repaint_strength,
+                lm_negative_prompt=req.lm_negative_prompt,
+                batch_size=req.batch_size,
+                use_adg=req.use_adg,
+                infer_method=req.infer_method,
+                shift=req.shift,
+                trim_silence=req.trim_silence,
+                seamless_loop=req.seamless_loop,
+                loop_crossfade_sec=req.loop_crossfade_sec,
             ),
         )
 
-        # Attach take to cue in plan
-        story_aware_music_director.attach_take_to_cue(
-            workspace_path=workspace,
-            plan=plan,
-            cue_id=cue_id,
-            take=take_record,
-            set_as_selected=True,
-        )
+        # Attach all candidate takes to cue in plan (select first candidate)
+        for idx, tr in enumerate(take_records):
+            story_aware_music_director.attach_take_to_cue(
+                workspace_path=workspace,
+                plan=plan,
+                cue_id=cue_id,
+                take=tr,
+                set_as_selected=(idx == 0),
+            )
 
-        return take_record.model_dump()
+        return take_records[0].model_dump()
 
     except Exception as e:
         logger.exception("Music generation failed")
@@ -393,6 +412,86 @@ def stream_music_asset(
 
     media_type = "audio/wav" if p.suffix.lower() == ".wav" else "audio/mpeg"
     return FileResponse(path=str(p), media_type=media_type, filename=p.name)
+
+
+class LoopTakeRequest(BaseModel):
+    cue_id: str
+    crossfade_sec: float = Field(default=1.5, ge=0.1, le=8.0)
+    trim_silence: bool = True
+
+
+@router.get("/projects/{project_id}/music/takes/{take_id}/qa")
+def get_take_qa(project_id: str, take_id: str, db: Session = Depends(get_db)):
+    """Run objective acoustic & loop-readiness analysis on a generated music take."""
+    from engine.audio.studio.loop import analyze_audio_quality
+    proj = db.query(ProjectRecord).filter(ProjectRecord.id == project_id).first()
+    if not proj:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
+    music_dir = Path(proj.workspace_path) / "audio" / "music"
+    for sidecar in music_dir.glob("*.music.json"):
+        try:
+            td = json.loads(sidecar.read_text(encoding="utf-8"))
+            if td.get("take_id") == take_id:
+                wav_p = Path(td["audio_file_path"])
+                if not wav_p.is_file():
+                    raise HTTPException(status_code=404, detail="Take audio file missing")
+                return analyze_audio_quality(wav_p)
+        except HTTPException:
+            raise
+        except Exception:
+            pass
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Music take '{take_id}' not found")
+
+
+@router.post("/projects/{project_id}/music/takes/{take_id}/loop")
+def make_take_seamless_loop(
+    project_id: str,
+    take_id: str,
+    req: LoopTakeRequest,
+    db: Session = Depends(get_db),
+):
+    """Create a silence-trimmed, beat- & zero-crossing-aligned seamless loop take."""
+    from engine.audio.studio.loop import analyze_audio_quality, create_seamless_loop
+    import hashlib
+    import soundfile as sf
+    proj = db.query(ProjectRecord).filter(ProjectRecord.id == project_id).first()
+    if not proj:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
+    workspace = Path(proj.workspace_path)
+    music_dir = workspace / "audio" / "music"
+    plan = story_aware_music_director.get_or_create_plan(db, project_id)
+    target_cue = next((c for c in plan.cues if c.cue_id == req.cue_id), None)
+    take = next((t for t in target_cue.takes if t.take_id == take_id), None) if target_cue else None
+    if not take:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Music take '{take_id}' not found")
+    src_p = Path(take.audio_file_path)
+    if not src_p.is_file():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Source audio file missing")
+    loop_name = f"{src_p.stem}_loop.wav"
+    loop_p = music_dir / loop_name
+    create_seamless_loop(src_p, loop_p, crossfade_sec=req.crossfade_sec, bpm=float(take.bpm) if take.bpm else None, trim_silence=req.trim_silence)
+    qa = analyze_audio_quality(loop_p)
+    data_np, sr = sf.read(str(loop_p), dtype="float32", always_2d=True)
+    peaks = local_music_provider._compute_waveform_peaks(data_np, points=100)
+    raw = loop_p.read_bytes()
+    new_take = take.model_copy(update={
+        "take_id": f"{take.take_id}_loop",
+        "take_index": (len(target_cue.takes) + 1) if target_cue else take.take_index + 1,
+        "audio_file_path": str(loop_p.resolve()),
+        "audio_file_uri": f"/api/projects/{project_id}/music/assets/{loop_name}",
+        "duration_sec": qa["duration_s"],
+        "file_size_bytes": len(raw),
+        "checksum_sha256": hashlib.sha256(raw).hexdigest(),
+        "is_loopable": True,
+        "measured_peak_dbfs": qa["peak_dbfs"],
+        "measured_rms_dbfs": qa["rms_dbfs"],
+        "qa_metrics": qa,
+        "waveform_peaks": peaks,
+        "created_at": time.time(),
+    })
+    (music_dir / f"{loop_name}.music.json").write_text(new_take.model_dump_json(indent=2), encoding="utf-8")
+    story_aware_music_director.attach_take_to_cue(workspace, plan, req.cue_id, new_take, set_as_selected=True)
+    return new_take.model_dump()
 
 
 # Studio music and speech jobs (queued through the job manager); kept in their own module.

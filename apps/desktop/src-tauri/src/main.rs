@@ -520,8 +520,91 @@ fn get_engine_token_cmd(mgr: State<EngineManager>) -> String {
     mgr.token.as_str().to_owned()
 }
 
+mod waveform;
+use waveform::{extract_audio_waveform, WaveformData};
+
+pub mod export;
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use tauri::Emitter;
+
+#[derive(Clone, Default)]
+struct RenderJobManager {
+    jobs: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+}
+
+#[tauri::command]
+fn start_render_job_cmd(
+    app: tauri::AppHandle,
+    job_mgr: State<RenderJobManager>,
+    params: export::pipeline::ExportJobParams,
+) -> Result<String, String> {
+    let job_id = format!("render_{}", rand::random::<u32>());
+    let cancel_flag = Arc::new(AtomicBool::new(false));
+
+    {
+        let mut jobs = job_mgr.jobs.lock().map_err(|e| e.to_string())?;
+        jobs.insert(job_id.clone(), cancel_flag.clone());
+    }
+
+    let job_id_clone = job_id.clone();
+    let jobs_map = job_mgr.jobs.clone();
+    let app_handle = app.clone();
+
+    std::thread::spawn(move || {
+        let app_progress = app_handle.clone();
+        let project_id = params.project_id.clone();
+
+        let res = export::pipeline::render_video_export(params, cancel_flag, move |progress| {
+            let _ = app_progress.emit("render://progress", progress);
+        });
+
+        if let Err(err) = res {
+            eprintln!("[PanelFlow Render] Export failed: {err}");
+            let _ = app_handle.emit(
+                "render://progress",
+                export::pipeline::RenderProgressPayload {
+                    project_id,
+                    progress: 0.0,
+                    current_frame: 0,
+                    total_frames: 0,
+                    status: "failed".to_string(),
+                    error: Some(err),
+                },
+            );
+        }
+
+        if let Ok(mut map) = jobs_map.lock() {
+            map.remove(&job_id_clone);
+        }
+    });
+
+    Ok(job_id)
+}
+
+#[tauri::command]
+fn cancel_render_job_cmd(
+    job_mgr: State<RenderJobManager>,
+    job_id: String,
+) -> Result<bool, String> {
+    let jobs = job_mgr.jobs.lock().map_err(|e| e.to_string())?;
+    if let Some(flag) = jobs.get(&job_id) {
+        flag.store(true, Ordering::Relaxed);
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
+#[tauri::command]
+fn extract_audio_waveform_cmd(path: String, bins: u32) -> Result<WaveformData, String> {
+    extract_audio_waveform(&path, bins)
+}
+
 fn main() {
     let engine_mgr = EngineManager::default();
+    let render_mgr = RenderJobManager::default();
 
     // Auto-start Python engine on application launch if not already running
     if !engine_mgr.is_port_active() {
@@ -532,12 +615,16 @@ fn main() {
 
     let app = tauri::Builder::default()
         .manage(engine_mgr.clone())
+        .manage(render_mgr)
         .invoke_handler(tauri::generate_handler![
             start_engine_cmd,
             stop_engine_cmd,
             restart_engine_cmd,
             get_engine_status_cmd,
-            get_engine_token_cmd
+            get_engine_token_cmd,
+            extract_audio_waveform_cmd,
+            start_render_job_cmd,
+            cancel_render_job_cmd
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

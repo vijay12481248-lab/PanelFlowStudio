@@ -1,6 +1,6 @@
 r"""Run one spec that is not in specs.REELS (generalised run_fever.py). Output goes to output/reels/<slug>/.
 
-  .venv\Scripts\python.exe -u tools/reels/run_short.py <module> tts|music|art|clips|assemble|sound|thumbart|thumbcompose|publish|stage|status
+  .venv\Scripts\python.exe -u tools/reels/run_short.py <module> tts|music|art|syncvoices|clips|assemble|sound|lipcheck|thumbart|thumbcompose|publish|stage|status
 
 <module> is a spec module that defines SPEC (or, for spec_gta6_fever_v2, FEVER_V2/THUMB_V2/FINAL_THUMB_V2/COPY_V2/THUMB_LOOK_V2: the module may name them
 through a REGISTER dict {spec, thumb, final_thumb, copy, thumb_look}). GPU stages first wait until no other job uses the GPU (REEL_GATE=0 turns that off);
@@ -96,7 +96,21 @@ def main():
     slug = spec["slug"]
     if cmd in ("tts", "music", "art", "clips", "thumbart"):
         wait_gpu()
-    if cmd in make_reel.STAGES:
+    if cmd == "clips" and spec.get("lipsync"):          # speaking shots from their voice, the rest closed-mouth (tools/reels/lipsync.py)
+        import lipsync
+        lipsync.stage_clips(spec)
+    elif cmd == "syncvoices":
+        import lipsync
+        lipsync.sync_voices(spec)
+    elif cmd == "lipcheck":
+        import lip_check
+        d = make_reel.rdir(spec)
+        rows = lip_check.check_reel(spec, d)
+        (d / "lip_report.json").write_text(json.dumps(rows, indent=1), encoding="utf-8")
+        print(json.dumps(rows, indent=1))
+        print(lip_check.strip(spec, d, d / "lip_strip.jpg"))
+        sys.exit(0 if all(r["ok"] for r in rows) else 1)
+    elif cmd in make_reel.STAGES:
         make_reel.STAGES[cmd]([spec])
     elif cmd == "thumbart":
         thumbs.stage_art([slug])

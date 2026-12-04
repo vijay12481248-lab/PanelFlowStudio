@@ -19,7 +19,7 @@ class FakeVision:
     def __init__(self, status=lambda text: "correct", box=None, count=2, error: Exception | None = None,
                  blind: dict | None = None, blind_error: bool = False):
         self.status, self.count, self.error, self.calls = status, count, error, []
-        self.blind = blind if blind is not None else {"camera": "looks_up", "figures": ["striking", "blocking"]}  # what the fight_plan fixture asks for
+        self.blind = blind if blind is not None else {"camera": "looks_up", "figures": ["striking", "blocking"], "facing": "each_other"}  # what the fight_plan fixture asks for
         self.blind_error = blind_error
         self.box = box or (lambda text: [100, 200, 400, 800] if "left of the picture" in text else [600, 200, 900, 800] if "right of the picture" in text else [])
 
@@ -202,3 +202,29 @@ def test_emotion_words_from_another_family_fail(tmp_path):
     blind = {"camera": "level", "figures": ["joyful"]}
     bad = [i for i in run(check_scene(FakeVision(blind=blind, count=1), picture(tmp_path), emotion_plan("grieving"))).items if not i.passed]
     assert len(bad) == 1 and "joyful" in bad[0].evidence
+
+
+def reaction_plan(side="left") -> ScenePlan:
+    """One fighter taking a blow from someone outside the picture: the replay insert that came back as a punch at the viewer."""
+    from engine.original.scene_plan import ActorPlan, CameraPlan, LightPlan, ScenePlan
+    from scene_fixtures import VILLAIN
+    return ScenePlan(scene_type="fight", brief="a close-up of the villain taking a punch", mood="shock",
+                     actors=[ActorPlan(id="villain", description=VILLAIN, gender="male", side="center", action_state="struck",
+                                       facing="screen_right", eyeline="away", impact_from=side)],
+                     camera=CameraPlan(angle="eye_level", distance="close"), light=LightPlan(direction="left"))
+
+
+def test_a_blow_from_the_named_edge_passes(tmp_path):
+    blind = {"camera": "level", "figures": ["struck"], "facing": "mixed"}
+    review = run(check_scene(FakeVision(blind=blind, count=1), picture(tmp_path), reaction_plan("left")))
+    impact_items = [i for i in review.items if "thrown away from the left edge" in i.item]
+    assert impact_items and impact_items[0].critical
+
+
+def test_a_figure_punching_at_the_viewer_is_not_failed_by_the_checker(tmp_path):
+    """The 9B model reads 'knocked back' and 'throwing' as the same word (measured on the replay insert), so the impact claim is
+    never gated by the blind witness: it is checked by the agreeable grounded witness and reported, and the prompt clause carries the fix."""
+    blind = {"camera": "level", "figures": ["striking"], "facing": "viewer"}
+    review = run(check_scene(FakeVision(blind=blind, count=1), picture(tmp_path), reaction_plan("left")))
+    impact_items = [i for i in review.items if "thrown away from the left edge" in i.item]
+    assert impact_items and impact_items[0].critical

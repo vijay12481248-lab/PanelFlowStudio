@@ -1,10 +1,8 @@
-"""Physically-modeled parametric Foley synthesizer: footsteps, cloth rustle, blade resonance, heavy impacts, and explosions (100% deterministic, zero VRAM, CC0)."""
+"""Physically-modeled parametric Foley synthesizer: footsteps (7 surfaces), cloth, blade/parry, slash, jump, land, impacts, and explosions (100% deterministic, zero VRAM, CC0)."""
 from __future__ import annotations
 
-import re
 import uuid
 from pathlib import Path
-from typing import Literal
 
 import numpy as np
 import soundfile as sf
@@ -14,7 +12,7 @@ from engine.audio.studio.plan import Candidate, Cue, Provenance, SoundPlan
 from engine.audio.studio.sources.base import Availability
 
 SR = 48000
-_MODEL = "panelflow-foley-v1"
+_MODEL = "panelflow-foley-v2"
 
 FOLEY_KINDS = {
     "footstep",
@@ -23,21 +21,44 @@ FOLEY_KINDS = {
     "sword_ring",
     "heavy_impact",
     "explosion",
+    "jump",
+    "land",
+    "slash",
+    "parry",
 }
 
 _DEFAULT_DUR = {
-    "footstep": 0.35,
-    "cloth_rustle": 0.50,
-    "blade_clash": 1.80,
-    "sword_ring": 2.20,
-    "heavy_impact": 1.60,
-    "explosion": 3.00,
+    "footstep": 0.22,
+    "cloth_rustle": 0.45,
+    "blade_clash": 0.65,
+    "sword_ring": 1.10,
+    "heavy_impact": 0.85,
+    "explosion": 1.80,
+    "jump": 0.24,
+    "land": 0.22,
+    "slash": 0.26,
+    "parry": 0.55,
 }
 
 
-def _norm(x: np.ndarray, peak: float = 0.90) -> np.ndarray:
-    m = float(np.max(np.abs(x))) or 1.0
-    return (x / m * peak).astype(np.float32)
+def _apply_edge_fades(x: np.ndarray, sr: int = SR, attack_ms: float = 2.0, release_ms: float = 12.0) -> np.ndarray:
+    y = np.asarray(x, dtype=np.float32).copy()
+    n = len(y)
+    a_n = min(max(2, int(sr * attack_ms / 1000.0)), n // 4)
+    r_n = min(max(4, int(sr * release_ms / 1000.0)), n // 3)
+    if a_n > 1:
+        y[:a_n] *= np.linspace(0.0, 1.0, a_n, dtype=np.float32)
+    if r_n > 1:
+        y[-r_n:] *= np.linspace(1.0, 0.0, r_n, dtype=np.float32)
+    return y
+
+
+def _norm(x: np.ndarray, peak: float = 0.85) -> np.ndarray:
+    y = _apply_edge_fades(x)
+    y = y - float(np.mean(y))
+    y = _apply_edge_fades(y, attack_ms=1.5, release_ms=10.0)
+    m = float(np.max(np.abs(y))) or 1.0
+    return (y / m * peak).astype(np.float32)
 
 
 def _bandpass(data: np.ndarray, low_hz: float, high_hz: float, sr: int = SR, order: int = 2) -> np.ndarray:
@@ -57,158 +78,168 @@ def _lowpass(data: np.ndarray, cutoff_hz: float, sr: int = SR, order: int = 2) -
     return sosfilt(sos, data)
 
 
-def render_footstep(surface: str, duration: float, seed: int, sr: int = SR) -> np.ndarray:
-    """Physically modeled footfall transient + surface texture response."""
-    n = max(int(duration * sr), 1)
+def render_footstep(surface: str, duration: float, seed: int, sr: int = SR, intensity: float = 0.7) -> np.ndarray:
+    """Physically modeled footfall transient + surface acoustic texture across 7 materials."""
+    n = max(int(duration * sr), 64)
     t = np.arange(n) / sr
     rng = np.random.default_rng(seed)
-
-    # Heel thump (pitch envelope dropping 140 Hz -> 50 Hz)
-    thump_freq = 110.0 + 30.0 * (rng.random() - 0.5)
-    thump = np.sin(2 * np.pi * (thump_freq * np.exp(-t * 45)) * t) * np.exp(-t * 28)
-
-    # Surface acoustic noise
+    pitch_v = 1.0 + 0.09 * (rng.random() - 0.5)
+    thump_freq = (105.0 + 20.0 * intensity) * pitch_v
+    thump = np.sin(2 * np.pi * np.cumsum(42.0 + thump_freq * np.exp(-t * 52)) / sr) * np.exp(-t * 32)
     raw_noise = rng.standard_normal(n)
-    if "wood" in surface:
-        # Wood floor cavity resonance
-        texture = _bandpass(raw_noise, 300, 1200, sr) * np.exp(-t * 35)
-        out = 0.7 * thump + 0.5 * texture
-    elif "dirt" in surface or "gravel" in surface:
-        # Granular crunch
-        crunch = _bandpass(raw_noise, 800, 3200, sr) * np.exp(-t * 22)
-        out = 0.5 * thump + 0.8 * crunch
-    elif "water" in surface:
-        # Splash transient
-        spray = _bandpass(raw_noise, 1500, 6000, sr) * np.exp(-t * 18)
-        bubble = np.sin(2 * np.pi * (800 * np.exp(-t * 30)) * t) * np.exp(-t * 20)
-        out = 0.3 * thump + 0.5 * bubble + 0.7 * spray
-    else:
-        # Default concrete / hard sole
-        click = _bandpass(raw_noise, 1800, 4500, sr) * np.exp(-t * 80)
-        out = 0.8 * thump + 0.6 * click
 
-    return _norm(out)
+    if "wood" in surface:
+        cavity = np.sin(2 * np.pi * 195.0 * pitch_v * t) * np.exp(-t * 28) * 0.35
+        texture = _bandpass(raw_noise, 280, 1400, sr) * np.exp(-t * 34)
+        out = 0.65 * thump + cavity + 0.55 * texture
+    elif "dirt" in surface or "gravel" in surface or "grass" in surface:
+        crunch = _bandpass(raw_noise, 900, 3800, sr) * np.exp(-t * 24) * (1.0 + 0.4 * np.sin(2 * np.pi * 55 * t))
+        out = 0.45 * thump + 0.80 * crunch
+    elif "water" in surface or "wet" in surface:
+        spray = _bandpass(raw_noise, 1400, 5800, sr) * np.exp(-t * 17)
+        bubble = np.sin(2 * np.pi * np.cumsum(480.0 + 420.0 * np.exp(-t * 24)) / sr) * np.exp(-t * 20)
+        out = 0.35 * thump + 0.45 * bubble + 0.70 * spray
+    elif "metal" in surface or "iron" in surface or "foundry" in surface:
+        clang = sum(a * np.sin(2 * np.pi * 420.0 * pitch_v * r * t) * np.exp(-t * d)
+                    for r, a, d in ((1.0, 0.5, 16.0), (1.73, 0.32, 22.0), (2.81, 0.18, 30.0)))
+        tap = _bandpass(raw_noise, 1800, 5200, sr) * np.exp(-t * 70)
+        out = 0.55 * thump + 0.55 * clang + 0.45 * tap
+    elif "crystal" in surface or "glass" in surface or "astral" in surface:
+        chime = sum(a * np.sin(2 * np.pi * 1650.0 * pitch_v * r * t) * np.exp(-t * d)
+                    for r, a, d in ((1.0, 0.35, 18.0), (2.14, 0.22, 24.0)))
+        tap = _bandpass(raw_noise, 2200, 6200, sr) * np.exp(-t * 85)
+        out = 0.50 * thump + 0.55 * tap + 0.40 * chime
+    else:  # stone / concrete
+        click = _bandpass(raw_noise, 1400, 4200, sr) * np.exp(-t * 72)
+        grit = _bandpass(raw_noise, 400, 1200, sr) * np.exp(-t * 42)
+        out = 0.75 * thump + 0.55 * click + 0.30 * grit
+
+    return _norm(out, peak=0.55 + 0.25 * intensity)
 
 
 def render_cloth_rustle(duration: float, seed: int, sr: int = SR) -> np.ndarray:
-    """Cloth / fabric handling rustle modeled with filtered noise envelope."""
-    n = max(int(duration * sr), 1)
+    n = max(int(duration * sr), 64)
     t = np.arange(n) / sr
     rng = np.random.default_rng(seed)
-
-    raw_noise = rng.standard_normal(n)
-    # Bandpass filtered between 600 Hz and 3500 Hz
-    filtered = _bandpass(raw_noise, 600, 3500, sr)
-    # Dynamic envelope with natural swell (attack ~20%, decay ~80%)
+    filtered = _bandpass(rng.standard_normal(n), 600, 3400, sr)
     env = np.where(t / duration < 0.25, (t / (duration * 0.25)) ** 1.5, ((1.0 - t / duration) / 0.75) ** 1.8)
-    # Add subtle secondary micro-swells
-    subtle_jitter = 1.0 + 0.2 * np.sin(2 * np.pi * 14 * t)
-    out = filtered * env * subtle_jitter
-    return _norm(out)
+    out = filtered * env * (1.0 + 0.2 * np.sin(2 * np.pi * 14 * t))
+    return _norm(out, peak=0.80)
 
 
 def render_blade_resonance(is_clash: bool, duration: float, seed: int, sr: int = SR) -> np.ndarray:
-    """Metallic sword clash and inharmonic resonant ringing."""
-    n = max(int(duration * sr), 1)
+    n = max(int(duration * sr), 64)
     t = np.arange(n) / sr
     rng = np.random.default_rng(seed)
-
-    # Inharmonic metallic partials: fundamental ~2200 Hz, partials at non-integer ratios
-    base_f = 2150.0 + 80.0 * (rng.random() - 0.5)
-    partials = [
-        (1.00, 1.0, 3.2),    # fundamental
-        (1.58, 0.65, 4.0),   # second mode
-        (2.32, 0.40, 5.5),   # third mode
-        (3.41, 0.25, 7.5),   # high shimmer
-        (4.18, 0.15, 9.0),   # ringing edge
-    ]
-
-    ring = np.zeros(n)
-    for freq_mult, amp, decay in partials:
-        freq = base_f * freq_mult
-        ring += amp * np.sin(2 * np.pi * freq * t) * np.exp(-t * decay)
-
+    base_f = 1950.0 + 120.0 * (rng.random() - 0.5)
+    partials = [(1.00, 1.0, 4.2), (1.58, 0.62, 5.4), (2.32, 0.38, 7.0), (3.41, 0.22, 9.5)]
+    ring = sum(amp * np.sin(2 * np.pi * base_f * mult * t) * np.exp(-t * dec) for mult, amp, dec in partials)
     if is_clash:
-        # Sharp wideband impact transient at onset
-        noise = rng.standard_normal(n)
-        clack = _bandpass(noise, 1500, 8000, sr) * np.exp(-t * 120)
-        thud = np.sin(2 * np.pi * 180 * np.exp(-t * 60) * t) * np.exp(-t * 40)
-        out = 0.7 * clack + 0.4 * thud + 0.8 * ring
+        clack = _bandpass(rng.standard_normal(n), 1500, 7500, sr) * np.exp(-t * 95)
+        thud = np.sin(2 * np.pi * np.cumsum(70.0 + 140.0 * np.exp(-t * 50)) / sr) * np.exp(-t * 36)
+        out = 0.7 * clack + 0.45 * thud + 0.75 * ring
     else:
-        # Pure unsheathe / shimmer ring
         out = ring
+    return _norm(out, peak=0.86)
 
-    return _norm(out)
+
+def render_slash(duration: float, seed: int, sr: int = SR, intensity: float = 0.8) -> np.ndarray:
+    """Crisp bladed air-cleave + subtle steel edge shimmer."""
+    n = max(int(duration * sr), 64)
+    t = np.arange(n) / sr
+    rng = np.random.default_rng(seed)
+    env = np.sin(np.pi * np.clip(t / max(duration * 0.65, 0.05), 0.0, 1.0)) ** 1.6 * np.exp(-t * 9.0)
+    air = _bandpass(rng.standard_normal(n), 700, 4800, sr) * env
+    body = _bandpass(rng.standard_normal(n), 220, 780, sr) * np.exp(-t * 16.0)
+    shimmer = np.sin(2 * np.pi * (2400.0 + 500.0 * intensity) * t) * np.exp(-t * 22.0) * 0.22
+    return _norm(0.75 * air + 0.45 * body + shimmer, peak=0.82)
+
+
+def render_jump(duration: float, seed: int, sr: int = SR) -> np.ndarray:
+    """Organic cloth-whoosh + upward breath impulse (not a cheesy 8-bit sine sweep)."""
+    n = max(int(duration * sr), 64)
+    t = np.arange(n) / sr
+    rng = np.random.default_rng(seed)
+    air = _bandpass(rng.standard_normal(n), 450, 2600, sr) * np.exp(-t * 16.0)
+    thump = np.sin(2 * np.pi * np.cumsum(90.0 + 170.0 * (1.0 - np.exp(-t * 20.0))) / sr) * np.exp(-t * 19.0) * 0.45
+    return _norm(0.70 * air + thump, peak=0.72)
+
+
+def render_land(surface: str, duration: float, seed: int, sr: int = SR) -> np.ndarray:
+    """Dual-foot impact thud + surface settle."""
+    s1 = render_footstep(surface, duration, seed, sr, intensity=0.95)
+    n = len(s1)
+    s2 = render_footstep(surface, duration, seed + 17, sr, intensity=0.7)
+    off = min(n // 4, int(sr * 0.022))
+    out = s1.copy()
+    if off < n:
+        out[off:] += 0.65 * s2[:n - off]
+    return _norm(out, peak=0.80)
 
 
 def render_heavy_impact(duration: float, seed: int, sr: int = SR) -> np.ndarray:
-    """Deep cinematic heavy body/object impact with sub-bass drop."""
-    n = max(int(duration * sr), 1)
+    n = max(int(duration * sr), 64)
     t = np.arange(n) / sr
     rng = np.random.default_rng(seed)
-
-    # Sub-bass sine pitch dive (85 Hz -> 32 Hz)
-    sub = np.sin(2 * np.pi * np.cumsum(32.0 + 55.0 * np.exp(-t * 12)) / sr) * np.exp(-t * 3.5)
-    # Impact transient
-    noise = rng.standard_normal(n)
-    crack = _bandpass(noise, 800, 4500, sr) * np.exp(-t * 50)
-    low_rumble = _lowpass(noise, 120, sr) * np.exp(-t * 4.0)
-
-    out = 0.9 * sub + 0.5 * crack + 0.4 * low_rumble
-    return _norm(out)
+    sub = np.sin(2 * np.pi * np.cumsum(34.0 + 58.0 * np.exp(-t * 14)) / sr) * np.exp(-t * 4.2)
+    crack = _bandpass(rng.standard_normal(n), 750, 4200, sr) * np.exp(-t * 45)
+    rumble = _lowpass(rng.standard_normal(n), 130, sr) * np.exp(-t * 4.5)
+    return _norm(0.85 * sub + 0.55 * crack + 0.45 * rumble, peak=0.88)
 
 
 def render_explosion(duration: float, seed: int, sr: int = SR) -> np.ndarray:
-    """Cinematic detonation: initial shockwave impulse, expanding sub rumble, and debris tail."""
-    n = max(int(duration * sr), 1)
+    n = max(int(duration * sr), 64)
     t = np.arange(n) / sr
     rng = np.random.default_rng(seed)
-
     noise = rng.standard_normal(n)
-    # 1. Shockwave impulse
-    impulse = np.sin(2 * np.pi * 45 * t) * np.exp(-t * 15)
-    # 2. Heavy sub rumble (<90 Hz)
-    sub_rumble = _lowpass(noise, 85, sr) * np.exp(-t * 1.5)
-    # 3. Fireball blast envelope (attack ~30ms, long decay)
-    fireball_env = np.where(t < 0.03, t / 0.03, np.exp(-(t - 0.03) * 2.2))
-    fireball = _bandpass(noise, 150, 1200, sr) * fireball_env
-    # 4. High-frequency debris / crackle tail
-    debris_env = np.where(t < 0.1, 0.0, np.exp(-(t - 0.1) * 1.8))
-    debris = _bandpass(noise, 2500, 7500, sr) * debris_env * (1.0 + 0.4 * rng.standard_normal(n))
-
-    out = 0.8 * impulse + 0.9 * sub_rumble + 0.7 * fireball + 0.4 * debris
-    return _norm(out)
+    impulse = np.sin(2 * np.pi * 48 * t) * np.exp(-t * 14)
+    sub_rumble = _lowpass(noise, 95, sr) * np.exp(-t * 1.8)
+    fireball_env = np.where(t < 0.03, t / 0.03, np.exp(-(t - 0.03) * 2.5))
+    fireball = _bandpass(noise, 140, 1400, sr) * fireball_env
+    debris = _bandpass(noise, 2200, 6800, sr) * np.where(t < 0.08, 0.0, np.exp(-(t - 0.08) * 2.1))
+    return _norm(0.75 * impulse + 0.85 * sub_rumble + 0.7 * fireball + 0.35 * debris, peak=0.90)
 
 
-def render_foley(kind: str, duration: float, seed: int, sr: int = SR, surface: str = "wood") -> np.ndarray:
-    """Dispatch procedural rendering for Foley kind."""
+def render_foley(kind: str, duration: float, seed: int, sr: int = SR, surface: str = "stone", intensity: float = 0.75) -> np.ndarray:
     if kind == "footstep":
-        return render_footstep(surface, duration, seed, sr)
-    elif kind == "cloth_rustle":
+        return render_footstep(surface, duration, seed, sr, intensity=intensity)
+    if kind == "cloth_rustle":
         return render_cloth_rustle(duration, seed, sr)
-    elif kind == "blade_clash":
+    if kind in ("blade_clash", "parry"):
         return render_blade_resonance(True, duration, seed, sr)
-    elif kind == "sword_ring":
+    if kind == "sword_ring":
         return render_blade_resonance(False, duration, seed, sr)
-    elif kind == "heavy_impact":
+    if kind == "slash":
+        return render_slash(duration, seed, sr, intensity=intensity)
+    if kind == "jump":
+        return render_jump(duration, seed, sr)
+    if kind == "land":
+        return render_land(surface, duration, seed, sr)
+    if kind == "heavy_impact":
         return render_heavy_impact(duration, seed, sr)
-    elif kind == "explosion":
+    if kind == "explosion":
         return render_explosion(duration, seed, sr)
-    else:
-        raise ValueError(f"Unknown foley kind {kind!r}")
+    raise ValueError(f"Unknown foley kind {kind!r}")
 
 
 def detect_foley_kind(cue: Cue) -> str | None:
-    """Determine matching Foley kind from cue kind or intent text."""
+    if cue.kind in FOLEY_KINDS:
+        return cue.kind
     target = f"{cue.kind} {cue.intent or ''}".lower()
     if any(k in target for k in ("footstep", "step", "walk", "tread", "boot", "shoe")):
         return "footstep"
-    if any(k in target for k in ("cloth", "rustle", "fabric", "jacket", "coat", "movement")):
-        return "cloth_rustle"
-    if any(k in target for k in ("blade", "sword", "katana", "clash", "parry", "steel")):
+    if any(k in target for k in ("land", "landing")):
+        return "land"
+    if any(k in target for k in ("jump", "leap", "hop")):
+        return "jump"
+    if any(k in target for k in ("slash", "swipe", "glaive", "swing")):
+        return "slash"
+    if any(k in target for k in ("parry", "deflect", "clang", "blade", "sword", "katana", "clash", "steel")):
         return "blade_clash"
     if any(k in target for k in ("sword_ring", "sheathe", "unsheathe", "ring", "blade_ring")):
         return "sword_ring"
+    if any(k in target for k in ("cloth", "rustle", "fabric", "jacket", "coat", "movement")):
+        return "cloth_rustle"
     if any(k in target for k in ("heavy_impact", "slam", "smash", "thud", "bodyfall", "punch", "strike")):
         return "heavy_impact"
     if any(k in target for k in ("explosion", "blast", "detonation", "bomb", "explode", "grenade")):
@@ -229,30 +260,31 @@ class FoleySynthProvider:
 
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
-        dur = _DEFAULT_DUR.get(kind, 1.0)
+        dur = float(cue.hints.get("duration_sec") or _DEFAULT_DUR.get(kind, 0.6))
         if cue.t_out and cue.t_in and (cue.t_out > cue.t_in):
-            dur = max(0.2, min(cue.t_out - cue.t_in, 8.0))
+            dur = max(0.08, min(cue.t_out - cue.t_in, 8.0))
 
-        # Detect surface hint for footstep
-        surface = "wood"
+        surface = str(cue.hints.get("surface") or "stone").lower()
         target_text = f"{cue.kind} {cue.intent or ''}".lower()
-        for s in ("concrete", "dirt", "gravel", "water", "wood"):
-            if s in target_text:
-                surface = s
-                break
+        if "surface" not in cue.hints:
+            for s in ("concrete", "dirt", "gravel", "grass", "water", "wet", "wood", "metal", "iron", "crystal", "glass", "stone"):
+                if s in target_text:
+                    surface = s
+                    break
+        intensity = float(cue.hints.get("intensity", 0.75))
 
         cands: list[Candidate] = []
         for i in range(limit):
             seed = 2000 + i * 37
             path = out_dir / f"{cue.id}_foley_{kind}_{seed}.wav"
-            data = render_foley(kind, dur, seed, surface=surface)
-            sf.write(str(path), data, SR)
+            data = render_foley(kind, dur, seed, surface=surface, intensity=intensity)
+            sf.write(str(path), data, SR, subtype="PCM_16")
             cands.append(
                 Candidate(
                     id=uuid.uuid4().hex[:10],
                     path=str(path),
                     provider=self.name,
-                    label=f"Foley {kind.replace('_', ' ').title()} #{i + 1}",
+                    label=f"Foley {kind.replace('_', ' ').title()} ({surface}) #{i + 1}",
                     provenance=Provenance(source="foley", licence="CC0", model=_MODEL, seed=seed),
                 )
             )

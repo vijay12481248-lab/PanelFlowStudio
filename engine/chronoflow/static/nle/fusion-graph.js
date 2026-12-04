@@ -535,6 +535,59 @@
         ];
       },
     },
+    vhs_retro: {
+      name: 'Retro VHS Tape',
+      desc: 'Analog 80s tape glitch, scanlines, soft glow & film grain',
+      build: (g) => {
+        g.nodes = [
+          { id: 'media_in', type: 'mediain', label: 'MediaIn1', pos: { x: 60, y: 140 }, params: NODE_DEFS.mediain.defaultParams() },
+          { id: 'cc_1', type: 'color_corrector', label: 'VHSTint', pos: { x: 220, y: 140 }, params: { enabled: true, saturation: 1.15, contrast: 1.05, brightness: 0.02, hue: -5, tint: '#00ffee', tintStrength: 0.05 } },
+          { id: 'grain_1', type: 'film_grain', label: 'TapeNoise', pos: { x: 380, y: 140 }, params: { enabled: true, intensity: 0.38, size: 1.8, roughness: 0.6, animated: true } },
+          { id: 'vig_1', type: 'vignette', label: 'TapeVignette', pos: { x: 540, y: 140 }, params: { enabled: true, radius: 0.88, softness: 0.4, aspect: 1.0, color: '#000000', opacity: 0.65 } },
+          { id: 'media_out', type: 'mediaout', label: 'MediaOut1', pos: { x: 700, y: 140 }, params: NODE_DEFS.mediaout.defaultParams() },
+        ];
+        g.connections = [
+          { from: { nodeId: 'media_in', socket: 'output' }, to: { nodeId: 'cc_1', socket: 'input' } },
+          { from: { nodeId: 'cc_1', socket: 'output' }, to: { nodeId: 'grain_1', socket: 'input' } },
+          { from: { nodeId: 'grain_1', socket: 'output' }, to: { nodeId: 'vig_1', socket: 'input' } },
+          { from: { nodeId: 'vig_1', socket: 'output' }, to: { nodeId: 'media_out', socket: 'input' } },
+        ];
+      },
+    },
+    film_grain_35mm: {
+      name: '35mm Film Grain Stock',
+      desc: 'Authentic Kodak motion picture analog emulsion grain',
+      build: (g) => {
+        g.nodes = [
+          { id: 'media_in', type: 'mediain', label: 'MediaIn1', pos: { x: 60, y: 140 }, params: NODE_DEFS.mediain.defaultParams() },
+          { id: 'grain_1', type: 'film_grain', label: 'FilmGrain35mm', pos: { x: 340, y: 140 }, params: { enabled: true, intensity: 0.32, size: 1.2, roughness: 0.5, animated: true } },
+          { id: 'media_out', type: 'mediaout', label: 'MediaOut1', pos: { x: 620, y: 140 }, params: NODE_DEFS.mediaout.defaultParams() },
+        ];
+        g.connections = [
+          { from: { nodeId: 'media_in', socket: 'output' }, to: { nodeId: 'grain_1', socket: 'input' } },
+          { from: { nodeId: 'grain_1', socket: 'output' }, to: { nodeId: 'media_out', socket: 'input' } },
+        ];
+      },
+    },
+    cyberpunk_neon: {
+      name: 'Cyberpunk Neon Glow',
+      desc: 'High saturation electric neon tones with deep edge falloff',
+      build: (g) => {
+        g.nodes = [
+          { id: 'media_in', type: 'mediain', label: 'MediaIn1', pos: { x: 60, y: 140 }, params: NODE_DEFS.mediain.defaultParams() },
+          { id: 'cc_1', type: 'color_corrector', label: 'NeonSat', pos: { x: 220, y: 140 }, params: { enabled: true, saturation: 1.45, contrast: 1.2, brightness: -0.02, hue: 10, tint: '#00e5ff', tintStrength: 0.08 } },
+          { id: 'glow_1', type: 'glow', label: 'NeonGlow', pos: { x: 380, y: 140 }, params: { enabled: true, threshold: 0.55, size: 22, color: '#ffffff', intensity: 1.6 } },
+          { id: 'vig_1', type: 'vignette', label: 'Vignette1', pos: { x: 540, y: 140 }, params: { enabled: true, radius: 0.78, softness: 0.5, aspect: 1.0, color: '#000000', opacity: 0.85 } },
+          { id: 'media_out', type: 'mediaout', label: 'MediaOut1', pos: { x: 700, y: 140 }, params: NODE_DEFS.mediaout.defaultParams() },
+        ];
+        g.connections = [
+          { from: { nodeId: 'media_in', socket: 'output' }, to: { nodeId: 'cc_1', socket: 'input' } },
+          { from: { nodeId: 'cc_1', socket: 'output' }, to: { nodeId: 'glow_1', socket: 'input' } },
+          { from: { nodeId: 'glow_1', socket: 'output' }, to: { nodeId: 'vig_1', socket: 'input' } },
+          { from: { nodeId: 'vig_1', socket: 'output' }, to: { nodeId: 'media_out', socket: 'input' } },
+        ];
+      },
+    },
   };
 
   /** Applies a preset by key to a graph */
@@ -954,6 +1007,15 @@
           const con = clamp(p.contrast != null ? p.contrast : 1.0, 0.1, 3);
           const br = clamp(p.brightness || 0.0, -1, 1);
           filters.push(`eq=saturation=${sat.toFixed(2)}:contrast=${con.toFixed(2)}:brightness=${br.toFixed(2)}`);
+          break;
+        }
+        case 'glow': {
+          filters.push('unsharp=5:5:0.8:5:5:0.0,eq=contrast=1.05:brightness=0.02');
+          break;
+        }
+        case 'camera_shake': {
+          const amp = Math.min(24, Math.max(4, Math.round(p.amplitude || 10)));
+          filters.push(`crop=in_w-${amp * 2}:in_h-${amp * 2}:${amp}+${Math.round(amp * 0.5)}*sin(t*8):${amp}+${Math.round(amp * 0.5)}*cos(t*6),scale=${width}:${height}`);
           break;
         }
         case 'text_plus': {

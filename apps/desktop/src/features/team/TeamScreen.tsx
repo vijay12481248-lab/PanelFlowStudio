@@ -4,12 +4,14 @@ import { api } from "@panelflow/api-client";
 import { Chip, PageHeader, Tabs } from "@panelflow/ui-v2";
 import { useEngine } from "../../app/providers";
 import { AgentsTab, BudgetTab } from "./AgentsBudgetTabs";
+import { AutonomousTab } from "./AutonomousTab";
 import { BriefsTab } from "./BriefsTab";
 import { InboxTab } from "./InboxTab";
 import { ProvidersTab } from "./ProvidersTab";
 
 const TABS = [
   { value: "inbox", label: "Inbox" },
+  { value: "autonomous", label: "Autonomous Viral" },
   { value: "briefs", label: "Briefs" },
   { value: "agents", label: "Agents" },
   { value: "providers", label: "Providers" },
@@ -32,6 +34,7 @@ export const TeamScreen: React.FC = () => {
       />
       <Tabs value={tab} onValueChange={setTab} tabs={TABS}>
         {tab === "inbox" && <InboxTab />}
+        {tab === "autonomous" && <AutonomousTab />}
         {tab === "briefs" && <BriefsTab />}
         {tab === "agents" && <AgentsTab />}
         {tab === "providers" && <ProvidersTab />}

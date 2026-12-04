@@ -85,6 +85,9 @@ class EffectBody(BaseModel):
     kind: str = "whoosh"
     limit: int = 3
     allow_cc_by: bool = False
+    surface: str = "stone"
+    duration_sec: float | None = None
+    intensity: float = 0.75
 
 
 class KeepBody(BaseModel):
@@ -178,7 +181,10 @@ async def new_music(body: MusicBody, store: SoundStore = Depends(get_store), mak
 async def find_effects(body: EffectBody, store: SoundStore = Depends(get_store), makers=Depends(get_makers)) -> dict[str, Any]:
     def work():
         with _errors():
-            return {"candidates": make.find_effects(store, body.description, body.kind, body.limit, makers["effects"], body.allow_cc_by)}
+            return {"candidates": make.find_effects(
+                store, body.description, body.kind, body.limit, makers["effects"], body.allow_cc_by,
+                surface=body.surface, duration_sec=body.duration_sec, intensity=body.intensity,
+            )}
     return await run_in_threadpool(work)
 
 
@@ -335,3 +341,11 @@ def sound_file(sid: str, v: int | None = None, store: SoundStore = Depends(get_s
 def peaks(sid: str, v: int | None = None, bins: int = 1200, store: SoundStore = Depends(get_store)) -> dict[str, Any]:
     with _errors():
         return store.peaks(sid, v, bins)
+
+
+@router.get("/sounds/{sid}/qa")
+def sound_qa(sid: str, v: int | None = None, store: SoundStore = Depends(get_store)) -> dict[str, Any]:
+    """Measure real acoustic & loop-readiness metrics (peak, RMS, DC offset, clipping, silence, seam jump)."""
+    with _errors():
+        from engine.audio.studio.loop import analyze_audio_quality
+        return analyze_audio_quality(store.file(sid, v))

@@ -27,7 +27,13 @@ LOOK = ("funny hand-drawn cartoon doodle, simple stick-figure style characters w
         "vertical 9:16 composition, main subject large and centered in the middle of the frame, plain uncluttered background with a soft glow, "
         "empty space at the top and bottom, no text, no letters, no numbers, no words")
 
-LOOKS: dict[str, str] = {}  # slug -> a thumbnail look of its own (e.g. a reusable character entry's `thumb_look`); the default LOOK is the stick-figure channel look
+LOOKS: dict[str, str] = {  # slug -> a thumbnail look of its own; the default LOOK is the stick-figure channel look
+    "r17_mito_powerhouse": (
+        "clean modern 2D educational science illustration, flat vector cartoon, bold smooth black outlines, bright saturated colors, "
+        "soft glowing highlights, dark navy background, biology textbook diagram aesthetic, vertical 9:16 composition, "
+        "main subject large and centered in the middle of the frame, plain uncluttered background with a soft glow, "
+        "empty space at the top and bottom, no text, no letters, no numbers, no words, no labels"),
+}
 
 # slug -> (title, title colour, scene prompt). Titles stay <= 4 words and create a question the video answers.
 THUMBS = {
@@ -62,13 +68,17 @@ THUMBS = {
     "r10_dad_love": ("DAD NEVER SAID...", "#FFFFFF",
         "extreme close-up of a stern stick-figure dad with a thick mustache and a flat cap, arms crossed, one single glistening tear secretly rolling down his cheek, "
         "a tiny stick-figure son in a blue jacket looking up at him, warm golden sunset glow background"),
+    "r17_mito_powerhouse": ("POWERHOUSE!", "#FFE600",
+        "a single glowing bean-shaped mitochondrion cross-section centered, coral-orange outer membrane, golden-yellow folded cristae, "
+        "glowing teal-green matrix inside, tiny lightning energy sparks radiating outward, dark navy background with a soft cyan glow, "
+        "main subject large and centered, empty space at the top and bottom, clean science diagram cartoon"),
 }
 
 
 # slug -> (variant chosen after looking at both, title top y). Titles go where the picture is empty (never over a face).
 FINAL = {"r01_one_percent": ("b", 1330), "r02_ac_war": ("b", 300), "r03_study_plan": ("a", 240), "r04_five_minutes": ("b", 1330),
          "r05_mom_radar": ("b", 300), "r06_exam_brain": ("b", 1240), "r07_snooze_mafia": ("b", 300), "r08_wifi_down": ("a", 300),
-         "r09_group_project": ("a", 1300), "r10_dad_love": ("b", 1500)}
+         "r09_group_project": ("a", 1300), "r10_dad_love": ("b", 1500), "r17_mito_powerhouse": ("a", 300)}
 
 
 ONE_LINE = {"r10_dad_love"}

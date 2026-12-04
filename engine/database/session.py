@@ -154,10 +154,12 @@ def ensure_scene_fts(db_engine) -> None:
 
 def init_db():
     """Initializes tables in database and runs non-destructive migrations."""
-    # Register additive history tables even when init_db is called without app imports.
+    # Register additive history and memory tables even when init_db is called without app imports.
     from engine.history import models as _history_models
+    from engine.memory.store import ensure_memory_tables
     Base.metadata.create_all(bind=engine)
     ensure_scene_fts(engine)
+    ensure_memory_tables(engine)
     run_sqlite_migrations(engine)
 
 def get_db():

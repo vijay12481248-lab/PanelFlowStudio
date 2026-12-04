@@ -2,7 +2,17 @@
 .nle-body { flex: 1; display: flex; flex-direction: column; min-height: 0; background: #060918; overflow-y: auto; scrollbar-width: none; -ms-overflow-style: none; }
 .nle-body::-webkit-scrollbar { display: none; width: 0; height: 0; }
 .nle-stage { flex: 1 0 auto; display: flex; min-height: 220px; background: #04060f; position: relative; overflow: hidden; }
-.nle-screen { flex: 1; position: relative; overflow: hidden; background: #000; }
+.nle-screen { flex: 1; position: relative; overflow: hidden; background: #000; height: 100%; }
+.nle-screen.vertical-9-16 {
+  flex: none;
+  height: 100%;
+  aspect-ratio: 9 / 16;
+  max-width: 100%;
+  margin: 0 auto;
+  border-left: 1px solid #1a2350;
+  border-right: 1px solid #1a2350;
+  box-shadow: 0 0 32px rgba(0, 0, 0, 0.85);
+}
 .nle-screen video, .nle-screen img.nle-ovl { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
 .nle-screen video { opacity: 0; } .nle-screen video.on { opacity: 1; z-index: 1; }
 .nle-screen img.nle-ovl { z-index: 2; display: none; }
@@ -100,11 +110,102 @@
 .nle-insp b { color: #7aa2ff; }
 .nle-insp input[type=range] { width: 90px; accent-color: #46d6a3; }
 .nle-insp input[type=number], .nle-insp select { width: 64px; background: #060918; color: #e3e8fb; border: 1px solid #222d5e; border-radius: 3px; padding: 2px 4px; font-size: .74rem; }
+.nle-insp-motion { display: flex; align-items: center; gap: 8px; width: 100%; margin-top: 4px; padding: 4px 8px; background: rgba(30,41,80,0.45); border: 1px solid rgba(122,162,255,0.18); border-radius: 4px; font-size: .73rem; flex-wrap: wrap; }
+.nle-insp-motion label { display: flex; align-items: center; gap: 4px; color: #b4c2eb; }
+.nle-insp-motion select { background: #080d22; border: 1px solid #222d5e; color: #e3e8fb; border-radius: 3px; padding: 2px 5px; font-size: .72rem; width: auto; }
+.nle-insp-motion input[type=range] { width: 75px; accent-color: #38bdf8; }
+.nle-insp-motion .val { font-family: monospace; font-size: .72rem; color: #7aa2ff; min-width: 32px; }
 .nle-tl.blade .nle-clip { cursor: crosshair; }
 
 .nle-trans { position: absolute; left: 0; top: 0; bottom: 0; display: none; z-index: 2; pointer-events: none; border-right: 1px solid rgba(255,255,255,.7);
   background: linear-gradient(135deg, rgba(255,255,255,.55) 0 50%, rgba(255,255,255,.12) 50% 100%); }
 .nle-trans.dip { background: linear-gradient(90deg, rgba(0,0,0,.85), rgba(0,0,0,.2)); }
+.nle-trans.j-cut {
+  background: linear-gradient(90deg, rgba(2, 132, 199, 0.75), rgba(2, 132, 199, 0.25));
+  border-right: 2px solid #38bdf8;
+}
+.nle-trans.j-cut::after {
+  content: 'J';
+  position: absolute;
+  left: 3px;
+  top: 2px;
+  font: 700 9px monospace;
+  color: #38bdf8;
+}
+.nle-trans.l-cut {
+  background: linear-gradient(90deg, rgba(147, 51, 234, 0.75), rgba(147, 51, 234, 0.25));
+  border-right: 2px solid #c084fc;
+}
+.nle-trans.l-cut::after {
+  content: 'L';
+  position: absolute;
+  left: 3px;
+  top: 2px;
+  font: 700 9px monospace;
+  color: #c084fc;
+}
+
+.nle-clip.audio.j-cut {
+  box-shadow: 0 0 0 1px #0284c7 inset;
+}
+.nle-clip.audio.l-cut {
+  box-shadow: 0 0 0 1px #9333ea inset;
+}
+.nle-split-badge {
+  display: inline-block;
+  padding: 1px 4px;
+  border-radius: 2px;
+  font-size: 0.6rem;
+  font-weight: 700;
+  vertical-align: middle;
+  margin-left: 4px;
+}
+.nle-split-badge.j {
+  background: #0284c7;
+  color: #fff;
+}
+.nle-split-badge.l {
+  background: #9333ea;
+  color: #fff;
+}
+
+/* Speed Ramp & Split Edit Inspector Widgets */
+.nle-insp-speed, .nle-insp-split {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 4px;
+  flex-wrap: wrap;
+}
+.nle-speed-presets, .nle-split-presets {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+}
+.nle-btn.mini {
+  padding: 1px 5px;
+  font-size: 0.68rem;
+  line-height: 1.2;
+}
+.nle-btn.mini.on {
+  background: #2563eb;
+  color: #fff;
+  border-color: #38bdf8;
+  font-weight: 700;
+}
+.nle-insp-speed input[type=range] {
+  width: 85px;
+  accent-color: #46d6a3;
+}
+.nle-insp-speed .val {
+  font-family: monospace;
+  font-size: 0.72rem;
+  color: #46d6a3;
+  min-width: 32px;
+}
 
 /* A2-A4: library sounds (colour = the sound's kind, same as the Audio Studio) */
 .nle-clip.snd { --sc: #46d6a3; border-color: color-mix(in srgb, var(--sc) 55%, transparent); background: color-mix(in srgb, var(--sc) 12%, #0a1024); cursor: grab; }
@@ -127,3 +228,262 @@
 .pool-snd-add { grid-column: 4; grid-row: 1 / 3; background: #101a3d; border: 1px solid #222d5e; color: #c9d2f2; border-radius: 5px; padding: 3px 8px; font-size: .7rem; cursor: pointer; }
 .pool-snd-add:hover { border-color: var(--k); color: #fff; }
 .pool-snd, .pool-snd-top { grid-column: 1 / -1; }
+
+/* 9:16 Vertical Shorts / Reels Safe-Area Guides */
+.nle-safe-area {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+.nle-safe-area .safe-zone-box {
+  position: absolute;
+  top: 14%;
+  bottom: 22%;
+  left: 6%;
+  right: 18%;
+  border: 1.5px dashed rgba(56, 189, 248, 0.7);
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.15) inset;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.nle-safe-area .safe-label {
+  position: absolute;
+  color: #38bdf8;
+  font-family: monospace;
+  font-size: 0.65rem;
+  letter-spacing: 0.5px;
+  background: rgba(4, 6, 15, 0.85);
+  padding: 2px 6px;
+  border-radius: 3px;
+  border: 1px solid rgba(56, 189, 248, 0.4);
+}
+
+.nle-safe-area .top-label {
+  top: -10px;
+  left: 8px;
+}
+
+.nle-safe-area .center-cross {
+  font-size: 18px;
+  color: rgba(56, 189, 248, 0.4);
+  background: transparent;
+  border: none;
+}
+
+.nle-safe-area .safe-deadzone {
+  position: absolute;
+  background: rgba(244, 63, 94, 0.08);
+  border: 1px dashed rgba(244, 63, 94, 0.4);
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.nle-safe-area .top-deadzone {
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 14%;
+  border-top: none;
+  border-left: none;
+  border-right: none;
+}
+
+.nle-safe-area .right-deadzone {
+  top: 35%;
+  bottom: 22%;
+  right: 0;
+  width: 18%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-around;
+  align-items: center;
+  padding: 6px 0;
+  border-right: none;
+}
+
+.nle-safe-area .bottom-deadzone {
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 22%;
+  border-bottom: none;
+  border-left: none;
+  border-right: none;
+  align-items: flex-end;
+  padding-bottom: 8px;
+}
+
+.nle-safe-area .deadzone-tag {
+  color: #fb7185;
+  font-family: monospace;
+  font-size: 0.6rem;
+  background: rgba(15, 17, 23, 0.88);
+  padding: 1px 6px;
+  border-radius: 2px;
+  border: 1px solid rgba(244, 63, 94, 0.35);
+}
+
+.nle-safe-area .deadzone-pill {
+  color: #fda4af;
+  font-family: monospace;
+  font-size: 0.58rem;
+  background: rgba(20, 24, 38, 0.85);
+  padding: 2px 4px;
+  border-radius: 3px;
+  border: 1px solid rgba(244, 63, 94, 0.35);
+  white-space: nowrap;
+}
+
+/* ==========================================================================
+   Color Grade LUTs & Fusion FX Preset Drawer Styles
+   ========================================================================== */
+.cf-colorfx-card {
+  position: relative;
+  background: rgba(18, 22, 36, 0.75);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  padding: 10px;
+  transition: box-shadow 0.3s ease, border-color 0.3s ease;
+}
+
+.cf-colorfx-card.highlight-glow {
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.6), 0 0 20px rgba(245, 158, 11, 0.3);
+  border-color: rgba(245, 158, 11, 0.8);
+}
+
+.cf-colorfx-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cf-colorfx-pills .cfx-btn.mini.on {
+  background: #3b82f6;
+  color: #ffffff;
+  border-color: #60a5fa;
+  font-weight: 600;
+}
+
+.cf-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+  max-height: 250px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.cf-preset-card {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 4px;
+  cursor: pointer;
+  overflow: hidden;
+  transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+  display: flex;
+  flex-direction: column;
+}
+
+.cf-preset-card:hover {
+  transform: translateY(-1px);
+  border-color: rgba(96, 165, 250, 0.5);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.cf-preset-card.active {
+  border-color: #f59e0b;
+  box-shadow: 0 0 0 1px #f59e0b, 0 0 8px rgba(245, 158, 11, 0.4);
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.cf-preset-thumb {
+  height: 42px;
+  width: 100%;
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  padding: 4px;
+  box-sizing: border-box;
+}
+
+.cf-preset-thumb.fx-thumb {
+  background: linear-gradient(135deg, #1e1b4b 0%, #312e81 50%, #4338ca 100%);
+  align-items: center;
+  justify-content: center;
+}
+
+.cf-fx-icon {
+  font-size: 1.25rem;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.6));
+}
+
+.cf-thumb-badge {
+  font-size: 0.58rem;
+  font-weight: 600;
+  color: #ffffff;
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(4px);
+  padding: 1px 4px;
+  border-radius: 3px;
+  line-height: 1.2;
+}
+
+.cf-preset-info {
+  padding: 4px 6px;
+  display: flex;
+  flex-direction: column;
+}
+
+.cf-preset-title {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #e2e8f0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cf-preset-desc {
+  font-size: 0.62rem;
+  color: #94a3b8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 1px;
+}
+
+/* Inspector Color & FX Bar */
+.nle-insp-colorfx {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(245, 158, 11, 0.06);
+  border: 1px solid rgba(245, 158, 11, 0.22);
+  border-radius: 4px;
+  padding: 2px 6px;
+  margin-left: 4px;
+  font-size: 0.72rem;
+}
+
+.nle-insp-colorfx .badge {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+  font-size: 0.68rem;
+}
+
+.nle-insp-colorfx .badge.active {
+  background: rgba(245, 158, 11, 0.25);
+  color: #fbbf24;
+  font-weight: 600;
+  border: 1px solid rgba(245, 158, 11, 0.4);
+}

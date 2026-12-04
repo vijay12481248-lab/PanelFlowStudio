@@ -85,15 +85,11 @@ class PromptDirectorAgent:
         fmt = raw_input.target_format
         duration = raw_input.target_duration_s or (25.0 if fmt == TargetFormat.VERTICAL_REEL_SHORT else 45.0)
 
-        # In PanelFlow Studio:
-        # - Reels default to Z-Image Turbo (owner rule: one look, no stray text)
-        # - Cinema/Stories default to HiDream-I1 Fast (MIT transformer, positive-only framing)
+        # In PanelFlow Studio, local Z-Image Turbo is the default across all formats.
         if image_engine:
             img_engine = image_engine
-        elif fmt == TargetFormat.VERTICAL_REEL_SHORT:
-            img_engine = ImageEngineModel.ZIMAGE_TURBO
         else:
-            img_engine = ImageEngineModel.HIDREAM_I1_FAST
+            img_engine = ImageEngineModel.ZIMAGE_TURBO
 
         vid_engine = video_engine or VideoEngineModel.FAST_H3
         vox_engine = voice_engine or VoiceEngineModel.KOKORO

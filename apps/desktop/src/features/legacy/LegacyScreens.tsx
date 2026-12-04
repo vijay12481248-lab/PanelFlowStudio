@@ -63,6 +63,18 @@ export const ImageRoute: React.FC = () => {
   return <ChronoFlowScreen project={null} jobId={null} tab="image-generate" story={null} onBack={() => navigate(paths.create())} />;
 };
 
+/** Dedicated Universal Web AI Bridge (zero-VRAM browser AI across ChatGPT, Gemini, Meta AI, Google Flow). */
+export const WebBridgeRoute: React.FC = () => {
+  const navigate = useNavigate();
+  return <ChronoFlowScreen project={null} jobId={null} tab="web-bridge" story={null} onBack={() => navigate(paths.create())} />;
+};
+
+/** Unified Cross-Provider Chat with synced Context Memory & Auto-Failover. */
+export const UnifiedChatRoute: React.FC = () => {
+  const navigate = useNavigate();
+  return <ChronoFlowScreen project={null} jobId={null} tab="unified-chat" story={null} onBack={() => navigate(paths.create())} />;
+};
+
 export const EditorRoute: React.FC = () => {
   const { id } = useParams();
   const navigate = useNavigate();

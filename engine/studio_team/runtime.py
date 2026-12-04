@@ -135,6 +135,8 @@ class AgentRuntime:
         max_tokens: Optional[int] = None,
         reply_to: Optional[str] = None,
         escalate_reason: Optional[str] = None,
+        memory_thread_id: Optional[str] = None,
+        memory_project_id: Optional[str] = None,
     ) -> RunResult:
         agent = self._agents.get(agent_id)
         if agent is None:
@@ -142,6 +144,15 @@ class AgentRuntime:
         cap = max(1, int(max_steps if max_steps is not None else self._default_max_steps))
         ctx = ToolContext(agent_id, channel_id or "unassigned", work_order_id, stage_key)
         system = self._system(agent)
+        if memory_thread_id or memory_project_id:
+            from .memory_tools import build_agent_memory_preamble  # noqa: PLC0415
+
+            preamble = build_agent_memory_preamble(
+                thread_id=memory_thread_id,
+                project_id=memory_project_id,
+            )
+            if preamble:
+                task = f"{preamble}\n\n{task}"
         history: List[dict] = []
         out = RunResult(status="step_cap")
         gated = contains_rights_gated

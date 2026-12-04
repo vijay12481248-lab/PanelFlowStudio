@@ -111,3 +111,73 @@ def test_dip_to_black_goes_dark_mid_transition_and_a_cut_after_it_stays_exact(tr
     assert last[2] > 150 and last[0] < 60                         # clip c after the hard cut
     streams = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(master)], capture_output=True, text=True).stdout
     assert "audio" in streams
+
+
+def test_vertical_9_16_shorts_export_scales_to_1080x1920(trio):
+    out, tmp = trio
+    master = out / "vertical_master.mp4"
+    edl = [{"filename": "a.mp4", "in_point": 0, "out_point": 1}]
+    assert pl.ChronoFlowPipeline().render_timeline_edl(edl, master, aspect_ratio="9:16")
+    size, _ = _pixel_at(master, 0.5, tmp)
+    assert size == (1080, 1920)
+
+
+def test_j_cut_plays_outgoing_video_until_cut_while_audio_crossfades(trio):
+    out, tmp = trio
+    master = out / "jcut_master.mp4"
+    assert pl.ChronoFlowPipeline().render_timeline_edl(_edl(("a", "cut"), ("b", "j_cut")), master)
+    assert _dur(master) == pytest.approx(3.5, abs=0.1)
+    _, mid = _pixel_at(master, 1.75, tmp)
+    _, late = _pixel_at(master, 2.5, tmp)
+    assert mid[2] > 150 and mid[0] < 60     # J-cut: outgoing clip 'a' video still playing mid-transition
+    assert late[0] > 150 and late[2] < 60   # After cut: incoming clip 'b' video active
+
+
+def test_l_cut_cuts_to_incoming_video_immediately_while_audio_crossfades(trio):
+    out, tmp = trio
+    master = out / "lcut_master.mp4"
+    assert pl.ChronoFlowPipeline().render_timeline_edl(_edl(("a", "cut"), ("b", "l_cut")), master)
+    assert _dur(master) == pytest.approx(3.5, abs=0.1)
+    _, mid = _pixel_at(master, 1.6, tmp)
+    assert mid[0] > 150 and mid[2] < 60     # L-cut: video immediately cuts to incoming clip 'b'
+
+
+def test_speed_ramp_scales_clip_duration_with_pitch_safe_audio(trio):
+    out, tmp = trio
+    master_slow = out / "speed_slow.mp4"
+    clip_slow = [{"filename": "a.mp4", "in_point": 0, "out_point": 2, "speed": 0.5}]
+    assert pl.ChronoFlowPipeline().render_timeline_edl(clip_slow, master_slow)
+    assert _dur(master_slow) == pytest.approx(4.0, abs=0.1)  # 2s / 0.5 = 4s
+
+    master_fast = out / "speed_fast.mp4"
+    clip_fast = [{"filename": "a.mp4", "in_point": 0, "out_point": 2, "speed": 2.0}]
+    assert pl.ChronoFlowPipeline().render_timeline_edl(clip_fast, master_fast)
+    assert _dur(master_fast) == pytest.approx(1.0, abs=0.1)  # 2s / 2.0 = 1s
+
+
+def test_fusion_fx_filter_and_lut_bake_together_in_timeline_edl(trio):
+    out, tmp = trio
+    lut_id = "0123456789abcdef"
+    rows = ["LUT_3D_SIZE 2"]
+    for b in range(2):
+        for g in range(2):
+            for r in range(2):
+                rows.append(f"{r * 0.8:.6f} {g * 0.8:.6f} {b * 0.8:.6f}")
+    cube_text = "\n".join(rows) + "\n"
+
+    master = out / "fusion_lut_master.mp4"
+    clip = [{
+        "filename": "a.mp4",
+        "in_point": 0,
+        "out_point": 2,
+        "speed": 1.0,
+        "lut": lut_id,
+        "fusion_filter": "noise=alls=12:allf=t+u,vignette=angle=0.5:aspect=1.0",
+    }]
+    assert pl.ChronoFlowPipeline().render_timeline_edl(clip, master, luts={lut_id: cube_text})
+    assert master.exists()
+    assert _dur(master) == pytest.approx(2.0, abs=0.1)
+    probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(master)], capture_output=True, text=True).stdout
+    assert "video" in probe
+    assert "audio" in probe
+

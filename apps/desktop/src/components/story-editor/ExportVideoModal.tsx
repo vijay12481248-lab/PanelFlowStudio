@@ -3,6 +3,12 @@ import { api } from "@panelflow/api-client";
 import type { Project, StoryEditorState, RenderJob } from "@panelflow/shared-types";
 import { Icons, Button, Badge, ProgressBar } from "@panelflow/ui";
 import { YouTubePackagingModal } from "./YouTubePackagingModal";
+import {
+  startNativeRenderJob,
+  cancelNativeRenderJob,
+  subscribeRenderProgress,
+  type NativeExportJobParams,
+} from "../../services/nativeExport";
 
 interface ExportVideoModalProps {
   isOpen: boolean;
@@ -52,6 +58,7 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
 
   // Custom Output Save Destination
   const [saveLocation, setSaveLocation] = useState<string>("");
+  const [useGpuNvenc, setUseGpuNvenc] = useState<boolean>(true);
   const [quickDestinations, setQuickDestinations] = useState<
     Array<{ id: string; label: string; path: string; exists: boolean; is_default?: boolean }>
   >([]);
@@ -185,6 +192,89 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
     setRenderError(null);
     setRenderStep("rendering");
 
+    // Primary: Native GPU Direct3D 12 + FFmpeg NVENC Streamer (RTX 5060 Ti)
+    if (useGpuNvenc) {
+      try {
+        const isVertical = selectedProfile === "vertical_shorts" || editorState.aspect_ratio === "9:16";
+        const isSquare = selectedProfile === "square_feed" || editorState.aspect_ratio === "1:1";
+        const width = isVertical ? 1080 : isSquare ? 1080 : 1920;
+        const height = isVertical ? 1920 : isSquare ? 1080 : 1080;
+        const fps = 30;
+
+        const defaultOutName = `${project.title.replace(/\s+/g, "_").toLowerCase()}_${selectedProfile}.mp4`;
+        const finalOut = saveLocation.trim() || (project as any).output_directory
+          ? `${(project as any).output_directory || "."}/${defaultOutName}`
+          : defaultOutName;
+
+        const unlisten = await subscribeRenderProgress((payload) => {
+          if (payload.error) {
+            setRenderError(payload.error);
+            setRenderStep("configure");
+          } else {
+            setActiveJob({
+              render_id: payload.project_id,
+              status: payload.status,
+              progress: Math.round(payload.progress * 100),
+              frames_done: payload.current_frame,
+              frames_total: payload.total_frames,
+              output_path: finalOut,
+              current_stage: "GPU NVENC ENCODING",
+            } as any);
+
+            if (payload.progress >= 1.0) {
+              setRenderStep("completed");
+              setVideoUrl(`file:///${finalOut.replace(/\\/g, "/")}`);
+              unlisten();
+            }
+          }
+        });
+
+        const nativeParams: NativeExportJobParams = {
+          project_id: project.id,
+          output_path: finalOut,
+          width,
+          height,
+          fps,
+          bitrate_kbps: 12000,
+          use_nvenc: true,
+          audio_file_path: null,
+          scenes: editorState.scenes.map((s, idx) => {
+            const nextSc = editorState.scenes[idx + 1];
+            return {
+              id: s.id,
+              source_image_path: s.layers[0]?.image_url || "",
+              next_image_path: nextSc?.layers[0]?.image_url || null,
+              duration_sec: s.duration_sec,
+              camera_preset: s.camera?.preset || "slow_zoom_in",
+              zoom_start: s.camera?.zoom_start ?? 1.0,
+              zoom_end: s.camera?.zoom_end ?? 1.15,
+              pan_x_start: s.camera?.pan_x_start ?? 0,
+              pan_x_end: s.camera?.pan_x_end ?? 0,
+              pan_y_start: s.camera?.pan_y_start ?? 0,
+              pan_y_end: s.camera?.pan_y_end ?? 0,
+              transition_type: s.transition_in === "fade" || s.transition_in === "fade_from_black" ? 2 : (s.transition_in && s.transition_in !== "none" && s.transition_in !== "cut") ? 1 : 0,
+              transition_duration_sec: s.transition_duration_sec ?? 0.5,
+            };
+          }),
+        };
+
+        const jobId = await startNativeRenderJob(nativeParams);
+        setActiveJob({
+          render_id: jobId,
+          status: "STARTING",
+          progress: 0,
+          frames_done: 0,
+          frames_total: preflight?.stats.total_frames_30fps ?? 720,
+          output_path: finalOut,
+          current_stage: "INITIALIZING GPU",
+        } as any);
+        return;
+      } catch (nativeErr: any) {
+        console.warn("Native NVENC export fallback to backend API:", nativeErr);
+        // Fall back to Python FastAPI backend
+      }
+    }
+
     try {
       const job = await api.startRender(project.id, {
         profileName: selectedProfile,
@@ -210,6 +300,15 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
   const handleCancelRender = async () => {
     if (!activeJob) return;
     setCancelling(true);
+
+    if (activeJob.render_id.startsWith("render_")) {
+      try {
+        await cancelNativeRenderJob(activeJob.render_id);
+      } catch (err) {
+        console.warn("Cancel native render error:", err);
+      }
+    }
+
     try {
       await api.cancelRender(project.id, activeJob.render_id);
     } catch (err) {
@@ -347,6 +446,40 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
                       <div className="text-[11px] text-fg-dim leading-relaxed">{prof.desc}</div>
                     </div>
                   ))}
+                </div>
+
+                {/* GPU Acceleration Engine Switcher */}
+                <div className="mt-3 p-3 bg-navy/80 border border-accent/40 rounded-xl flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-lg bg-accent/20 border border-accent/50 flex items-center justify-center text-info">
+                      <Icons.Sparkles className="w-4 h-4 text-info" />
+                    </div>
+                    <div>
+                      <div className="text-xs font-bold text-fg flex items-center gap-2">
+                        <span>Direct3D 12 GPU Compositor + NVENC</span>
+                        <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-ok/20 text-ok border border-ok/40 uppercase">RTX Hardware</span>
+                      </div>
+                      <div className="text-[11px] text-fg-dim">
+                        Zero-IPC hardware rendering via standalone WGSL shaders and NVIDIA NVENC encoder
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={useGpuNvenc}
+                    onClick={() => setUseGpuNvenc(!useGpuNvenc)}
+                    className={`relative inline-flex h-5 w-10 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                      useGpuNvenc ? "bg-accent" : "bg-glass-hi"
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
+                        useGpuNvenc ? "translate-x-5" : "translate-x-0"
+                      }`}
+                    />
+                  </button>
                 </div>
               </div>
 

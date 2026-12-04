@@ -1617,6 +1617,24 @@ export interface ProjectHistoryReply {
 // Chapter 9: Story-Aware AI Music & Sound Design Domain Types
 // ---------------------------------------------------------------------------
 
+export interface AudioQAMetrics {
+  duration_s: number;
+  sample_rate: number;
+  channels: number;
+  peak_dbfs: number;
+  rms_dbfs: number;
+  crest_factor_db: number;
+  dc_offset: number;
+  clipped_samples: number;
+  leading_silence_ms: number;
+  trailing_silence_ms: number;
+  loop_seam_jump: number;
+  loop_rms_delta_db: number;
+  spectral_centroid_hz: number;
+  warnings: string[];
+  passed: boolean;
+}
+
 export interface MusicTakeRecord {
   take_id: string;
   cue_id: string;
@@ -1638,8 +1656,12 @@ export interface MusicTakeRecord {
   model_id: string;
   inference_steps: number;
   guidance_scale: number;
+  task_type?: string;
+  thinking?: boolean;
+  is_loopable?: boolean;
   measured_peak_dbfs: number;
   measured_rms_dbfs: number;
+  qa_metrics?: Partial<AudioQAMetrics>;
   waveform_peaks: number[];
   approval_status: "DRAFT" | "APPROVED" | "REJECTED";
   created_at: number;
@@ -1701,14 +1723,45 @@ export interface MusicGenerationRequest {
   guidance_scale?: number;
   model?: string;
   thinking?: boolean;
+  task_type?: "text2music" | "cover" | "repaint";
+  reference_audio_path?: string;
+  src_audio_path?: string;
+  audio_cover_strength?: number;
+  lm_negative_prompt?: string;
+  batch_size?: number;
+  use_adg?: boolean;
+  infer_method?: "ode" | "sde";
+  shift?: number;
+  trim_silence?: boolean;
+  seamless_loop?: boolean;
+  loop_crossfade_sec?: number;
 }
 
 export interface SFXCapabilityReport {
   local_ai_sfx_model_available: boolean;
   detected_models: string[];
   curated_sfx_library_available: boolean;
+  procedural_sfx_engines?: string[];
   available_categories: string[];
   notes: string;
+}
+
+export interface GameSfxItem {
+  event_id: string;
+  category: string;
+  kind: string;
+  surface?: string;
+  world?: string;
+  stage?: string;
+  duration_sec?: number;
+  intensity?: number;
+  variations?: number;
+}
+
+export interface GameSfxBatchRequest {
+  game_name: string;
+  out_dir: string;
+  items: GameSfxItem[];
 }
 
 
@@ -1872,3 +1925,6 @@ export interface MotionRenderResponse {
   file_size_mb: number;
   message: string;
 }
+
+export * from "./motion_contracts";
+export * from "./ai_motion";

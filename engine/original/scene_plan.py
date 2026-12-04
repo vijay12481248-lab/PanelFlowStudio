@@ -15,6 +15,13 @@ MAX_ACTORS = 2  # the prompt compiler draws at most two characters; more would b
 PLAYBOOK_DIR = Path(__file__).with_name("playbooks")
 Side = Literal["left", "center", "right"]
 Depth = Literal["foreground", "midground", "background"]
+# Which way an actor's BODY is turned. "other_actor" is the one that stages a confrontation: the body is across the frame at the
+# other person, in profile to the camera. Without this the image model squares everyone to the lens (measured on the fight reels:
+# every two-figure still came back facing the viewer, so the fight read as two men posing, not fighting).
+FACINGS = ("other_actor", "camera", "away_from_camera", "screen_left", "screen_right")
+EYELINES = ("other_actor", "camera", "down", "up", "away")
+Facing = Literal["other_actor", "camera", "away_from_camera", "screen_left", "screen_right"]
+EyeLine = Literal["other_actor", "camera", "down", "up", "away"]
 
 
 class ActorPlan(BaseModel):
@@ -27,6 +34,11 @@ class ActorPlan(BaseModel):
     depth: Depth = "midground"
     action_state: str  # one of the playbook's action_states
     expression: str = ""
+    facing: Facing = "other_actor"  # where the body points: at the other actor (across the frame), at the camera, away, or sideways
+    eyeline: EyeLine = "other_actor"  # where the eyes go: the other actor, the camera, down, up, away
+    # A blow that lands from someone OUT of the picture. Without it a "hit" still is drawn as the subject throwing his own punch at the
+    # viewer (measured: the replay insert of the fight reels came back as the champion punching the lens, not his head snapping).
+    impact_from: Side | None = None
 
 
 class ContactPlan(BaseModel):
@@ -107,6 +119,12 @@ def validate_plan(plan: ScenePlan, playbook: Playbook) -> list[str]:
     for a in plan.actors:
         if a.action_state not in playbook.action_states:
             problems.append(f"{a.id}: action_state {a.action_state!r} is not one of {playbook.action_states}")
+    if len(plan.actors) > 1:
+        # the picture is drawn by a model that defaults to portraits: with two people in frame, "nobody told me to turn" means both face the viewer
+        if all(a.facing == "camera" for a in plan.actors):
+            problems.append("every figure faces the viewer; at least one body must be turned toward the other person")
+        elif plan.scene_type == "fight" and not any(a.facing == "other_actor" for a in plan.actors):
+            problems.append("no fighter is turned toward the other; a fight is staged with the bodies facing each other across the frame")
     for c in plan.contacts:
         if c.source not in actors or c.target not in actors:
             missing = [x for x in (c.source, c.target) if x not in actors]
@@ -120,4 +138,14 @@ def validate_plan(plan: ScenePlan, playbook: Playbook) -> list[str]:
         s, t = actors[c.source], actors[c.target]
         if _points_toward(c.direction, s.side, t.side) is False:
             problems.append(f"contact {s.id} -> {t.id}: direction {c.direction!r} points away from {t.id} (on the {t.side})")
+        if s.facing.startswith("screen_") and _points_toward(s.facing[len("screen_"):], s.side, t.side) is False:
+            problems.append(f"{s.id}: the body faces {s.facing[len('screen_'):]} but strikes {t.id}, who is on the {t.side}")
+    for a in plan.actors:
+        if a.impact_from is None:
+            continue
+        if any(c.target == a.id for c in plan.contacts):
+            hit_by = next(c.source for c in plan.contacts if c.target == a.id)
+            problems.append(f"{a.id}: takes a blow from {hit_by} in the picture, so impact_from (a blow from off-frame) contradicts it")
+        if a.impact_from == "center":
+            problems.append(f"{a.id}: impact_from must be left or right (a blow from the middle of the frame would come from the camera)")
     return problems

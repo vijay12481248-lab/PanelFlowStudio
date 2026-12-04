@@ -131,15 +131,33 @@ SHORT_STICKMAN = Template(
 )
 
 TEMPLATES: Dict[str, Template] = {SHORT_STICKMAN.name: SHORT_STICKMAN}
+_EXTRA_TEMPLATES: Dict[str, Template] = {}
 for _t in TEMPLATES.values():
     _t.validate()
 
 
+def register_template(template: Template) -> None:
+    """Register an additional validated work-order template (e.g. ``viral_short``)."""
+    template.validate()
+    _EXTRA_TEMPLATES[template.name] = template
+
+
+def get_template(name: str) -> Template:
+    tpl = TEMPLATES.get(name) or _EXTRA_TEMPLATES.get(name)
+    if tpl is None and name.startswith("viral_"):
+        from .viral.crew import register_viral_handlers  # noqa: PLC0415
+
+        register_viral_handlers()
+        tpl = TEMPLATES.get(name) or _EXTRA_TEMPLATES.get(name)
+    if tpl is None:
+        known = sorted(set(TEMPLATES) | set(_EXTRA_TEMPLATES))
+        raise UnknownTemplate(f"no template {name!r}; known: {', '.join(known)}")
+    return tpl
+
+
 def parameterise(template: str, *, channel_id: str, length_s: int, style: str, budget_usd: float) -> dict:
     """The Producer's whole job for a known brief type: fill in the parameters. Returns a plan dict."""
-    tpl = TEMPLATES.get(template)
-    if tpl is None:
-        raise UnknownTemplate(f"no template {template!r}; known: {', '.join(sorted(TEMPLATES))}")
+    tpl = get_template(template)
     params = {"channel_id": channel_id, "length_s": length_s, "style": style, "budget_usd": budget_usd}
     try:
         validate_args(tpl.params_schema, params)
@@ -402,7 +420,7 @@ async def _run_work_order(
     handlers = handlers if handlers is not None else STAGE_HANDLERS
     wo = store.get(work_order_id)
     channel_id = wo["channel_id"]
-    rights_gated = TEMPLATES[wo["template"]].rights_status not in NOT_RIGHTS_GATED
+    rights_gated = get_template(wo["template"]).rights_status not in NOT_RIGHTS_GATED
     if wo["status"] == "done":
         stages = store.stages(work_order_id)
         return {"status": "done", "stages_done": len(stages), "stages_total": len(stages)}
@@ -505,8 +523,10 @@ def build_work_order_operation(project_id: str, payload: dict):
         from .approvals import ApprovalStore  # noqa: PLC0415 - ladder.py imports this module
 
         from .shorts import register_shorts_handlers  # noqa: PLC0415 - the real stage handlers of the Shorts crew
+        from .viral import register_viral_handlers  # noqa: PLC0415
 
         register_shorts_handlers()
+        register_viral_handlers()
         bus = MessageBus()
         from .shorts.hooks import default_ladder  # noqa: PLC0415 - Plan F: Atlas fix and alternative recipes, peer ask, re-plan, frontier consult
 
@@ -530,7 +550,7 @@ def enqueue_work_order(db, work_order_id: str, *, enqueue: Optional[Callable] = 
     wo = store.get(work_order_id)
     if store.holds_live_job(work_order_id):
         raise ValueError(f"work order {work_order_id} is already queued or running")
-    tpl = TEMPLATES[wo["template"]]
+    tpl = get_template(wo["template"])
     project = project_service.create_project(
         db, f"Studio Team {wo['template']} {work_order_id}", "LOCAL_FOLDER", tpl.rights_status,
         project_settings={"kind": "studio_work_order", "channel_id": wo["channel_id"], "work_order_id": work_order_id},

@@ -520,7 +520,10 @@ def build_ass(r, plan):
             ev.append(f"Dialogue: 1,{mr.ass_time(sc['start'] + 0.1)},{mr.ass_time(sc['start'] + sc['d'])},Hook,,0,0,0,,{{\\c&H002020FF&\\fad(80,80)}}{sc['tag']}")
         if not sc.get("words"):
             continue
-        words, tms = sc["line"].upper().replace('"', "").split(), sc["words"]
+        text = (sc.get("line") or sc.get("cap") or "").upper().replace('"', "")
+        if not text:
+            continue
+        words, tms = text.split(), sc["words"]
         chunks, cur = [], []
         for i, w in enumerate(words):
             cur.append(i)
@@ -588,6 +591,12 @@ def build(r, scale, allow_stills):
             sc["a"], sc["trim"] = v.size / SR, i0 / SR
             sc["d"] = max(2.1, np.ceil((sc["a"] + LEAD + TAIL) / grid - 1e-6) * grid)
             sc["words"] = [(max(0.0, a - sc["trim"]), max(0.0, b - sc["trim"])) for a, b in word_times(d, sc, stt)]
+        elif s.get("cap"):  # caption with no voice: the shot is timed by `dur`, the words spread across it
+            sc["d"] = max(grid, round(s.get("dur", 2.6) / grid) * grid)
+            words = s["cap"].split()
+            a, b = LEAD, max(LEAD + 0.2, sc["d"] - TAIL)
+            edges = np.concatenate([[0], np.cumsum([len(x) for x in words])]) / sum(len(x) for x in words)
+            sc["words"] = [(a + (b - a) * edges[i], a + (b - a) * edges[i + 1]) for i in range(len(words))]
         else:
             sc["d"] = max(grid, round(s["dur"] / grid) * grid)
         sc["start"] = t
@@ -622,8 +631,9 @@ def build(r, scale, allow_stills):
 
     # sound effects: planned per shot from what the shot shows and says (tools/reels/sfx_plan.py); the report is written next to the video
     import sfx_plan as sp
-    shots = [sp.Shot(sc["i"], sc["start"], sc["start"] + sc["d"], sc.get("img", ""), sc.get("act", ""), sc.get("line", ""),
-                     [(sc["start"] + LEAD + a, sc["start"] + LEAD + b, tok) for (a, b), tok in zip(sc.get("words", []), sc.get("line", "").split())],
+    shots = [sp.Shot(sc["i"], sc["start"], sc["start"] + sc["d"], sc.get("img", ""), sc.get("act", ""), sc.get("line") or sc.get("cap", ""),
+                     [(sc["start"] + LEAD + a, sc["start"] + LEAD + b, tok)
+                      for (a, b), tok in zip(sc.get("words", []), (sc.get("line") or sc.get("cap", "")).split())],
                      sc.get("beat", ""), sc["tr"], tuple(c[0] for c in sc["cam"]), None, tuple(sc.get("sfx", ()))) for sc in plan]
     cplan = sp.plan_shots(shots, total, cine=True)
     bus = sp.render(cplan, np.pad(voice, (0, max(0, n - voice.size)))[:n], SR)
@@ -636,13 +646,13 @@ def build(r, scale, allow_stills):
     # ---- captions + timeline report
     (d / "captions.ass").write_text(build_ass(r, plan), encoding="utf-8")
     (d / "timeline.json").write_text(json.dumps([dict(i=s["i"], start=round(s["start"], 3), d=round(s["d"], 3), tr=s["tr"], grade=s["grade"],
-                                                    cam=[c[0] for c in s["cam"]], line=s.get("line", "")) for s in plan], indent=1), encoding="utf-8")
+                                                    cam=[c[0] for c in s["cam"]], line=s.get("line") or s.get("cap", "")) for s in plan], indent=1), encoding="utf-8")
 
     # ---- video
     final = d / (f"{r['slug']}.mp4" if scale == 1 else f"{r['slug']}_preview.mp4")
     ff = subprocess.Popen(["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
                            "-i", "mix.wav", "-vf", f"subtitles=captions.ass{'' if scale == 1 else ',scale=' + str(W) + ':' + str(H)}",
-                           "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-c:v", "libx264", "-crf", "17", "-preset", "medium", "-pix_fmt", "yuv420p",
+                           "-af", "loudnorm=I=-14:TP=-2.0:LRA=11", "-c:v", "libx264", "-crf", "17", "-preset", "medium", "-pix_fmt", "yuv420p",
                            "-c:a", "aac", "-b:a", "192k", "-t", f"{total:.3f}", "-movflags", "+faststart", final.name], stdin=subprocess.PIPE, cwd=d)
     srcs: dict = {}
 

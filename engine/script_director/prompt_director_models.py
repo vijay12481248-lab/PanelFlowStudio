@@ -48,7 +48,7 @@ class FourTierStyleAnchor(BaseModel):
 
 class TechnicalConstraints(BaseModel):
     """Inviolable technical bounding box issued by the Prompt Director to creative agents."""
-    image_engine: ImageEngineModel = Field(default=ImageEngineModel.HIDREAM_I1_FAST)
+    image_engine: ImageEngineModel = Field(default=ImageEngineModel.ZIMAGE_TURBO)
     video_engine: VideoEngineModel = Field(default=VideoEngineModel.FAST_H3)
     voice_engine: VoiceEngineModel = Field(default=VoiceEngineModel.KOKORO)
     music_engine: MusicEngineModel = Field(default=MusicEngineModel.ACE_STEP)

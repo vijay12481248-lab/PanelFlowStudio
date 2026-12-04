@@ -190,7 +190,7 @@ def pick_beats(story: OriginalStory, max_clips: int | None = None) -> list[str]:
 
 
 def release_ollama() -> None:
-    """Unload the local LLM so H3 has the VRAM (they do not fit together); Ollama reloads it on the next request. Best effort."""
+    """Unload the local LLM so GPU video/audio has VRAM (Ollama reloads it on next request). Best effort."""
     try:
         import httpx
 
@@ -199,6 +199,12 @@ def release_ollama() -> None:
         provider = llm_registry.get_ollama_provider()
         for model in {provider.vision_model, provider.text_model, provider.reasoning_model, provider.narration_model}:
             httpx.post(f"{provider.endpoint_url}/api/generate", json={"model": model, "keep_alive": 0}, timeout=20.0)
+    except Exception:
+        pass
+    try:
+        from engine.system.resources import resource_manager
+
+        resource_manager.prepare_vram_for_sync("comfyui", wait_s=1.0)
     except Exception:
         pass
 

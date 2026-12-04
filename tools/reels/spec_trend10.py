@@ -42,6 +42,9 @@ def reel(slug, title, hook, voice, music, bpm, style, tags, scenes):
 
 
 def S(voice, img, act, line, cam, tr, grade, sfx=()):
+    cam = list(cam)
+    if cam[0][1] > 0:   # cine.py needs a camera shot that starts at 0.0 (a scene whose only move is a late punch crashed it)
+        cam.insert(0, ("push", 0.0, cam[0][2]))
     return dict(voice=voice, img=img, act=act, line=line, cam=cam, tr=tr, grade=grade, sfx=list(sfx))
 
 
@@ -62,7 +65,7 @@ REELS = [
         S("aria_bright", f"{FRIEND} kindly patting the stiff pale shoulder of {FAN}, a warm sympathetic smile, living room",
           "the friend pats the fan's shoulder gently",
           "Don't worry. Next episode is in seven days.", [PULL], "cut", "day", [("ding", 0.2)]),
-        S("marcus_young", f"exactly one person: {FAN} sitting alone on a couch covered in cobwebs, dust and a huge pile of empty snack bags, a tiny spider hanging beside him, thumbs up with a calm happy grin",
+        S("marcus_young", f"exactly one person: {FAN} sitting alone on a couch covered in cobwebs, dust and a huge pile of plain blank unprinted snack wrappers, a tiny spider hanging beside him, thumbs up with a calm happy grin",
           "the fan sits perfectly still and gives a thumbs up while a tiny spider lowers on its thread",
           "Fine. I'll wait right here. Bring snacks.", [PUSH, PUNCH], "zoom", "warm", [("rimshot", 2.6)]),
     ]),
@@ -179,7 +182,7 @@ REELS = [
         S("marcus_male", f"{BUDDY} leaning back relaxed in a cinema seat with a big plain brown paper bag of popcorn, a tense wide-eyed {GIRL} sits next to him",
           "he leans back and munches popcorn calmly",
           "It's only a movie. Relax.", [PUSH], "dip", "night", [("click", 0.3)]),
-        S("aria_female", f"{GIRL} whispering with huge terrified eyes pointing at the big cinema screen glowing orange, cinema seats",
+        S("aria_female", f"{GIRL} in a plain purple hoodie with no print and no logo whispering with huge terrified eyes pointing at the big cinema screen glowing orange, cinema seats",
           "she points at the screen with huge eyes",
           "The monster just stepped on the whole city!", [PUSH, PUNCH], "cut", "alarm", [("boom", 0.2)]),
         S("marcus_male", f"{BUDDY} sliding down in his seat with a big plain brown paper bag on his head like a helmet, only his wide eyes visible",
@@ -188,7 +191,7 @@ REELS = [
         S("aria_female", f"{GIRL} laughing with her hand over her mouth, pointing at {BUDDY} who wears a plain brown paper bag on his head",
           "she laughs and points at the paper bag",
           "You're wearing the paper bag!", [PULL], "whip", "night", [("rimshot", 0.8)]),
-        S("marcus_male", f"{BUDDY} with the paper bag still on his head giving a thumbs up, popcorn scattered on the floor",
+        S("marcus_male", f"{BUDDY} with a completely blank smooth plain brown paper bag (no marks, no drawings, no letters) still on his head giving a thumbs up, popcorn scattered on the floor",
           "he gives a thumbs up from inside the paper bag",
           "It's... a very strong bag.", [PUSH], "zoom", "night", [("boing", 0.5), ("rimshot", 1.5)]),
     ]),

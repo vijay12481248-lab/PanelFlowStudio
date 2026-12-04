@@ -36,6 +36,16 @@ import {
   deleteAudioClip,
   applyAudioContractToState,
 } from "./audioAdapter";
+import {
+  AudioPeaks,
+  VisualTrack,
+  Layer2Track,
+  NarrationTrack,
+  MotionFXTrack,
+  MusicTrack,
+  SfxTrack,
+} from "./tracks";
+import { TimelineEngine } from "./engine/timelineEngine";
 
 const timelineTrackAliases: Record<string, string> = {
   Narration: "narration", Visuals: "visuals", "Layer 2": "layer2",
@@ -60,18 +70,6 @@ export function toggleTimelineTrackState(state: StoryEditorState, key: string, p
     },
   };
 }
-
-// Never synthesize a waveform: only measured audio amplitudes carry bars.
-const AudioPeaks: React.FC<{ peaks?: number[] }> = ({ peaks }) => {
-  const measured = peaks?.length && peaks.every(Number.isFinite);
-  return measured ? (
-    <span data-waveform="measured" role="img" aria-label="Measured audio waveform" className="pf-timeline-waveform">
-      {peaks.map((peak, idx) => <span key={idx} style={{ height: `${Math.max(1, Math.min(1, Math.abs(peak)) * 18)}px` }} />)}
-    </span>
-  ) : (
-    <span data-waveform="unmeasured" role="img" aria-label="Audio waveform not measured" title="Waveform not measured" className="pf-timeline-audio-bar" />
-  );
-};
 
 export const StoryEditorTimeline: React.FC<StoryEditorTimelineProps> = ({
   state,
@@ -159,6 +157,35 @@ export const StoryEditorTimeline: React.FC<StoryEditorTimelineProps> = ({
 
   const timedScenes = resolveSceneTiming(state.scenes);
   const totalDurationSec = sceneTimelineDuration(timedScenes);
+
+  // Dedicated headless timeline engine synchronizer
+  const timelineEngineRef = useRef<TimelineEngine | null>(null);
+  if (!timelineEngineRef.current) {
+    timelineEngineRef.current = new TimelineEngine({
+      duration: totalDurationSec,
+      fps: 30,
+    });
+  }
+
+  useEffect(() => {
+    const engine = timelineEngineRef.current;
+    if (!engine) return;
+    engine.setDuration(totalDurationSec);
+  }, [totalDurationSec]);
+
+  useEffect(() => {
+    const engine = timelineEngineRef.current;
+    if (!engine) return;
+    if (Math.abs(engine.currentTime - state.playhead_sec) > 0.01) {
+      engine.setTime(state.playhead_sec, false);
+    }
+  }, [state.playhead_sec]);
+
+  useEffect(() => {
+    return () => {
+      timelineEngineRef.current?.dispose();
+    };
+  }, []);
 
   // Pixels per second based on zoom slider (zoom_level 50 to 250)
   const pxPerSec = 40 * (state.zoom_level / 100);
@@ -1644,1127 +1671,117 @@ export const StoryEditorTimeline: React.FC<StoryEditorTimelineProps> = ({
             </div>
 
             {/* TRACK 1: Narration Track */}
-            <div data-timeline-lane="Narration" {...laneProps("Narration")} className="h-8 border-b border-edge/30 relative flex items-center bg-ink/40">
-              {state.narration_clips.map((narration) => {
-                const clipLeft = narration.start_time_sec * pxPerSec;
-                const clipWidth = Math.max(48, narration.duration_sec * pxPerSec);
-                const isSelected =
-                  state.selected_object?.type === "narration" && state.selected_object.id === narration.id;
-                const isLinked = narration.linked_to_scene !== false;
-
-                return (
-                  <div
-                    key={narration.id}
-                    draggable={!getTimelineTrackState(state.track_states, "Narration").locked}
-                    onDragStart={(e) => {
-                      setDraggingNarration(null);
-                      e.dataTransfer.setData(
-                        "application/panelflow-narration-reorder",
-                        JSON.stringify({ narrationId: narration.id, startTimeSec: narration.start_time_sec })
-                      );
-                      e.dataTransfer.effectAllowed = "move";
-                    }}
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      e.dataTransfer.dropEffect = "move";
-                      setDragOverNarrationId(narration.id);
-                    }}
-                    onDragLeave={() => {
-                      if (dragOverNarrationId === narration.id) setDragOverNarrationId(null);
-                    }}
-                    onDrop={(e) => {
-                      e.stopPropagation();
-                      e.preventDefault();
-                      setDragOverNarrationId(null);
-                      const narrData = e.dataTransfer.getData("application/panelflow-narration-reorder");
-                      if (narrData) {
-                        try {
-                          const { narrationId: fromNarrId } = JSON.parse(narrData);
-                          handleSwapNarrationClips(fromNarrId, narration.id);
-                        } catch (err) {
-                          console.error(err);
-                        }
-                      }
-                    }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onUpdateState((s) => ({
-                        ...s,
-                        selected_object: { type: "narration", id: narration.id },
-                      }));
-                    }}
-                    onDoubleClick={(e) => {
-                      e.stopPropagation();
-                      onOpenNarrationStudio?.(narration.id);
-                    }}
-                    onMouseDown={(e) => {
-                      // Allow horizontal drag to shift unlinked narration or fine-tune
-                      e.stopPropagation();
-                      setDraggingNarration({
-                        id: narration.id,
-                        startMouseX: e.clientX,
-                        initialStartSec: narration.start_time_sec,
-                      });
-                    }}
-                    className={`absolute h-6 rounded-md px-1.5 flex items-center justify-between text-xs font-mono border transition-all cursor-move select-none ${
-                      dragOverNarrationId === narration.id
-                        ? "bg-ok/60 border-info ring-2 ring-info shadow-lg"
-                        : isSelected
-                        ? "bg-ok/30 border-ok text-ok ring-1 ring-ok shadow-md"
-                        : narration.status === "OUTDATED"
-                        ? "bg-warn/70 border-warn text-warn hover:bg-warn/70"
-                        : "bg-ok/60 border-ok/40 text-ok hover:bg-ok/60"
-                    }`}
-                    style={{
-                      left: `${clipLeft}px`,
-                      width: `${clipWidth}px`,
-                    }}
-                    title={`Double-click to open Narration Studio\nSpeaker: ${narration.speaker || "Narrator"}\nReview: ${narration.review_status || "DRAFT"}\nAudio: ${narration.status}`}
-                  >
-                    {/* Left: Speaker chip, Emotion tag, & Script text preview */}
-                    <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden mr-1">
-                      <span className="px-1 py-0.2 rounded bg-navy border border-edge/80 text-[8px] font-bold text-fg-dim shrink-0" title={`Speaker: ${narration.speaker || "Narrator"}`}>
-                        {(narration.speaker || "N").slice(0, 3).toUpperCase()}
-                      </span>
-                      {narration.emotion && (
-                        <span className="px-1 py-0.2 rounded bg-accent/80 border border-accent/50 text-[8px] font-semibold text-info shrink-0 hidden sm:inline-block" title={`Emotion: ${narration.emotion}`}>
-                          {narration.emotion}
-                        </span>
-                      )}
-                      <span className="truncate text-[10px] font-medium text-ok">
-                        "{narration.text}"
-                      </span>
-                    </div>
-
-                    {/* Right: Revision tag, Review status, Audio status dot, Link toggle, Waveform */}
-                    <div className="flex items-center gap-1 shrink-0 z-10">
-                      <span className="text-[8px] font-mono text-fg-faint hidden md:inline-block" title={`Text Revision #${narration.text_revision || 1}`}>
-                        r{narration.text_revision || 1}
-                      </span>
-                      {/* Review Status Badge */}
-                      {narration.review_status === "APPROVED" ? (
-                        <span className="px-1 py-0.5 rounded bg-ok/20 text-ok text-[8px] font-bold border border-ok/60 flex items-center justify-center" title="Review: Approved">
-                          <Icons.Check className="w-2.5 h-2.5" />
-                        </span>
-                      ) : narration.review_status === "NEEDS_REVIEW" ? (
-                        <span className="px-1 py-0.5 rounded bg-warn/20 text-warn text-[8px] font-bold border border-warn/60 flex items-center justify-center" title="Review: Needs Review">
-                          <Icons.AlertTriangle className="w-2.5 h-2.5" />
-                        </span>
-                      ) : (
-                        <span className="px-1 py-0.5 rounded bg-navy text-fg-dim text-[8px] font-mono border border-edge" title="Review: Draft">
-                          D
-                        </span>
-                      )}
-
-                      {/* Audio Generation Status */}
-                      {narration.status === "OUTDATED" ? (
-                        <span className="px-1 py-0.5 rounded bg-warn/20 text-warn font-bold border border-warn text-[8px] animate-pulse flex items-center justify-center" title="Audio Take Outdated">
-                          <Icons.AlertTriangle className="w-2.5 h-2.5 text-warn" />
-                        </span>
-                      ) : narration.status === "READY" ? (
-                        <span className="w-2 h-2 rounded-full bg-ok inline-block shadow-[0_0_6px_rgba(70,214,163,0.8)]" title="Audio Take Ready" />
-                      ) : narration.status === "PROCESSING" ? (
-                        <span className="text-info flex items-center" title="Audio Generating">
-                          <Icons.Rotate className="w-2.5 h-2.5 animate-spin" />
-                        </span>
-                      ) : (
-                        <span className="text-info text-[8px] font-mono" title={narration.status}>
-                          Q
-                        </span>
-                      )}
-
-                      {/* Link / Unlink Button */}
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleToggleNarrationLink(narration.id);
-                        }}
-                        className={`p-1 rounded text-[8px] font-bold border transition-colors flex items-center justify-center ${
-                          isLinked
-                            ? "bg-ok/60 border-ok text-ok"
-                            : "bg-flat border-edge text-fg-dim hover:text-white"
-                        }`}
-                        aria-label={isLinked ? "Linked to scene (shifts with scene)" : "Unlinked (independent time)"}
-                        title={isLinked ? "Linked to scene (shifts with scene)" : "Unlinked (independent time)"}
-                      >
-                        {isLinked ? (
-                          <Icons.Link className="w-2.5 h-2.5 text-ok" />
-                        ) : (
-                          <Icons.Unlink className="w-2.5 h-2.5 text-fg-dim" />
-                        )}
-                      </button>
-
-                      <AudioPeaks />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            <NarrationTrack
+              narrationClips={state.narration_clips}
+              selectedObject={state.selected_object}
+              dragOverNarrationId={dragOverNarrationId}
+              pxPerSec={pxPerSec}
+              isLocked={getTimelineTrackState(state.track_states, "Narration").locked}
+              laneProps={laneProps("Narration")}
+              onSelectNarration={(id) => onUpdateState((s) => ({ ...s, selected_object: { type: "narration", id } }))}
+              onOpenNarrationStudio={onOpenNarrationStudio}
+              onToggleNarrationLink={handleToggleNarrationLink}
+              onSetDragOverNarrationId={setDragOverNarrationId}
+              onSetDraggingNarration={setDraggingNarration}
+              onSwapNarrationClips={handleSwapNarrationClips}
+            />
 
             {/* TRACK 2: Visuals Track (Filmstrip Scenes + Drop Indicators + Trim Handles) */}
-            <div
-              data-timeline-lane="Visuals"
-              {...laneProps("Visuals")}
-              onDragOver={(e) => {
-                const hasPanel = e.dataTransfer.types.some((t) => t === "application/panelflow-panel" || t === "text/plain");
-                const hasReorder = e.dataTransfer.types.some((t) => t === "application/panelflow-scene-reorder" || t === "application/panelflow-layer-move");
-                if (hasPanel || hasReorder) {
-                  e.preventDefault();
-                  e.dataTransfer.dropEffect = hasReorder ? "move" : "copy";
-                }
-              }}
-              onDrop={(e) => {
-                e.stopPropagation();
-                const rawPanel = e.dataTransfer.getData("application/panelflow-panel") || e.dataTransfer.getData("text/plain");
-                if (rawPanel) {
-                  try {
-                    const parsed = JSON.parse(rawPanel);
-                    if (parsed.panelId || parsed.pageId) {
-                      e.preventDefault();
-                      handleInsertSceneFromPanel(parsed, state.scenes.length);
-                    }
-                  } catch (err) {}
-                }
-              }}
-              className="h-10 border-b border-edge/30 relative flex items-center bg-ink/40"
-            >
-              {(() => {
-                return timedScenes.map((scene, idx) => {
-                  const clipLeft = scene.start_time_sec * pxPerSec;
-                  const clipWidth = Math.max(1, scene.duration_sec * pxPerSec);
-                  const isSelected = selectedSceneId === scene.id;
-                  const isDragOverScene = dragOverSceneId === scene.id;
-                  const isInsertTargetBefore = dragOverInsertIndex === idx;
-
-                  return (
-                    <React.Fragment key={scene.id}>
-                      {/* Inter-scene drop zone BEFORE this scene */}
-                      <div
-                        onDragOver={(e) => {
-                          e.preventDefault();
-                          e.dataTransfer.dropEffect = visualDropEffect(e.dataTransfer);
-                          setDragOverInsertIndex(idx);
-                        }}
-                        onDragLeave={() => {
-                          if (dragOverInsertIndex === idx) setDragOverInsertIndex(null);
-                        }}
-                        onDrop={(e) => {
-                          e.stopPropagation();
-                          e.preventDefault();
-                          setDragOverInsertIndex(null);
-                          const panelData = e.dataTransfer.getData("application/panelflow-panel") || e.dataTransfer.getData("text/plain");
-                          const reorderData = e.dataTransfer.getData("application/panelflow-scene-reorder");
-                          const layerMoveData = e.dataTransfer.getData("application/panelflow-layer-move");
-
-                          if (panelData) {
-                            try {
-                              const parsed = JSON.parse(panelData);
-                              if (parsed.panelId || parsed.pageId) {
-                                handleInsertSceneFromPanel(parsed, idx);
-                              }
-                            } catch (err) {
-                              console.error(err);
-                            }
-                          } else if (reorderData) {
-                            try {
-                              const { fromIndex } = JSON.parse(reorderData);
-                              handleReorderScenes(fromIndex, idx);
-                            } catch (err) {
-                              console.error(err);
-                            }
-                          } else if (layerMoveData) {
-                            try {
-                              const { layerId, fromSceneId } = JSON.parse(layerMoveData);
-                              // Extract layer into new scene
-                              const fromScene = state.scenes.find((s) => s.id === fromSceneId);
-                              const targetLayer = fromScene?.layers.find((l) => l.id === layerId);
-                              if (targetLayer) {
-                                handleInsertSceneFromPanel(
-                                  {
-                                    pageId: targetLayer.source_page_id,
-                                    panelId: targetLayer.source_panel_id,
-                                    pageSequence: targetLayer.page_sequence,
-                                    crop: targetLayer.crop,
-                                    imageUrl: targetLayer.image_url,
-                                    name: targetLayer.name,
-                                  },
-                                  idx
-                                );
-                                // remove from source scene
-                                onUpdateState((prev) => ({
-                                  ...prev,
-                                  scenes: prev.scenes.map((sc) => {
-                                    if (sc.id !== fromSceneId) return sc;
-                                    return { ...sc, layers: sc.layers.filter((l) => l.id !== layerId) };
-                                  }),
-                                }));
-                              }
-                            } catch (err) {
-                              console.error(err);
-                            }
-                          }
-                        }}
-                        className="absolute h-10 w-1 -ml-0.5 z-20 flex items-center justify-center cursor-pointer"
-                        style={{ left: `${clipLeft}px` }}
-                      >
-                        {isInsertTargetBefore && (
-                          <div className="pointer-events-none w-1.5 h-8 bg-info rounded-full shadow-[0_0_8px_#22d3ee] animate-pulse" />
-                        )}
-                      </div>
-
-                      {/* Transition badge if scene has entrance transition */}
-                      {scene.transition_in && scene.transition_in !== "none" && (
-                        <div
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onSelectScene(scene.id);
-                            onSelectMotionBadge?.(scene.id);
-                          }}
-                          className="absolute -top-2 z-30 px-1.5 py-0.5 rounded-full bg-ink border border-accent/80 text-[9px] font-bold text-info shadow-md flex items-center gap-1 cursor-pointer hover:bg-flat hover:border-accent"
-                          style={{ left: `${clipLeft + 4}px` }}
-                          title={`Transition: ${scene.transition_in} (${scene.transition_duration_sec ?? 0.5}s)`}
-                        >
-                          <Icons.Sparkles className="w-2.5 h-2.5 text-info" />
-                          <span className="capitalize">{scene.transition_in.replace(/_/g, " ")}</span>
-                        </div>
-                      )}
-
-                      {/* Scene Clip */}
-                      <div
-                        title={scene.title}
-                        draggable={!getTimelineTrackState(state.track_states, "Visuals").locked}
-                        onDragStart={(e) => {
-                          e.dataTransfer.setData(
-                            "application/panelflow-scene-reorder",
-                            JSON.stringify({ sceneId: scene.id, fromIndex: idx })
-                          );
-                          e.dataTransfer.effectAllowed = "move";
-                        }}
-                        onDragOver={(e) => {
-                          e.preventDefault();
-                          e.dataTransfer.dropEffect = visualDropEffect(e.dataTransfer);
-                          setDragOverSceneId(scene.id);
-                        }}
-                        onDragLeave={() => {
-                          if (dragOverSceneId === scene.id) setDragOverSceneId(null);
-                        }}
-                        onDrop={(e) => {
-                          e.stopPropagation();
-                          e.preventDefault();
-                          setDragOverSceneId(null);
-                          const panelData = e.dataTransfer.getData("application/panelflow-panel") || e.dataTransfer.getData("text/plain");
-                          const layerMoveData = e.dataTransfer.getData("application/panelflow-layer-move");
-                          const reorderData = e.dataTransfer.getData("application/panelflow-scene-reorder");
-                          const motionData = e.dataTransfer.getData("application/panelflow-motion-move");
-                          const narrData = e.dataTransfer.getData("application/panelflow-narration-reorder");
-
-                          if (panelData) {
-                            try {
-                              const parsed = JSON.parse(panelData);
-                              if (parsed.panelId || parsed.pageId) {
-                                if (e.altKey) {
-                                  handleAddLayerToScene(parsed, scene.id);
-                                } else {
-                                  handleReplaceSceneVisual(parsed, scene.id);
-                                }
-                              }
-                            } catch (err) {
-                              console.error(err);
-                            }
-                          } else if (reorderData) {
-                            try {
-                              const { fromIndex } = JSON.parse(reorderData);
-                              handleSwapScenes(fromIndex, idx);
-                            } catch (err) {
-                              console.error(err);
-                            }
-                          } else if (layerMoveData) {
-                            try {
-                              const { layerId, fromSceneId } = JSON.parse(layerMoveData);
-                              handleMoveLayer(layerId, fromSceneId, scene.id);
-                            } catch (err) {
-                              console.error(err);
-                            }
-                          } else if (motionData) {
-                            try {
-                              handleTransferOrSwapMotion(JSON.parse(motionData), scene.id);
-                            } catch (err) {
-                              console.error(err);
-                            }
-                          } else if (narrData) {
-                            try {
-                              const { narrationId } = JSON.parse(narrData);
-                              handleAttachNarrationToScene(narrationId, scene.id);
-                            } catch (err) {
-                              console.error(err);
-                            }
-                          }
-                        }}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onSelectScene(scene.id);
-                        }}
-                        className={`absolute h-8 rounded-lg overflow-hidden flex items-center border transition-all cursor-pointer shadow-md group ${
-                          isDragOverScene
-                            ? "bg-info/80 border-info ring-2 ring-info/80"
-                            : isSelected
-                            ? "bg-accent/20 border-accent ring-2 ring-accent/50"
-                            : "bg-accent/70 border-accent hover:border-accent"
-                        }`}
-                        style={{
-                          left: `${clipLeft}px`,
-                          width: `${clipWidth}px`,
-                        }}
-                      >
-                        {/* Left Trim Handle */}
-                        <div
-                          onMouseDown={(e) => {
-                            e.stopPropagation();
-                            setTrimming({
-                              type: "scene",
-                              id: scene.id,
-                              edge: "left",
-                              startMouseX: e.clientX,
-                              initialDuration: scene.duration_sec,
-                            });
-                          }}
-                          className="absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-info/80 z-20 transition-colors"
-                          data-timeline-trim
-                          title="Drag to trim left boundary"
-                        />
-
-                        {/* Filmstrip thumbnails */}
-                        <div className="flex items-center h-full w-full overflow-hidden pointer-events-none px-1">
-                          {scene.layers.length > 0 ? (
-                            scene.layers.map((ly) => (
-                              <img
-                                key={ly.id}
-                                src={getLayerImageUrl(ly)}
-                                alt="Scene strip"
-                                className="h-full w-10 object-cover border-r border-edge shrink-0 rounded-sm mr-1"
-                              />
-                            ))
-                          ) : (
-                            <span className="text-[10px] text-fg-faint px-2 italic">Blank scene</span>
-                          )}
-                          <span className="text-[10px] font-bold text-fg truncate">
-                            {scene.title}
-                          </span>
-                          {isDragOverScene && (
-                            <span className="ml-auto text-[9px] bg-info text-black px-1.5 py-0.5 rounded font-bold shrink-0 shadow">
-                              Replace Visual
-                            </span>
-                          )}
-                        </div>
-
-                        {/* Delete Scene / Panel Clip Button */}
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onDeleteScene(scene.id);
-                          }}
-                          className={`absolute right-1 top-1/2 -translate-y-1/2 p-1 rounded bg-ink/80 hover:bg-bad text-fg-dim hover:text-white transition-all z-30 shadow ${
-                            isSelected ? "opacity-90" : "opacity-0 group-hover:opacity-100"
-                          }`}
-                          title={`Delete ${scene.title} from timeline (Del)`}
-                          aria-label={`Delete ${scene.title}`}
-                        >
-                          <Icons.Trash className="w-3 h-3 pointer-events-none" />
-                        </button>
-
-                        {/* Right Trim Handle */}
-                        <div
-                          onMouseDown={(e) => {
-                            e.stopPropagation();
-                            setTrimming({
-                              type: "scene",
-                              id: scene.id,
-                              edge: "right",
-                              startMouseX: e.clientX,
-                              initialDuration: scene.duration_sec,
-                            });
-                          }}
-                          className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-info/80 z-20 transition-colors"
-                          data-timeline-trim
-                          title="Drag to trim right boundary"
-                        />
-                      </div>
-                    </React.Fragment>
-                  );
-                });
-              })()}
-
-              {/* Inter-scene drop zone AFTER the last scene */}
-              {(() => {
-                const totalSec = sceneTimelineDuration(timedScenes);
-                const endLeft = totalSec * pxPerSec;
-                const lastIdx = state.scenes.length;
-                const isTarget = dragOverInsertIndex === lastIdx;
-
-                return (
-                  <div
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      e.dataTransfer.dropEffect = visualDropEffect(e.dataTransfer);
-                      setDragOverInsertIndex(lastIdx);
-                    }}
-                    onDragLeave={() => {
-                      if (dragOverInsertIndex === lastIdx) setDragOverInsertIndex(null);
-                    }}
-                    onDrop={(e) => {
-                      e.stopPropagation();
-                      e.preventDefault();
-                      setDragOverInsertIndex(null);
-                      const panelData = e.dataTransfer.getData("application/panelflow-panel") || e.dataTransfer.getData("text/plain");
-                      const reorderData = e.dataTransfer.getData("application/panelflow-scene-reorder");
-                      if (panelData) {
-                        try {
-                          const parsed = JSON.parse(panelData);
-                          if (parsed.panelId || parsed.pageId) {
-                            handleInsertSceneFromPanel(parsed, lastIdx);
-                          }
-                        } catch (err) {
-                          console.error(err);
-                        }
-                      } else if (reorderData) {
-                        try {
-                          const { fromIndex } = JSON.parse(reorderData);
-                          handleReorderScenes(fromIndex, lastIdx);
-                        } catch (err) {
-                          console.error(err);
-                        }
-                      }
-                    }}
-                    className="absolute h-10 w-8 flex items-center justify-center cursor-pointer z-20"
-                    style={{ left: `${endLeft}px` }}
-                  >
-                    {isTarget && (
-                      <div className="pointer-events-none w-1.5 h-8 bg-info rounded-full shadow-[0_0_8px_#22d3ee] animate-pulse" />
-                    )}
-                  </div>
-                );
-              })()}
-            </div>
+            <VisualTrack
+              timedScenes={timedScenes}
+              rawScenes={state.scenes}
+              selectedSceneId={selectedSceneId}
+              dragOverSceneId={dragOverSceneId}
+              dragOverInsertIndex={dragOverInsertIndex}
+              pxPerSec={pxPerSec}
+              isLocked={getTimelineTrackState(state.track_states, "Visuals").locked}
+              laneProps={laneProps("Visuals")}
+              getLayerImageUrl={getLayerImageUrl}
+              visualDropEffect={visualDropEffect}
+              onSelectScene={onSelectScene}
+              onDeleteScene={onDeleteScene}
+              onSelectMotionBadge={onSelectMotionBadge}
+              onSetDragOverInsertIndex={setDragOverInsertIndex}
+              onSetDragOverSceneId={setDragOverSceneId}
+              onSetTrimming={setTrimming}
+              onInsertSceneFromPanel={handleInsertSceneFromPanel}
+              onReorderScenes={handleReorderScenes}
+              onSwapScenes={handleSwapScenes}
+              onReplaceSceneVisual={handleReplaceSceneVisual}
+              onAddLayerToScene={handleAddLayerToScene}
+              onMoveLayer={handleMoveLayer}
+              onTransferOrSwapMotion={handleTransferOrSwapMotion}
+              onAttachNarrationToScene={handleAttachNarrationToScene}
+              onUpdateState={onUpdateState}
+            />
 
             {/* TRACK 3: Layers Track (Independent Layer Blocks + Trim Handles) */}
-            <div data-timeline-lane="Layer 2" {...laneProps("Layer 2")} className="h-8 border-b border-edge/30 relative flex items-center bg-ink/40">
-              {(() => {
-                return timedScenes.map((scene) => {
-                  const clipLeft = scene.start_time_sec * pxPerSec;
-
-                  return scene.layers.map((ly) => {
-                    const startOffset = ly.start_offset_sec ?? 0;
-                    const duration = ly.duration_sec ?? scene.duration_sec;
-                    const lLeft = clipLeft + startOffset * pxPerSec;
-                    const visibleDuration = Math.max(0, Math.min(duration, scene.duration_sec - startOffset));
-                    if (visibleDuration <= 0) return null;
-                    const lWidth = Math.max(1, visibleDuration * pxPerSec);
-                    const isSelected =
-                      state.selected_object?.type === "layer" && state.selected_object.id === ly.id;
-
-                    return (
-                      <div
-                        key={ly.id}
-                        draggable={!getTimelineTrackState(state.track_states, "Layer 2").locked && !ly.locked}
-                        onDragStart={(e) => {
-                          e.dataTransfer.setData(
-                            "application/panelflow-layer-move",
-                            JSON.stringify({ layerId: ly.id, fromSceneId: scene.id })
-                          );
-                          e.dataTransfer.effectAllowed = "move";
-                        }}
-                        onDragOver={(e) => {
-                          e.preventDefault();
-                          e.dataTransfer.dropEffect = visualDropEffect(e.dataTransfer);
-                          setDragOverLayerId(ly.id);
-                        }}
-                        onDragLeave={() => {
-                          if (dragOverLayerId === ly.id) setDragOverLayerId(null);
-                        }}
-                        onDrop={(e) => {
-                          e.stopPropagation();
-                          e.preventDefault();
-                          setDragOverLayerId(null);
-                          const panelData = e.dataTransfer.getData("application/panelflow-panel") || e.dataTransfer.getData("text/plain");
-                          const layerMoveData = e.dataTransfer.getData("application/panelflow-layer-move");
-
-                          if (panelData) {
-                            try {
-                              const parsed = JSON.parse(panelData);
-                              if (parsed.panelId || parsed.pageId) {
-                                handleReplaceLayerVisual(parsed, ly.id, scene.id);
-                              }
-                            } catch (err) {
-                              console.error(err);
-                            }
-                          } else if (layerMoveData) {
-                            try {
-                              const { layerId: fromLayerId, fromSceneId } = JSON.parse(layerMoveData);
-                              handleSwapOrReplaceLayers(fromLayerId, fromSceneId, ly.id, scene.id);
-                            } catch (err) {
-                              console.error(err);
-                            }
-                          }
-                        }}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onSelectLayer(ly.id, scene.id);
-                        }}
-                        className={`absolute h-6 rounded-md border px-1.5 flex items-center justify-between cursor-pointer shadow transition-all ${
-                          dragOverLayerId === ly.id
-                            ? "bg-accent/20 border-info ring-2 ring-info shadow-md"
-                            : isSelected
-                            ? "bg-accent/20 border-accent ring-2 ring-accent/60"
-                            : "bg-accent/80 border-accent/40 hover:border-accent"
-                        }`}
-                        style={{
-                          left: `${lLeft}px`,
-                          width: `${lWidth}px`,
-                        }}
-                      >
-                        {/* Layer Left Trim Handle in Advanced Mode */}
-                        {isAdvancedMode && (
-                          <div
-                            onMouseDown={(e) => {
-                              e.stopPropagation();
-                              if (ly.locked) return;
-                              setTrimming({
-                                type: "layer",
-                                id: ly.id,
-                                sceneId: scene.id,
-                                edge: "left",
-                                startMouseX: e.clientX,
-                                initialDuration: duration,
-                                initialStartOffset: startOffset,
-                              });
-                            }}
-                            className="absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-info/80 z-20"
-                            data-timeline-trim
-                            title="Trim layer start"
-                          />
-                        )}
-
-                        <div className="flex items-center gap-1 overflow-hidden pointer-events-none">
-                          <img src={getLayerImageUrl(ly)} alt="Layer" className="w-3.5 h-3.5 rounded object-cover shrink-0" />
-                          <span className="text-[10px] font-medium text-info truncate">
-                            {ly.name || "Layer"}
-                          </span>
-                        </div>
-
-                        {onDeleteLayer && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onDeleteLayer(ly.id, scene.id);
-                            }}
-                            className={`p-0.5 rounded bg-ink/70 hover:bg-bad text-fg-dim hover:text-white transition-all ml-1 shrink-0 z-30 ${
-                              isSelected ? "opacity-90" : "opacity-0 group-hover:opacity-100"
-                            }`}
-                            title={`Delete layer ${ly.name || "Layer"} (Del)`}
-                            aria-label={`Delete layer ${ly.name || "Layer"}`}
-                          >
-                            <Icons.Trash className="w-2.5 h-2.5 pointer-events-none" />
-                          </button>
-                        )}
-
-                        {/* Keyframe diamond indicators on layer chip in Advanced Mode */}
-                        {isAdvancedMode && ly.animation_config?.tracks && (
-                          <div className="absolute inset-0 pointer-events-none overflow-hidden">
-                            {(() => {
-                              const seenTimes = new Set<number>();
-                              const markers: { id: string; time: number }[] = [];
-                              Object.values(ly.animation_config.tracks).forEach((track) => {
-                                track?.keyframes?.forEach((kf) => {
-                                  const rounded = Math.round(kf.time_offset_sec * 50) / 50;
-                                  if (!seenTimes.has(rounded)) {
-                                    seenTimes.add(rounded);
-                                    markers.push({ id: kf.id, time: kf.time_offset_sec });
-                                  }
-                                });
-                              });
-                              return markers.map((m) => (
-                                <div
-                                  key={m.id}
-                                  className="absolute top-1/2 -translate-y-1/2 w-2 h-2 bg-warn border border-warn rotate-45 shadow-sm"
-                                  style={{
-                                    left: `${Math.min(lWidth - 8, Math.max(2, m.time * pxPerSec))}px`,
-                                  }}
-                                  title={`Keyframe at ${m.time.toFixed(2)}s`}
-                                />
-                              ));
-                            })()}
-                          </div>
-                        )}
-
-                        {/* Layer Right Trim Handle in Advanced Mode */}
-                        {isAdvancedMode && (
-                          <div
-                            onMouseDown={(e) => {
-                              e.stopPropagation();
-                              if (ly.locked) return;
-                              setTrimming({
-                                type: "layer",
-                                id: ly.id,
-                                sceneId: scene.id,
-                                edge: "right",
-                                startMouseX: e.clientX,
-                                initialDuration: duration,
-                                initialStartOffset: startOffset,
-                              });
-                            }}
-                            className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-info/80 z-20"
-                            data-timeline-trim
-                            title="Trim layer duration"
-                          />
-                        )}
-                      </div>
-                    );
-                  });
-                });
-              })()}
-            </div>
+            <Layer2Track
+              timedScenes={timedScenes}
+              selectedObject={state.selected_object}
+              dragOverLayerId={dragOverLayerId}
+              pxPerSec={pxPerSec}
+              isLocked={getTimelineTrackState(state.track_states, "Layer 2").locked}
+              isAdvancedMode={isAdvancedMode}
+              laneProps={laneProps("Layer 2")}
+              getLayerImageUrl={getLayerImageUrl}
+              visualDropEffect={visualDropEffect}
+              onSelectLayer={onSelectLayer}
+              onDeleteLayer={onDeleteLayer}
+              onSetDragOverLayerId={setDragOverLayerId}
+              onSetTrimming={setTrimming}
+              onReplaceLayerVisual={handleReplaceLayerVisual}
+              onSwapOrReplaceLayers={handleSwapOrReplaceLayers}
+            />
 
             {/* TRACK 4: Motion / FX Track (Clickable & Draggable Badges + Drop Targets) */}
-            <div data-timeline-lane="Motion / FX" {...laneProps("Motion / FX")} className="h-8 border-b border-edge/30 relative flex items-center bg-ink/40">
-              {(() => {
-                return timedScenes.map((scene) => {
-                  const clipLeft = scene.start_time_sec * pxPerSec;
-                  const clipWidth = Math.max(80, scene.duration_sec * pxPerSec);
-                  const isDragOverMotion = dragOverMotionSceneId === scene.id;
-
-                  const hasCamera = scene.camera && scene.camera.preset !== "static";
-                  const motionLayer = scene.layers.find(
-                    (l) => (l.motion_preset && l.motion_preset !== "none") || l.animation_config?.preset === "custom"
-                  );
-
-                  return (
-                    <div
-                      key={`motion_slot_${scene.id}`}
-                      onDragOver={(e) => {
-                        e.preventDefault();
-                        e.dataTransfer.dropEffect = "move";
-                        setDragOverMotionSceneId(scene.id);
-                      }}
-                      onDragLeave={() => {
-                        if (dragOverMotionSceneId === scene.id) setDragOverMotionSceneId(null);
-                      }}
-                      onDrop={(e) => {
-                        e.stopPropagation();
-                        e.preventDefault();
-                        setDragOverMotionSceneId(null);
-                        const motionData = e.dataTransfer.getData("application/panelflow-motion-move");
-                        if (motionData) {
-                          try {
-                            handleTransferOrSwapMotion(JSON.parse(motionData), scene.id);
-                          } catch (err) {
-                            console.error(err);
-                          }
-                        }
-                      }}
-                      className={`absolute h-7 rounded flex items-center gap-1.5 px-1 transition-all ${
-                        isDragOverMotion
-                          ? "bg-accent/70 border border-accent ring-2 ring-accent/80 z-20"
-                          : "border border-transparent"
-                      }`}
-                      style={{ left: `${clipLeft}px`, width: `${clipWidth}px` }}
-                    >
-                      {/* Layer Motion Badge */}
-                      {motionLayer && (
-                        <div
-                          draggable={!getTimelineTrackState(state.track_states, "Motion / FX").locked}
-                          onDragStart={(e) => {
-                            e.dataTransfer.setData(
-                              "application/panelflow-motion-move",
-                              JSON.stringify({
-                                fromSceneId: scene.id,
-                                layerId: motionLayer.id,
-                                type: "layer_motion",
-                                motionPreset: motionLayer.motion_preset,
-                                animationConfig: motionLayer.animation_config,
-                              })
-                            );
-                            e.dataTransfer.effectAllowed = "move";
-                          }}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onSelectLayer(motionLayer.id, scene.id);
-                            onSelectMotionBadge?.(scene.id, motionLayer.id);
-                          }}
-                          className="h-6 rounded-md px-2 flex items-center gap-1 text-[10px] font-bold text-info bg-accent/80 border border-accent/40 shadow-sm hover:border-accent cursor-grab active:cursor-grabbing transition-all select-none"
-                          title="Click to configure in Inspector; Drag to transfer or swap motion with another scene"
-                        >
-                          <Icons.Sparkles className="w-3 h-3 text-info" />
-                          <span className="truncate max-w-[90px]">
-                            {motionLayer.animation_config?.preset === "custom"
-                              ? "Keyframes"
-                              : presetLabels[motionLayer.motion_preset || ""] || "Motion"}
-                          </span>
-                        </div>
-                      )}
-
-                      {/* Scene Camera Badge */}
-                      {hasCamera && (
-                        <div
-                          draggable={!getTimelineTrackState(state.track_states, "Motion / FX").locked}
-                          onDragStart={(e) => {
-                            e.dataTransfer.setData(
-                              "application/panelflow-motion-move",
-                              JSON.stringify({
-                                fromSceneId: scene.id,
-                                type: "camera",
-                                camera: scene.camera,
-                              })
-                            );
-                            e.dataTransfer.effectAllowed = "move";
-                          }}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onSelectScene(scene.id);
-                            onSelectMotionBadge?.(scene.id);
-                          }}
-                          className="h-6 rounded-md px-2 flex items-center gap-1 text-[10px] font-bold text-info bg-info/80 border border-info/40 shadow-sm hover:border-info cursor-grab active:cursor-grabbing transition-all select-none"
-                          title="Click to configure in Inspector; Drag to transfer or swap camera preset"
-                        >
-                          <Icons.Film className="w-3 h-3 text-info" />
-                          <span className="truncate max-w-[90px]">
-                            Cam: {presetLabels[scene.camera?.preset || ""] || scene.camera?.preset}
-                          </span>
-                        </div>
-                      )}
-
-                      {/* Empty motion slot drop placeholder */}
-                      {!motionLayer && !hasCamera && isDragOverMotion && (
-                        <span className="text-[9px] font-mono font-medium text-info animate-pulse">
-                          + Drop motion effect
-                        </span>
-                      )}
-                    </div>
-                  );
-                });
-              })()}
-            </div>
+            <MotionFXTrack
+              timedScenes={timedScenes}
+              dragOverMotionSceneId={dragOverMotionSceneId}
+              pxPerSec={pxPerSec}
+              isLocked={getTimelineTrackState(state.track_states, "Motion / FX").locked}
+              laneProps={laneProps("Motion / FX")}
+              presetLabels={presetLabels}
+              onSelectScene={onSelectScene}
+              onSelectLayer={onSelectLayer}
+              onSelectMotionBadge={onSelectMotionBadge}
+              onSetDragOverMotionSceneId={setDragOverMotionSceneId}
+              onTransferOrSwapMotion={handleTransferOrSwapMotion}
+            />
 
             {/* TRACK 5: Music Track (Interactive BGM Clips + Trim Handles + Drag + Drop Zone) */}
-            <div data-timeline-lane="Music" {...laneProps("Music")}
-              onDragOver={(e) => {
-                e.preventDefault();
-                e.dataTransfer.dropEffect = "copy";
-              }}
-              onDrop={(e) => {
-                e.stopPropagation();
-                e.preventDefault();
-                const contractJson = e.dataTransfer.getData("application/panelflow-audio-contract");
-                if (contractJson) {
-                  try {
-                    const contract = JSON.parse(contractJson);
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const dropSec = Math.max(0, (e.clientX - rect.left) / pxPerSec);
-                    onUpdateState((prev) => applyAudioContractToState(prev, contract, dropSec));
-                  } catch (err) {
-                    console.error("Drop error:", err);
-                  }
-                }
-              }}
-              className="h-8 border-b border-edge/30 relative flex items-center bg-ink/40 group/track"
-            >
-              {state.bgm_tracks.length === 0 && (
-                <div
-                  onClick={() => onOpenAudioLibrary?.("music")}
-                  className="absolute inset-0 flex items-center justify-center text-[10px] text-warn/60 hover:text-warn hover:bg-warn/20 cursor-pointer border border-dashed border-warn/40 rounded transition-colors"
-                >
-                  + Click to Add Background Music from Library
-                </div>
-              )}
-
-              {state.bgm_tracks.map((bgm) => {
-                const clipLeft = bgm.start_time_sec * pxPerSec;
-                const clipWidth = Math.max(80, bgm.duration_sec * pxPerSec);
-                const isSelected = state.selected_object?.type === "bgm" && state.selected_object.id === bgm.id;
-                const isLocked = getTimelineTrackState(state.track_states, "Music").locked;
-
-                return (
-                  <div
-                    key={bgm.id}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onUpdateState((s) => ({
-                        ...s,
-                        selected_object: { type: "bgm", id: bgm.id },
-                      }));
-                    }}
-                    onMouseDown={(e) => {
-                      if (isLocked) return;
-                      e.stopPropagation();
-                      setDraggingAudioClip({
-                        type: "bgm",
-                        id: bgm.id,
-                        startMouseX: e.clientX,
-                        initialStartSec: bgm.start_time_sec,
-                      });
-                    }}
-                    className={`absolute h-6 rounded-md px-1.5 flex items-center justify-between text-xs font-mono border transition-all cursor-move select-none ${
-                      isSelected
-                        ? "bg-warn/30 border-warn text-warn ring-1 ring-warn shadow-md"
-                        : "bg-warn/70 border-warn/40 text-warn hover:bg-warn/70 hover:border-warn"
-                    }`}
-                    style={{
-                      left: `${clipLeft}px`,
-                      width: `${clipWidth}px`,
-                    }}
-                    title={`BGM: ${bgm.title}\nStart: ${bgm.start_time_sec.toFixed(1)}s | Duration: ${bgm.duration_sec.toFixed(1)}s | Volume: ${Math.round(bgm.volume * 100)}%${bgm.loop ? " | Loop" : ""}`}
-                  >
-                    {/* Left Trim Handle */}
-                    {!isLocked && (
-                      <div
-                        onMouseDown={(e) => {
-                          e.stopPropagation();
-                          setTrimming({
-                            type: "bgm",
-                            id: bgm.id,
-                            edge: "left",
-                            startMouseX: e.clientX,
-                            initialDuration: bgm.duration_sec,
-                            initialStartTimeSec: bgm.start_time_sec,
-                          });
-                        }}
-                        className="absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-warn z-20"
-                        data-timeline-trim
-                        title="Drag to trim start"
-                      />
-                    )}
-
-                    {/* Clip Body: Title, Loop badge, Volume */}
-                    <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden pointer-events-none">
-                      <span className="text-[10px] font-bold text-warn truncate">
-                        {bgm.title}
-                      </span>
-                      {bgm.loop && (
-                        <span className="text-[8px] text-warn bg-warn/60 p-0.5 rounded shrink-0 flex items-center" title="Looping">
-                          <Icons.Rotate className="w-2.5 h-2.5" />
-                        </span>
-                      )}
-                      <span className="text-[8px] text-warn/80 font-mono shrink-0">
-                        {Math.round(bgm.volume * 100)}%
-                      </span>
-                    </div>
-
-                    {/* Clip Right Controls: Waveform, Duplicate, Delete */}
-                    <div className="flex items-center gap-1 shrink-0 z-10">
-                      <AudioPeaks peaks={bgm.measured_peaks} />
-
-                      {/* Duplicate Button */}
-                      {!isLocked && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onUpdateState((prev) => duplicateAudioClip(prev, bgm.id, "bgm"));
-                          }}
-                          className="hover:text-white text-warn/80 p-0.5"
-                          aria-label="Duplicate BGM Clip"
-                          title="Duplicate BGM Clip"
-                        >
-                          <Icons.Copy className="w-2.5 h-2.5" />
-                        </button>
-                      )}
-
-                      {/* Delete Button */}
-                      {!isLocked && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onUpdateState((prev) => deleteAudioClip(prev, bgm.id, "bgm"));
-                          }}
-                          className="hover:text-bad text-bad/80 p-0.5"
-                          aria-label="Delete BGM Clip"
-                          title="Delete BGM Clip"
-                        >
-                          <Icons.Trash className="w-2.5 h-2.5" />
-                        </button>
-                      )}
-                    </div>
-
-                    {/* Right Trim Handle */}
-                    {!isLocked && (
-                      <div
-                        onMouseDown={(e) => {
-                          e.stopPropagation();
-                          setTrimming({
-                            type: "bgm",
-                            id: bgm.id,
-                            edge: "right",
-                            startMouseX: e.clientX,
-                            initialDuration: bgm.duration_sec,
-                          });
-                        }}
-                        className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-warn z-20"
-                        data-timeline-trim
-                        title="Drag to trim duration"
-                      />
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+            <MusicTrack
+              bgmTracks={state.bgm_tracks}
+              selectedObject={state.selected_object}
+              pxPerSec={pxPerSec}
+              isLocked={getTimelineTrackState(state.track_states, "Music").locked}
+              laneProps={laneProps("Music")}
+              onSelectBgm={(id) => onUpdateState((s) => ({ ...s, selected_object: { type: "bgm", id } }))}
+              onOpenAudioLibrary={onOpenAudioLibrary}
+              onSetDraggingAudioClip={setDraggingAudioClip}
+              onSetTrimming={setTrimming}
+              onDuplicateClip={(id) => onUpdateState((prev) => duplicateAudioClip(prev, id, "bgm"))}
+              onDeleteClip={(id) => onUpdateState((prev) => deleteAudioClip(prev, id, "bgm"))}
+              onDropContract={(contract, dropSec) => onUpdateState((prev) => applyAudioContractToState(prev, contract, dropSec))}
+            />
 
             {/* TRACK 6: SFX Track (Interactive SFX Cues + Trim Handles + Drag + Drop Zone) */}
-            {showSfx && (<div data-timeline-lane="SFX" {...laneProps("SFX")}
-              onDragOver={(e) => {
-                e.preventDefault();
-                e.dataTransfer.dropEffect = "copy";
-              }}
-              onDrop={(e) => {
-                e.stopPropagation();
-                e.preventDefault();
-                const contractJson = e.dataTransfer.getData("application/panelflow-audio-contract");
-                if (contractJson) {
-                  try {
-                    const contract = JSON.parse(contractJson);
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const dropSec = Math.max(0, (e.clientX - rect.left) / pxPerSec);
-                    onUpdateState((prev) => applyAudioContractToState(prev, contract, dropSec));
-                  } catch (err) {
-                    console.error("Drop error:", err);
-                  }
-                }
-              }}
-              className="h-8 border-b border-edge/30 relative flex items-center bg-ink/40 group/track"
-            >
-              {sfxList.length === 0 && (
-                <div
-                  onClick={() => onOpenAudioLibrary?.("sfx")}
-                  className="absolute inset-0 flex items-center justify-center text-[10px] text-info/60 hover:text-info hover:bg-info/20 cursor-pointer border border-dashed border-info/40 rounded transition-colors"
-                >
-                  + Click to Add Sound Effects from Library
-                </div>
-              )}
-
-              {sfxList.map((sfx) => {
-                const sLeft = sfx.start_time_sec * pxPerSec;
-                const sWidth = Math.max(55, sfx.duration_sec * pxPerSec);
-                const isSelected = state.selected_object?.type === "sfx" && state.selected_object.id === sfx.id;
-                const isLocked = getTimelineTrackState(state.track_states, "SFX").locked;
-
-                return (
-                  <div
-                    key={sfx.id}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onUpdateState((s) => ({
-                        ...s,
-                        selected_object: { type: "sfx", id: sfx.id },
-                      }));
-                    }}
-                    onMouseDown={(e) => {
-                      if (isLocked) return;
-                      e.stopPropagation();
-                      setDraggingAudioClip({
-                        type: "sfx",
-                        id: sfx.id,
-                        startMouseX: e.clientX,
-                        initialStartSec: sfx.start_time_sec,
-                      });
-                    }}
-                    className={`absolute h-6 rounded-md px-1.5 flex items-center justify-between text-xs font-mono border transition-all cursor-move select-none ${
-                      isSelected
-                        ? "bg-info/30 border-info text-info ring-1 ring-info shadow-md"
-                        : "bg-info/80 border-info/40 text-info hover:bg-info/80 hover:border-info"
-                    }`}
-                    style={{
-                      left: `${sLeft}px`,
-                      width: `${sWidth}px`,
-                    }}
-                    title={`SFX: ${sfx.name} (${sfx.category})\nStart: ${sfx.start_time_sec.toFixed(1)}s | Duration: ${sfx.duration_sec.toFixed(1)}s | Volume: ${Math.round(sfx.volume * 100)}%`}
-                  >
-                    {/* Left Trim Handle */}
-                    {!isLocked && (
-                      <div
-                        onMouseDown={(e) => {
-                          e.stopPropagation();
-                          setTrimming({
-                            type: "sfx",
-                            id: sfx.id,
-                            edge: "left",
-                            startMouseX: e.clientX,
-                            initialDuration: sfx.duration_sec,
-                            initialStartTimeSec: sfx.start_time_sec,
-                          });
-                        }}
-                        className="absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-info z-20"
-                        data-timeline-trim
-                        title="Drag to trim start"
-                      />
-                    )}
-
-                    <div className="flex items-center gap-1 overflow-hidden pointer-events-none">
-                      <Icons.Volume className="w-3 h-3 text-info shrink-0" />
-                      <span className="truncate text-[10px] font-bold text-info">
-                        {sfx.name}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-1 shrink-0 z-10">
-                      <span className="text-[8px] text-info/80 font-mono pointer-events-none">
-                        {Math.round(sfx.volume * 100)}%
-                      </span>
-
-                      {!isLocked && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onUpdateState((prev) => duplicateAudioClip(prev, sfx.id, "sfx"));
-                          }}
-                          className="hover:text-white text-info/80 p-0.5"
-                          aria-label="Duplicate SFX Clip"
-                          title="Duplicate SFX Clip"
-                        >
-                          <Icons.Copy className="w-2.5 h-2.5" />
-                        </button>
-                      )}
-
-                      {!isLocked && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onUpdateState((prev) => deleteAudioClip(prev, sfx.id, "sfx"));
-                          }}
-                          className="hover:text-bad text-bad/80 p-0.5"
-                          aria-label="Delete SFX Clip"
-                          title="Delete SFX Clip"
-                        >
-                          <Icons.Trash className="w-2.5 h-2.5" />
-                        </button>
-                      )}
-                    </div>
-
-                    {/* Right Trim Handle */}
-                    {!isLocked && (
-                      <div
-                        onMouseDown={(e) => {
-                          e.stopPropagation();
-                          setTrimming({
-                            type: "sfx",
-                            id: sfx.id,
-                            edge: "right",
-                            startMouseX: e.clientX,
-                            initialDuration: sfx.duration_sec,
-                          });
-                        }}
-                        className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-info z-20"
-                        data-timeline-trim
-                        title="Drag to trim duration"
-                      />
-                    )}
-                  </div>
-                );
-              })}
-            </div>)}
+            {showSfx && (
+              <SfxTrack
+                sfxCues={sfxList}
+                selectedObject={state.selected_object}
+                pxPerSec={pxPerSec}
+                isLocked={getTimelineTrackState(state.track_states, "SFX").locked}
+                laneProps={laneProps("SFX")}
+                onSelectSfx={(id) => onUpdateState((s) => ({ ...s, selected_object: { type: "sfx", id } }))}
+                onOpenAudioLibrary={onOpenAudioLibrary}
+                onSetDraggingAudioClip={setDraggingAudioClip}
+                onSetTrimming={setTrimming}
+                onDuplicateClip={(id) => onUpdateState((prev) => duplicateAudioClip(prev, id, "sfx"))}
+                onDeleteClip={(id) => onUpdateState((prev) => deleteAudioClip(prev, id, "sfx"))}
+                onDropContract={(contract, dropSec) => onUpdateState((prev) => applyAudioContractToState(prev, contract, dropSec))}
+              />
+            )}
           </div>
         </div>
       </div>

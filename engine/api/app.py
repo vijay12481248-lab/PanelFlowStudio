@@ -19,7 +19,7 @@ from engine.security.local_api import (
 )
 from engine.api.routers import projects, pages, panels, ocr, jobs, adapters, system, story, audio, motion, render, music, comfyui
 from engine.api.routers import chronoflow_library, chronoflow_timeline, history, backgrounds, packaging, autopilot, series, browser_bridge, anime, anime_review, original, youtube, motion_graphics, narration, chronoflow, creative, chronoflow_nle, chronoflow_stories, scene, anatomy, reels, motion_bank, chronoflow_motion, video_watermark, inspector, team, team_manager
-from engine.api.routers import audio_library, audio_studio, script_director
+from engine.api.routers import audio_library, audio_studio, script_director, chat
 from engine.api.routers import locations as locations_router
 from engine.api.routers import game_assets
 from starlette.staticfiles import StaticFiles
@@ -34,6 +34,18 @@ async def lifespan(app: FastAPI):
     # Startup: Initialize database schema and recover interrupted/expired jobs.
     logger.info("Initializing SQLite database tables...")
     init_db()
+    if os.getenv("PYTEST_CURRENT_TEST") is None:
+        try:
+            from engine.memory.portable_sync import default_portable_dir, import_portable_snapshot
+
+            portable_dir = default_portable_dir()
+            if portable_dir.exists():
+                with SessionLocal() as db:
+                    rehydrated = import_portable_snapshot(db, portable_dir, only_if_empty=True)
+                if rehydrated.get("imported"):
+                    logger.info("Auto-rehydrated portable memory snapshot: %s", rehydrated)
+        except Exception:
+            logger.exception("Portable memory auto-rehydration failed")
     # File commands leave a prepared manifest before changing project assets.
     # Heal those interrupted writes before any endpoint can expose history.
     with SessionLocal() as db:
@@ -158,6 +170,7 @@ def create_app(
     app.include_router(inspector.router)
     app.include_router(team.router)
     app.include_router(team_manager.router)
+    app.include_router(chat.router)
     app.include_router(script_director.router, prefix="/api/script-director", tags=["script-director"])
     app.include_router(game_assets.router)
 

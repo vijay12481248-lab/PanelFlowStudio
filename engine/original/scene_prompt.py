@@ -32,6 +32,37 @@ _CAMERA = {
 }
 _SIDE = {"left": "on the left of the picture", "center": "in the centre of the picture", "right": "on the right of the picture"}
 _NUMBER = {2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine", 10: "ten", 11: "eleven", 12: "twelve"}
+# The staging words that stop the image model from squaring everyone to the lens. They are positive statements on purpose:
+# the Qwen Turbo workflow ignores the negative prompt (measured, see scene_lessons), so "do not face the camera" must be said as
+# "the body is turned in profile toward the other figure".
+FACING_TEXT = {
+    "other_actor": "body turned in three-quarter profile toward the other figure across the frame",
+    "camera": "body squared to the viewer, facing the lens",
+    "away_from_camera": "seen from behind with the back to the viewer",
+    "screen_left": "body turned in profile toward the left of the frame",
+    "screen_right": "body turned in profile toward the right of the frame",
+}
+EYELINE_TEXT = {
+    "other_actor": "eyes fixed on the other figure",
+    "camera": "eyes looking into the lens",
+    "down": "eyes cast down",
+    "up": "eyes raised",
+    "away": "eyes turned off to the side",
+}
+# One sentence for the whole frame when two people share it: this is the sentence whose absence produced front-facing duels.
+BLOCKING_RULE = (
+    "Both figures stand along the width of the frame and are turned toward each other in profile, the way a camera films a duel from the side; "
+    "their bodies and eyes meet across the frame and neither figure is squared to the viewer."
+)
+# A blow that lands from someone outside the picture. Written as the body being thrown, never as a deformed face and never as a fist in
+# frame: measured three times on the real model, "a fist lands on his jaw" and "his cheek squashed inward" both came back as the subject
+# punching the viewer, and the blind read called both "striking". A staggering body is the one phrasing that reads as taking a hit.
+IMPACT_TEXT = {
+    "left": "the blow has already landed from the left edge: his head is snapped back and his whole body is thrown toward the right edge, "
+            "arms flung out, feet skidding, off balance, mouth open in shock",
+    "right": "the blow has already landed from the right edge: his head is snapped back and his whole body is thrown toward the left edge, "
+             "arms flung out, feet skidding, off balance, mouth open in shock",
+}
 
 
 def _tags(text: str, n: int = 3) -> str:
@@ -63,9 +94,15 @@ def plan_to_shotspec(plan: ScenePlan, genre: str = DEFAULT_GENRE) -> tuple[Origi
     poses = []
     for a in plan.actors:
         hit = next((c for c in plan.contacts if c.source == a.id and c.target in by_id), None)
-        action = ""
+        # a lone figure cannot face "the other actor": the default staging means the camera
+        facing = "camera" if len(plan.actors) == 1 and a.facing == "other_actor" else a.facing
+        action = FACING_TEXT[facing]
+        if len(plan.actors) > 1 or a.eyeline != "other_actor":
+            action += ", " + EYELINE_TEXT[a.eyeline]
         if hit:
-            action = f"directed at {pos(hit.target)}" + (f" with the {hit.body_part}" if hit.body_part else "") + (f", moving {hit.direction}" if hit.direction else "")
+            action += f", directed at {pos(hit.target)}" + (f" with the {hit.body_part}" if hit.body_part else "") + (f", moving {hit.direction}" if hit.direction else "")
+        if a.impact_from:
+            action += ", " + IMPACT_TEXT[a.impact_from]
         poses.append(CharPose(id=a.id, side=a.side, pose=a.action_state, expression=a.expression, action=action))
     layers = " ".join(f"{k.capitalize()}: {v}." for k, v in plan.depth.items())
     light = ", ".join(x for x in (f"light from {_LIGHT[plan.light.direction]}", plan.light.quality, plan.light.color) if x)
@@ -82,7 +119,9 @@ def compile_scene_prompt(plan: ScenePlan, *, emphasis: list[str] | None = None, 
     story, spec, loc = plan_to_shotspec(plan)
     compiled = PromptCompiler.compile_image_prompt(story, spec, loc, target=target)
     camera = CAMERA_FIX[plan.camera.angle] if plan.camera.angle != "eye_level" and CAMERA_FIX[plan.camera.angle] not in lessons else ""
-    rules = " ".join(x for x in (camera, lessons.strip()) if x)
+    blocking = BLOCKING_RULE if len(plan.actors) > 1 else ""   # the staging sentence: two people in one frame are turned to each other
+    impact = " ".join(IMPACT_TEXT[a.impact_from] + "." for a in plan.actors if a.impact_from)  # the blow arrives from off-frame
+    rules = " ".join(x for x in (camera, blocking, impact, lessons.strip()) if x)
     positive = f"{compiled.positive} Remember: {rules}" if rules else compiled.positive
     if emphasis:
         positive = f"Most important: {'; '.join(e.rstrip('. ') for e in emphasis)}. {positive}"
@@ -104,6 +143,15 @@ def plan_requirements(plan: ScenePlan) -> list[Claim]:
         if c.source in who and c.target in who:
             text = f"{who[c.source]} reaches {who[c.target]}" + (f" with the {c.body_part}" if c.body_part else "") + (f", aimed {c.direction}" if c.direction else "")
             out.append(Claim(text=text, critical=True, kind="pose"))
+    if len(plan.actors) > 1:
+        # the one staging fact a duel lives or dies on, and the one the image model drops unless it is checked
+        out.append(Claim(text="the two figures are turned toward each other across the frame, not squared to the viewer", critical=True, kind="blocking"))
+    for a in plan.actors:
+        if a.impact_from:
+            # a hit reaction from out of frame: a prompt rule, not a vision gate. The 9B model reads "knocked back" and "throwing" as the same word
+            # (measured on the replay insert), so the blind witness is not used for it. It stays critical so it shows in the report, but it
+            # is excluded from `lacking` so an unreliable second witness never downgrades a good picture to accept_low.
+            out.append(Claim(text=f"{who[a.id]} is thrown away from the {a.impact_from} edge by a blow, head snapped back", critical=True, kind="impact"))
     out.append(Claim(text=_CAMERA[plan.camera.angle], critical=True, kind="camera"))
     out.append(Claim(text=f"the framing is a {plan.camera.distance} shot", critical=False, kind="framing"))
     out.append(Claim(text=f"the main light comes from {_LIGHT[plan.light.direction]}", critical=False, kind="environment"))

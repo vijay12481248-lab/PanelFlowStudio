@@ -737,6 +737,24 @@ async def get_system_resources():
     return telemetry
 
 
+class VramPrepareRequest(BaseModel):
+    target: str = "comfyui"  # comfyui | audio_music | tts | ollama
+    min_free_mb: float = 0.0
+    free_comfy: bool = False
+
+
+@router.post("/vram/prepare")
+async def prepare_vram_target(req: VramPrepareRequest):
+    """Prepare 16GB VRAM headroom by evicting conflicting resident models safely."""
+    from engine.system.resources import resource_manager
+
+    return await resource_manager.prepare_vram_for(
+        req.target,
+        min_free_mb=req.min_free_mb,
+        free_comfy=req.free_comfy,
+    )
+
+
 @router.post("/concurrency")
 def set_concurrency_settings(req: ConcurrencyRequest):
     """

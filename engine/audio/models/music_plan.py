@@ -2,7 +2,7 @@
 Music Direction Plan and Generation Domain Models for PanelFlow Studio (Chapter 9).
 
 Defines structured models for story-aware music direction, multi-scene cues,
-candidate takes, and audio asset persistence.
+candidate takes, QA metrics, and audio asset persistence.
 """
 from __future__ import annotations
 
@@ -33,8 +33,12 @@ class MusicTakeRecord(BaseModel):
     model_id: str = "acestep-v15-turbo"
     inference_steps: int = 8
     guidance_scale: float = 7.0
+    task_type: str = "text2music"
+    thinking: bool = False
+    is_loopable: bool = False
     measured_peak_dbfs: float = -1.0
     measured_rms_dbfs: float = -18.0
+    qa_metrics: Dict[str, Any] = Field(default_factory=dict)
     waveform_peaks: List[float] = Field(default_factory=list)
     approval_status: Literal["DRAFT", "APPROVED", "REJECTED"] = "DRAFT"
     created_at: float = Field(default_factory=time.time)
@@ -79,10 +83,10 @@ class MusicDirectionPlan(BaseModel):
     plan_id: str
     project_id: str
     storyboard_id: Optional[str] = None
-    overall_musical_theme: str = "Ancient crystal techno-magic and dark fantasy"
-    harmonic_key: str = "D Minor / D Dorian"
+    overall_musical_theme: str = "Cinematic narrative score"
+    harmonic_key: str = "D Minor"
     recommended_headroom_notes: str = (
-        "Leave 2 kHz - 5 kHz acoustic space for dialogue, jump SFX, and resonance pulses. "
+        "Leave 2 kHz - 5 kHz acoustic space for dialogue, SFX, and impacts. "
         "Maintain controlled dynamics and smooth motif development."
     )
     cues: List[MusicCuePlan] = Field(default_factory=list)
@@ -92,7 +96,7 @@ class MusicDirectionPlan(BaseModel):
 
 
 class MusicGenerationRequest(BaseModel):
-    """Request payload to trigger music synthesis."""
+    """Request payload to trigger music synthesis with real ACE-Step 1.5 controls."""
     cue_id: Optional[str] = None
     prompt: str
     audio_duration: float = 10.0
@@ -105,6 +109,22 @@ class MusicGenerationRequest(BaseModel):
     guidance_scale: float = 7.0
     model: str = "acestep-v15-turbo"
     thinking: bool = False
+    task_type: Literal["text2music", "cover", "repaint"] = "text2music"
+    reference_audio_path: Optional[str] = None
+    src_audio_path: Optional[str] = None
+    audio_cover_strength: float = 0.75
+    repainting_start: float = 0.0
+    repainting_end: Optional[float] = None
+    repaint_mode: Literal["conservative", "balanced", "aggressive"] = "balanced"
+    repaint_strength: float = 0.5
+    lm_negative_prompt: str = ""
+    batch_size: int = Field(default=1, ge=1, le=4)
+    use_adg: bool = False
+    infer_method: Literal["ode", "sde"] = "ode"
+    shift: float = 3.0
+    trim_silence: bool = True
+    seamless_loop: bool = False
+    loop_crossfade_sec: float = 1.5
 
 
 class MusicGenerationJob(BaseModel):
@@ -128,6 +148,7 @@ class SFXCapabilityReport(BaseModel):
     local_ai_sfx_model_available: bool = False
     detected_models: List[str] = Field(default_factory=list)
     curated_sfx_library_available: bool = True
+    procedural_sfx_engines: List[str] = Field(default_factory=list)
     available_categories: List[str] = Field(
         default_factory=lambda: [
             "movement",
@@ -137,10 +158,11 @@ class SFXCapabilityReport(BaseModel):
             "environmental",
             "character",
             "transitions",
+            "ui",
         ]
     )
     notes: str = (
-        "No dedicated local neural SFX generator (such as AudioLDM or AudioGen) is installed in C:\\Tools. "
-        "In accordance with Chapter 9 engineering rules, PanelFlow uses its high-fidelity curated "
-        "Sound Effects Library with precise timeline cues rather than mislabeling music fragments as SFX."
+        "No dedicated local neural SFX diffusion model (such as AudioLDM or AudioGen) is installed. "
+        "PanelFlow combines physically-modeled procedural Foley/Ambient/Game-SFX synthesis, "
+        "FFmpeg DSP editing, and Openverse CC0 library search with acoustic QA validation."
     )

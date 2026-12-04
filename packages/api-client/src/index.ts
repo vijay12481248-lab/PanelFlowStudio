@@ -159,12 +159,37 @@ export interface BrowserBridgePreset {
 }
 
 export interface BrowserBridgeStatus {
-  playwright_installed: boolean;
-  chrome_detected: boolean;
-  edge_detected: boolean;
-  preferred_channel: string;
-  profile_dir: string;
-  presets: BrowserBridgePreset[];
+  playwright_installed?: boolean;
+  chrome_detected?: boolean;
+  edge_detected?: boolean;
+  preferred_channel?: string;
+  profile_dir?: string;
+  presets?: BrowserBridgePreset[];
+  native_host_registered?: boolean;
+  extension_supported?: boolean;
+  active_provider?: string;
+  providers?: Record<string, any>;
+  staged_prompt?: any;
+}
+
+export interface BrowserBridgeStageRequest {
+  provider_id?: string;
+  prompt: string;
+  project_id: string;
+  panel_id?: string;
+  aspect_ratio?: string;
+  style_preset?: string;
+}
+
+export interface BrowserBridgeImportRequest {
+  provider_id?: string;
+  source_url?: string;
+  prompt: string;
+  project_id: string;
+  panel_id?: string;
+  data_base64?: string;
+  mime_type?: string;
+  file_path?: string;
 }
 
 export interface BrowserBridgeExtractedImage {
@@ -777,8 +802,11 @@ export class PanelFlowApiClient {
   }
 
   resourceUrl(endpoint: string): string {
-    const suffix = this.engineToken ? `;pf-token=${encodeURIComponent(this.engineToken)}` : "";
-    return `${this.baseUrl}${endpoint}${suffix}`;
+    if (!this.engineToken) return `${this.baseUrl}${endpoint}`;
+    if (endpoint.includes("?")) {
+      return `${this.baseUrl}${endpoint}&pf-token=${encodeURIComponent(this.engineToken)}`;
+    }
+    return `${this.baseUrl}${endpoint};pf-token=${encodeURIComponent(this.engineToken)}`;
   }
 
   private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
@@ -2660,6 +2688,38 @@ export class PanelFlowApiClient {
     });
   }
 
+  async getTakeQA(projectId: string, takeId: string): Promise<any> {
+    return this.request<any>(`/api/projects/${projectId}/music/takes/${takeId}/qa`);
+  }
+
+  async makeTakeSeamlessLoop(projectId: string, takeId: string, cueId: string, crossfadeSec = 1.5, trimSilence = true): Promise<MusicTakeRecord> {
+    return this.request<MusicTakeRecord>(`/api/projects/${projectId}/music/takes/${takeId}/loop`, {
+      method: "POST",
+      body: JSON.stringify({ cue_id: cueId, crossfade_sec: crossfadeSec, trim_silence: trimSilence }),
+    });
+  }
+
+  async findAudioEffects(params: { description: string; kind: string; limit?: number; surface?: string; duration_sec?: number; intensity?: number }): Promise<{ candidates: any[] }> {
+    return this.request<{ candidates: any[] }>("/api/audio/library/effects/find", {
+      method: "POST",
+      body: JSON.stringify(params),
+    });
+  }
+
+  async generateGameSfx(req: { game_name: string; out_dir: string; items: any[] }): Promise<any> {
+    return this.request<any>("/api/game-assets/generate-sfx", {
+      method: "POST",
+      body: JSON.stringify(req),
+    });
+  }
+
+  async auditGameAudio(rootDir: string): Promise<any> {
+    return this.request<any>("/api/game-assets/audio-qa", {
+      method: "POST",
+      body: JSON.stringify({ root_dir: rootDir }),
+    });
+  }
+
   // ComfyUI image generation
   async listApprovedComfyWorkflows(): Promise<{ workflows: ComfyWorkflowInfo[]; errors: string[] }> {
     return this.request<{ workflows: ComfyWorkflowInfo[]; errors: string[] }>("/api/comfyui/workflow-registry");
@@ -2758,6 +2818,20 @@ export class PanelFlowApiClient {
 
   async executeBrowserBridgePrompt(request: BrowserBridgeExecuteRequest): Promise<BrowserBridgeResult> {
     return this.request<BrowserBridgeResult>("/api/browser-bridge/execute", {
+      method: "POST",
+      body: JSON.stringify(request),
+    });
+  }
+
+  async stageBrowserBridgePrompt(request: BrowserBridgeStageRequest): Promise<{ success: boolean; message: string; staged_prompt?: any }> {
+    return this.request<{ success: boolean; message: string; staged_prompt?: any }>("/api/browser-bridge/stage-prompt", {
+      method: "POST",
+      body: JSON.stringify(request),
+    });
+  }
+
+  async importBrowserBridgeAsset(request: BrowserBridgeImportRequest): Promise<any> {
+    return this.request<any>("/api/browser-bridge/import-asset", {
       method: "POST",
       body: JSON.stringify(request),
     });
@@ -3015,6 +3089,8 @@ export class PanelFlowApiClient {
     visual_style?: string;
     target_duration_s?: number;
     session_id?: string;
+    use_frontier?: boolean;
+    frontier_provider?: string;
   }): Promise<ScriptDirectorPackage> {
     return this.request<ScriptDirectorPackage>("/api/script-director/collaborate", {
       method: "POST",
@@ -3350,6 +3426,48 @@ export class PanelFlowApiClient {
     );
   }
 
+  // Qwen Voice Cloning & Speech Studio
+  async getVoiceProfiles(): Promise<VoicesResponse> {
+    return this.request<VoicesResponse>("/api/audio/studio/voices");
+  }
+
+  async getQwenVoiceProfiles(): Promise<QwenVoiceProfile[]> {
+    const res = await this.getVoiceProfiles();
+    return res.qwen3_profiles || [];
+  }
+
+  async cloneVoice(params: VoiceCloneUploadParams): Promise<QwenVoiceProfile> {
+    const formData = new FormData();
+    formData.append("file", params.file, (params.file as File).name || "reference.wav");
+    formData.append("name", params.name);
+    if (params.transcript) formData.append("transcript", params.transcript);
+    if (params.gender) formData.append("gender", params.gender);
+    if (params.description) formData.append("description", params.description);
+
+    return this.request<QwenVoiceProfile>("/api/audio/studio/voices/clone", {
+      method: "POST",
+      body: formData,
+    });
+  }
+
+  async testVoiceSynthesis(req: VoiceTestRequest): Promise<VoiceTestResponse> {
+    return this.request<VoiceTestResponse>("/api/audio/studio/voices/test", {
+      method: "POST",
+      body: JSON.stringify({
+        voice: req.voice,
+        text: req.text,
+        language: req.language || "English",
+      }),
+    });
+  }
+
+  async deleteVoiceClone(voiceName: string): Promise<{ deleted: string; success: boolean }> {
+    return this.request<{ deleted: string; success: boolean }>(
+      `/api/audio/studio/voices/${encodeURIComponent(voiceName)}`,
+      { method: "DELETE" }
+    );
+  }
+
   async assembleChronoFlowStoryboard(request: ChronoFlowStoryboardAssembleRequest): Promise<ChronoFlowStoryboardAssembleResponse> {
     return this.request<ChronoFlowStoryboardAssembleResponse>("/api/chronoflow/storyboard/assemble", {
       method: "POST",
@@ -3634,6 +3752,15 @@ export class PanelFlowApiClient {
   teamPutProfile(profile: TeamProfile): Promise<TeamProfile> {
     return this.request<TeamProfile>(`/api/team/profiles/${encodeURIComponent(profile.agent_id)}`, { method: "PUT", body: JSON.stringify(profile) });
   }
+  teamProduceViral(body: ViralProductionRequest): Promise<ViralLaunchResponse> {
+    return this.request<ViralLaunchResponse>("/api/team/autonomous/produce", { method: "POST", body: JSON.stringify(body) });
+  }
+  teamViralDialogue(briefId: string): Promise<ViralDialogueResponse> {
+    return this.request<ViralDialogueResponse>(`/api/team/autonomous/${encodeURIComponent(briefId)}/dialogue`);
+  }
+  teamFrontierStatus(): Promise<FrontierStatusResponse> {
+    return this.request<FrontierStatusResponse>("/api/team/autonomous/frontier-status");
+  }
 }
 
 export interface MotionBankStatusResponse {
@@ -3879,6 +4006,48 @@ export interface AudioCritiqueReportResponse {
   remediations: AudioRemediation[];
 }
 
+export interface QwenVoiceProfile {
+  id: string;
+  name: string;
+  filename: string;
+  is_custom: boolean;
+  gender: string;
+  timbre: string;
+  ref_text: string;
+  duration_s: number;
+  sample_url: string;
+}
+
+export interface VoiceCloneUploadParams {
+  file: File | Blob;
+  name: string;
+  transcript?: string;
+  gender?: string;
+  description?: string;
+}
+
+export interface VoiceTestRequest {
+  voice: string;
+  text: string;
+  language?: string;
+}
+
+export interface VoiceTestResponse {
+  success: boolean;
+  voice: string;
+  text: string;
+  duration_s: number;
+  sample_rate: number;
+  file_url: string;
+  file_path: string;
+}
+
+export interface VoicesResponse {
+  voices: Record<string, string[]>;
+  providers: Record<string, { ok: boolean; reason?: string }>;
+  qwen3_profiles: QwenVoiceProfile[];
+}
+
 // --- Studio Team types ---
 export interface TeamBriefRow { id: string; channel_id: string; template: string; status: string; topic: string | null; progress: string; created_at: number }
 export interface TeamStage { key: string; role: string; status: string; attempts: number; error: string | null; result: unknown }
@@ -3904,6 +4073,33 @@ export interface TeamBudget {
 export interface TeamChannel { id: string; name: string; connected: boolean; configured: boolean; profile: { look: string; format_targets: string[]; default_privacy: string } }
 export interface TeamProvider { provider_id: string; kind: string; endpoint: string; models: string[]; local: boolean; has_key: boolean }
 export interface TeamProfile { agent_id: string; tier: number; targets: Array<{ backend: string; model: string; provider_id?: string | null }>; escalation: unknown[]; allow_cloud: boolean; max_tokens: number; budget_usd: string | null }
+export interface ViralProductionRequest {
+  prompt: string; channel_id?: string; format_mode?: "reel" | "full" | "both"; length_s?: number; visual_style?: string;
+  prefer_frontier?: boolean; preferred_web_provider?: string; use_frontier_media?: boolean; avoid_local_gpu?: boolean; budget_usd?: number;
+}
+export interface ViralLaunchResponse {
+  id: string; channel_id: string; spec_slug: string; job_id: string | null;
+  template: string; prefer_frontier: boolean; status: string;
+}
+export interface ViralDialogueMessage {
+  id: number; ts: number; kind: string; sender: string; recipient: string;
+  stage_key: string | null; subject: string; body: unknown;
+}
+export interface ViralDialogueResponse {
+  work_order_id: string; channel_id: string; template: string; status: string; error: string | null;
+  prompt: string | null; spec_slug: string | null; prefer_frontier: boolean;
+  stages: TeamStage[]; messages: ViralDialogueMessage[];
+  trending_concept: Record<string, any> | null; concept_summary: Record<string, any> | null;
+  review_summary: Record<string, any> | null; packaging_summary: Record<string, any> | null;
+}
+export interface FrontierStatusResponse {
+  frontier: {
+    browser_bridge_active: boolean; open_web_portals: string[];
+    cloud_gateways: Array<{ provider_id: string; kind: string; models: string[]; has_key: boolean }>;
+    sdk_configured: boolean; agy_enabled: boolean; ready: boolean;
+  };
+  local_gpu: { backend: string; model: string; ready: boolean };
+}
 
 export const api = new PanelFlowApiClient();
 

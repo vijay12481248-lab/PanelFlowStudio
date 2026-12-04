@@ -18,6 +18,10 @@ from engine.mcp.registry import registry
 MANAGER_TOOLS = (
     "panelflow_team_submit_brief", "panelflow_team_status", "panelflow_team_inbox", "panelflow_team_approve",
     "panelflow_team_reject", "panelflow_team_ask_atlas", "panelflow_team_providers", "panelflow_team_guide",
+    "panelflow_researcher_start", "panelflow_researcher_reply", "panelflow_researcher_status",
+    "panelflow_researcher_trace", "panelflow_researcher_approve",
+    "panelflow_architect_start", "panelflow_architect_reply", "panelflow_architect_status",
+    "panelflow_architect_trace", "panelflow_architect_approve",
 )
 MAX_TEXT = 240
 
@@ -32,6 +36,10 @@ GUIDE = (
     "5. A finished_video card cannot be approved while a gate is open or a licence_question is pending. Only the owner overrides a gate (desktop).\n"
     "6. panelflow_team_ask_atlas(question) answers 'which model/workflow/tool' from the catalog; ask it instead of reading docs.\n"
     "7. panelflow_team_providers() shows brains and keys (has_key only). Keys are set in the desktop app, never through you.\n"
+    "8. Research Agent (#1): panelflow_researcher_start(concept, domain_type='video|game|android_app|web_app|software') "
+    "-> panelflow_researcher_reply -> panelflow_researcher_approve.\n"
+    "9. Architect Agent (#2): panelflow_architect_start(research_session_id) consumes Researcher's approved prompt & Memory Capsule, "
+    "decomposes modules & ordered milestones via Council + local AI -> panelflow_architect_reply -> panelflow_architect_approve.\n"
     "Never upload or publish: private upload is a separate owner action. Do not approve cards you have not read."
 )
 
@@ -159,3 +167,291 @@ async def panelflow_team_providers() -> dict[str, Any]:
 )
 async def panelflow_team_guide() -> str:
     return GUIDE
+
+
+def _compact_research_view(s: dict) -> dict:
+    return {
+        "session_id": s.get("session_id"),
+        "status": s.get("status"),
+        "domain_type": s.get("domain_type"),
+        "round_num": s.get("round_num"),
+        "hop_count": s.get("hop_count", 0),
+        "consensus_status": s.get("consensus_status"),
+        "council_roster": s.get("council_roster") or [],
+        "decisions_summary": s.get("decisions_summary") or [],
+        "open_questions": s.get("open_questions") or [],
+        "copy_paste_prompt": s.get("copy_paste_prompt") or "",
+        "trace_count": len(s.get("provenance_trace") or []),
+        "thread_id": s.get("thread_id"),
+    }
+
+
+@registry.tool(
+    name="panelflow_researcher_start",
+    description=(
+        "Start a token-lean Researcher Delegate session with an extensible AI Council "
+        "(chatgpt, meta_ai, gemini, deepseek, qwen, claude, perplexity, grok). "
+        "Members cross-question each other via Researcher and return open_questions + a compact copy_paste_prompt."
+    ),
+    input_schema={
+        "type": "object",
+        "required": ["concept"],
+        "properties": {
+            "concept": {"type": "string", "description": "Short project or video concept from the owner"},
+            "domain_type": {"type": "string", "enum": ["video", "game", "android_app", "web_app", "software", "general"]},
+            "target_platforms": {"type": "array", "items": {"type": "string"}},
+            "providers": {"type": "array", "items": {"type": "string"}, "description": "Extensible list of council member IDs (e.g. chatgpt, meta_ai, gemini, deepseek, qwen)"},
+            "max_hops": {"type": "integer", "minimum": 0, "maximum": 5, "default": 2},
+            "project_id": {"type": "string"},
+        },
+    },
+    domain="manager",
+)
+async def panelflow_researcher_start(
+    concept: str,
+    domain_type: str = "general",
+    target_platforms: list[str] | None = None,
+    providers: list[str] | None = None,
+    max_hops: int = 2,
+    project_id: str = "viral_researcher",
+) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "concept": concept,
+        "domain_type": domain_type,
+        "target_platforms": target_platforms or [],
+        "max_hops": max_hops,
+        "project_id": project_id,
+    }
+    if providers:
+        body["providers"] = providers
+    out = await bridge.post("/api/team/autonomous/research/sessions", body)
+    return _compact_research_view(out)
+
+
+@registry.tool(
+    name="panelflow_researcher_reply",
+    description=(
+        "Reply to Researcher Agent with owner answers or follow-up questions. "
+        "Set ask_frontier=false for simple local updates, or true to route to targeted/all Council members."
+    ),
+    input_schema={
+        "type": "object",
+        "required": ["session_id", "message"],
+        "properties": {
+            "session_id": {"type": "string"},
+            "message": {"type": "string"},
+            "ask_frontier": {"type": "boolean", "default": True},
+            "target_members": {"type": "array", "items": {"type": "string"}},
+        },
+    },
+    domain="manager",
+)
+async def panelflow_researcher_reply(
+    session_id: str,
+    message: str,
+    ask_frontier: bool = True,
+    target_members: list[str] | None = None,
+) -> dict[str, Any]:
+    out = await bridge.post(
+        f"/api/team/autonomous/research/sessions/{quote(str(session_id), safe='')}/reply",
+        {"message": message, "ask_frontier": ask_frontier, "target_members": target_members},
+    )
+    return _compact_research_view(out)
+
+
+@registry.tool(
+    name="panelflow_researcher_status",
+    description="Get compact current open_questions, decisions_summary, and copy_paste_prompt for a Researcher session.",
+    input_schema={"type": "object", "required": ["session_id"], "properties": {"session_id": {"type": "string"}}},
+    domain="manager",
+)
+async def panelflow_researcher_status(session_id: str) -> dict[str, Any]:
+    out = await bridge.get(f"/api/team/autonomous/research/sessions/{quote(str(session_id), safe='')}")
+    return _compact_research_view(out)
+
+
+@registry.tool(
+    name="panelflow_researcher_trace",
+    description="Inspect full Council delegation provenance (which member asked which member, msg_id, in_reply_to, timestamp).",
+    input_schema={"type": "object", "required": ["session_id"], "properties": {"session_id": {"type": "string"}}},
+    domain="manager",
+)
+async def panelflow_researcher_trace(session_id: str) -> dict[str, Any]:
+    return await bridge.get(f"/api/team/autonomous/research/sessions/{quote(str(session_id), safe='')}/trace")
+
+
+@registry.tool(
+    name="panelflow_researcher_approve",
+    description="Give explicit final approval to lock the Researcher blueprint & copy_paste_prompt into Shared Memory and advance to next phase.",
+    input_schema={
+        "type": "object",
+        "required": ["session_id"],
+        "properties": {
+            "session_id": {"type": "string"},
+            "approved": {"type": "boolean", "default": True},
+            "note": {"type": "string"},
+            "override_reason": {"type": "string"},
+        },
+    },
+    domain="manager",
+)
+async def panelflow_researcher_approve(
+    session_id: str,
+    approved: bool = True,
+    note: str = "",
+    override_reason: str = "",
+) -> dict[str, Any]:
+    out = await bridge.post(
+        f"/api/team/autonomous/research/sessions/{quote(str(session_id), safe='')}/approve",
+        {"approved": approved, "note": note, "override_reason": override_reason},
+    )
+    return _compact_research_view(out)
+
+
+def _compact_architect_view(s: dict) -> dict:
+    return {
+        "session_id": s.get("session_id"),
+        "research_session_id": s.get("research_session_id"),
+        "status": s.get("status"),
+        "domain_type": s.get("domain_type"),
+        "round_num": s.get("round_num"),
+        "hop_count": s.get("hop_count", 0),
+        "consensus_status": s.get("consensus_status"),
+        "council_roster": s.get("council_roster") or [],
+        "inherited_decisions": s.get("inherited_decisions") or [],
+        "modules": [
+            {"module_id": m.get("module_id"), "name": m.get("name"), "path": m.get("path")}
+            for m in (s.get("modules") or [])
+        ],
+        "milestones": [
+            {
+                "milestone_id": m.get("milestone_id"),
+                "order": m.get("order"),
+                "title": m.get("title"),
+                "copy_paste_prompt": m.get("copy_paste_prompt"),
+            }
+            for m in (s.get("milestones") or [])
+        ],
+        "risk_register": s.get("risk_register") or [],
+        "open_questions": s.get("open_questions") or [],
+        "copy_paste_prompt": s.get("copy_paste_prompt") or "",
+        "trace_count": len(s.get("provenance_trace") or []),
+        "thread_id": s.get("thread_id"),
+    }
+
+
+@registry.tool(
+    name="panelflow_architect_start",
+    description=(
+        "Start Agent #2 (Architect / Planner) consuming an approved Researcher session & Memory Capsule "
+        "(or standalone approved_prompt). Produces modular architecture, ordered milestones & copy-paste prompts."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "research_session_id": {"type": "string", "description": "Session ID returned by panelflow_researcher_start/approve"},
+            "approved_prompt": {"type": "string", "description": "Optional explicit prompt override or standalone prompt"},
+            "providers": {"type": "array", "items": {"type": "string"}},
+            "max_hops": {"type": "integer", "minimum": 0, "maximum": 5, "default": 2},
+            "require_approved_research": {"type": "boolean", "default": True},
+        },
+    },
+    domain="manager",
+)
+async def panelflow_architect_start(
+    research_session_id: str | None = None,
+    approved_prompt: str = "",
+    providers: list[str] | None = None,
+    max_hops: int = 2,
+    require_approved_research: bool = True,
+) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "research_session_id": research_session_id,
+        "approved_prompt": approved_prompt,
+        "max_hops": max_hops,
+        "require_approved_research": require_approved_research,
+    }
+    if providers:
+        body["providers"] = providers
+    out = await bridge.post("/api/team/autonomous/architect/sessions", body)
+    return _compact_architect_view(out)
+
+
+@registry.tool(
+    name="panelflow_architect_reply",
+    description=(
+        "Refine Architect milestones locally at $0 cost (ask_frontier=false) or route clarification/revisions "
+        "back to targeted Council members (ask_frontier=true)."
+    ),
+    input_schema={
+        "type": "object",
+        "required": ["session_id", "message"],
+        "properties": {
+            "session_id": {"type": "string"},
+            "message": {"type": "string"},
+            "ask_frontier": {"type": "boolean", "default": True},
+            "target_members": {"type": "array", "items": {"type": "string"}},
+        },
+    },
+    domain="manager",
+)
+async def panelflow_architect_reply(
+    session_id: str,
+    message: str,
+    ask_frontier: bool = True,
+    target_members: list[str] | None = None,
+) -> dict[str, Any]:
+    out = await bridge.post(
+        f"/api/team/autonomous/architect/sessions/{quote(str(session_id), safe='')}/reply",
+        {"message": message, "ask_frontier": ask_frontier, "target_members": target_members},
+    )
+    return _compact_architect_view(out)
+
+
+@registry.tool(
+    name="panelflow_architect_status",
+    description="Get compact modules, ordered milestones, open_questions & copy_paste_prompt for an Architect session.",
+    input_schema={"type": "object", "required": ["session_id"], "properties": {"session_id": {"type": "string"}}},
+    domain="manager",
+)
+async def panelflow_architect_status(session_id: str) -> dict[str, Any]:
+    out = await bridge.get(f"/api/team/autonomous/architect/sessions/{quote(str(session_id), safe='')}")
+    return _compact_architect_view(out)
+
+
+@registry.tool(
+    name="panelflow_architect_trace",
+    description="Inspect full Architect Council provenance trace (sender, recipient, msg_id, in_reply_to, timestamp).",
+    input_schema={"type": "object", "required": ["session_id"], "properties": {"session_id": {"type": "string"}}},
+    domain="manager",
+)
+async def panelflow_architect_trace(session_id: str) -> dict[str, Any]:
+    return await bridge.get(f"/api/team/autonomous/architect/sessions/{quote(str(session_id), safe='')}/trace")
+
+
+@registry.tool(
+    name="panelflow_architect_approve",
+    description="Give explicit final approval locking Architect modules & milestones into Shared Memory for execution.",
+    input_schema={
+        "type": "object",
+        "required": ["session_id"],
+        "properties": {
+            "session_id": {"type": "string"},
+            "approved": {"type": "boolean", "default": True},
+            "note": {"type": "string"},
+            "override_reason": {"type": "string"},
+        },
+    },
+    domain="manager",
+)
+async def panelflow_architect_approve(
+    session_id: str,
+    approved: bool = True,
+    note: str = "",
+    override_reason: str = "",
+) -> dict[str, Any]:
+    out = await bridge.post(
+        f"/api/team/autonomous/architect/sessions/{quote(str(session_id), safe='')}/approve",
+        {"approved": approved, "note": note, "override_reason": override_reason},
+    )
+    return _compact_architect_view(out)

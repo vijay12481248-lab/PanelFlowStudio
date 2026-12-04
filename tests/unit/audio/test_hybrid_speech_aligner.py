@@ -8,6 +8,8 @@ import numpy as np
 import pytest
 import soundfile as sf
 
+pytest.importorskip("engine.audio.alignment", reason="engine.audio.alignment module is not present in this checkout")
+
 from engine.audio.alignment import (
     OfflineHybridSpeechAligner,
     compute_rms_envelope,

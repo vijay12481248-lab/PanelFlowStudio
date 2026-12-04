@@ -189,5 +189,49 @@
     "model_sheet": "",
     "views": {},
     "face_embedding": null
+  },
+  {
+    "id": "char_8a8f48",
+    "name": "Test Hero",
+    "role": "Leader",
+    "image": "hero.png",
+    "description": "Armor with crimson cloak",
+    "tag": "<Picture 23>",
+    "model_sheet": "",
+    "views": {},
+    "face_embedding": null
+  },
+  {
+    "id": "char_f0083f",
+    "name": "Test Hero",
+    "role": "Leader",
+    "image": "hero.png",
+    "description": "Armor with crimson cloak",
+    "tag": "<Picture 24>",
+    "model_sheet": "",
+    "views": {},
+    "face_embedding": null
+  },
+  {
+    "id": "char_6c2608",
+    "name": "Test Hero",
+    "role": "Leader",
+    "image": "hero.png",
+    "description": "Armor with crimson cloak",
+    "tag": "<Picture 25>",
+    "model_sheet": "",
+    "views": {},
+    "face_embedding": null
+  },
+  {
+    "id": "char_bfe303",
+    "name": "Test Hero",
+    "role": "Leader",
+    "image": "hero.png",
+    "description": "Armor with crimson cloak",
+    "tag": "<Picture 26>",
+    "model_sheet": "",
+    "views": {},
+    "face_embedding": null
   }
 ]

@@ -401,7 +401,25 @@ class SystemResourceManager:
             admitted, reason = self.can_admit_gpu_job(required_vram_mb, is_comfyui=is_comfyui)
             if not admitted and not is_comfyui and required_vram_mb > 0:
                 await self._try_free_comfyui_cache()
-                admitted, reason = self.can_admit_gpu_job(required_vram_mb, is_comfyui=is_comfyui)
+                try:
+                    ollama_state = await self.get_ollama_runtime()
+                    if float(ollama_state.get("total_ollama_vram_mb", 0.0) or 0.0) > 0:
+                        loaded_models = [
+                            m.get("name") or m.get("model")
+                            for m in ollama_state.get("models", [])
+                            if (m.get("name") or m.get("model"))
+                        ]
+                        await self._try_evict_ollama(models=loaded_models or ["qwen3.5:9b"])
+                except Exception:
+                    pass
+                # Brief WDDM/CUDA memory-release barrier before re-checking VRAM admission
+                for attempt in range(4):
+                    admitted, reason = self.can_admit_gpu_job(required_vram_mb, is_comfyui=is_comfyui)
+                    if admitted:
+                        break
+                    await asyncio.sleep(0.15 * (attempt + 1))
+                else:
+                    admitted, reason = self.can_admit_gpu_job(required_vram_mb, is_comfyui=is_comfyui)
 
             if admitted:
                 self._active_gpu_jobs.add(job_id)
@@ -415,6 +433,92 @@ class SystemResourceManager:
             if job_id in self._active_gpu_jobs:
                 self._active_gpu_jobs.remove(job_id)
                 logger.info(f"GPU slot released for job {job_id} ({len(self._active_gpu_jobs)} active)")
+
+    async def prepare_vram_for(
+        self,
+        target: str,
+        *,
+        min_free_mb: float = 0.0,
+        free_comfy: bool = False,
+        wait_s: float = 3.5,
+    ) -> Dict[str, Any]:
+        """Coordinate mutually-exclusive 16GB GPU residency across ComfyUI, Ollama, ACE-Step, and Qwen3-TTS."""
+        target_norm = (target or "comfyui").strip().lower()
+        defaults = {"comfyui": 8000.0, "audio_music": 5500.0, "tts": 3500.0, "ollama": 6000.0}
+        need_mb = float(min_free_mb if min_free_mb > 0 else defaults.get(target_norm, 4000.0))
+
+        before_gpu = self.get_gpu_memory()
+        before_free = float(before_gpu.get("free_mb", 0.0) or 0.0)
+        actions: list[str] = []
+
+        if target_norm == "comfyui":
+            ollama_state = await self.get_ollama_runtime()
+            if float(ollama_state.get("total_ollama_vram_mb", 0.0) or 0.0) > 0:
+                loaded = [
+                    m.get("name") or m.get("model")
+                    for m in ollama_state.get("models", [])
+                    if (m.get("name") or m.get("model"))
+                ]
+                if await self._try_evict_ollama(models=loaded or ["qwen3.5:9b"]):
+                    actions.append("evict_ollama")
+            if free_comfy:
+                await self._try_free_comfyui_cache()
+                actions.append("free_comfyui")
+        elif target_norm in ("audio_music", "tts", "ollama"):
+            if free_comfy or not before_gpu.get("available") or before_free < need_mb:
+                await self._try_free_comfyui_cache()
+                actions.append("free_comfyui")
+            if target_norm in ("audio_music", "tts"):
+                ollama_state = await self.get_ollama_runtime()
+                if float(ollama_state.get("total_ollama_vram_mb", 0.0) or 0.0) > 0:
+                    loaded = [
+                        m.get("name") or m.get("model")
+                        for m in ollama_state.get("models", [])
+                        if (m.get("name") or m.get("model"))
+                    ]
+                    if await self._try_evict_ollama(models=loaded or ["qwen3.5:9b"]):
+                        actions.append("evict_ollama")
+
+        after_gpu = self.get_gpu_memory()
+        after_free = float(after_gpu.get("free_mb", 0.0) or 0.0)
+        deadline = time.monotonic() + max(0.0, wait_s)
+        while after_gpu.get("available") and after_free < need_mb and time.monotonic() < deadline:
+            await asyncio.sleep(0.25)
+            after_gpu = self.get_gpu_memory()
+            after_free = float(after_gpu.get("free_mb", 0.0) or 0.0)
+
+        return {
+            "target": target_norm,
+            "required_free_mb": need_mb,
+            "before_free_mb": before_free,
+            "after_free_mb": after_free,
+            "satisfied": (not after_gpu.get("available")) or (after_free >= need_mb),
+            "actions": actions,
+        }
+
+    def prepare_vram_for_sync(
+        self,
+        target: str,
+        *,
+        min_free_mb: float = 0.0,
+        free_comfy: bool = False,
+        wait_s: float = 3.5,
+    ) -> Dict[str, Any]:
+        """Thread-safe synchronous wrapper for prepare_vram_for() usable inside worker threads."""
+        try:
+            asyncio.get_running_loop()
+            import concurrent.futures
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                return pool.submit(
+                    lambda: asyncio.run(
+                        self.prepare_vram_for(target, min_free_mb=min_free_mb, free_comfy=free_comfy, wait_s=wait_s)
+                    )
+                ).result(timeout=max(10.0, wait_s + 6.0))
+        except RuntimeError:
+            return asyncio.run(
+                self.prepare_vram_for(target, min_free_mb=min_free_mb, free_comfy=free_comfy, wait_s=wait_s)
+            )
 
     async def benchmark_concurrency(
         self,

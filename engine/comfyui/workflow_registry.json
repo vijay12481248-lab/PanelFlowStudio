@@ -2071,7 +2071,7 @@
   },
   {
     "id": "hidream_i1_fast",
-    "purpose": "text_to_image",
+    "purpose": "text_to_image_alt",
     "filename": "hidream_i1_fast.api.json",
     "sha256": "67d70d1dc45b6542ad05fff3cec06dac7e0343298ef1386bb69c6ef0ef164e41",
     "requires_gpu": true,
@@ -2131,7 +2131,7 @@
   },
   {
     "id": "zimage_turbo",
-    "purpose": "text_to_image_alt",
+    "purpose": "text_to_image",
     "filename": "zimage_turbo.api.json",
     "sha256": "ab8c5eff31d10ebf592f199da00fc6123050755b3a29d335ba79960b36c0a066",
     "requires_gpu": true,

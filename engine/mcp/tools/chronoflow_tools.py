@@ -331,8 +331,8 @@ async def panelflow_chronoflow_regenerate_shot(
             },
             "workflow_id": {
                 "type": "string",
-                "enum": ["hidream_i1_fast", "zimage_turbo", "minimax_h3_image_edit"],
-                "description": "Image model: hidream_i1_fast (default; ~45 s, text to image only, no refine), zimage_turbo (fast, text to image only) or "
+                "enum": ["zimage_turbo", "hidream_i1_fast", "minimax_h3_image_edit"],
+                "description": "Image model: zimage_turbo (default; local text to image only, no refine), hidream_i1_fast (~45 s, text to image only) or "
                                "minimax_h3_image_edit (MiniMax H3-Image; ~50 s, painted/illustrated look, no refine; its licence excludes the US, EU, UK and South Korea)",
             },
         },
@@ -348,7 +348,7 @@ async def panelflow_chronoflow_generate_image(
     refine: bool = False,
     ref_images: list[str] | None = None,
     character_ids: list[str] | None = None,
-    workflow_id: str = "hidream_i1_fast",
+    workflow_id: str = "zimage_turbo",
 ) -> dict[str, Any]:
     payload = {
         "workflow_id": workflow_id,

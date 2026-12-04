@@ -14,6 +14,8 @@ import { AudioAssetBrowser } from "./AudioAssetBrowser.tsx";
 import { AudioInspector } from "./AudioInspector.tsx";
 import { Icons } from "@panelflow/ui";
 import { AIMusicStudio } from "./AIMusicStudio.tsx";
+import { GameAudioStudio } from "./GameAudioStudio.tsx";
+import { QwenVoiceCloneStudio } from "./QwenVoiceCloneStudio.tsx";
 import { api } from "@panelflow/api-client";
 
 const FAVORITES_STORAGE_KEY = "panelflow_audio_favorites";
@@ -52,7 +54,7 @@ export const AudioLibrary: React.FC<AudioLibraryProps> = ({
   onSendToTimeline,
   onClose,
 }) => {
-  const [activeWorkspace, setActiveWorkspace] = useState<"catalog" | "ai_generator">(
+  const [activeWorkspace, setActiveWorkspace] = useState<"catalog" | "ai_generator" | "game_audio" | "voice_clone">(
     initialType === "music" ? "ai_generator" : "catalog"
   );
 
@@ -562,6 +564,32 @@ export const AudioLibrary: React.FC<AudioLibraryProps> = ({
                 Ch 9
               </span>
             </button>
+            <button
+              type="button"
+              onClick={() => setActiveWorkspace("voice_clone")}
+              className={`px-3 py-1 text-xs font-semibold rounded-md flex items-center gap-1.5 transition-colors ${
+                activeWorkspace === "voice_clone"
+                  ? "bg-purple-600 text-white shadow-sm"
+                  : "text-fg-dim hover:text-fg"
+              }`}
+            >
+              <Icons.Mic className="w-3.5 h-3.5" />
+              <span>Voice Cloning</span>
+              <span className="text-[9px] font-mono px-1 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/40">
+                Qwen3
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveWorkspace("game_audio")}
+              className={`px-3 py-1 text-xs font-semibold rounded-md flex items-center gap-1.5 transition-colors ${
+                activeWorkspace === "game_audio"
+                  ? "bg-ok text-white shadow-sm"
+                  : "text-fg-dim hover:text-fg"
+              }`}
+            >
+              <span>Game Audio & QA</span>
+            </button>
           </div>
         </div>
 
@@ -609,6 +637,14 @@ export const AudioLibrary: React.FC<AudioLibraryProps> = ({
       {/* Workspace Body */}
       {activeWorkspace === "ai_generator" ? (
         <AIMusicStudio
+          projectId={projectId}
+          onSendToTimeline={onSendToTimeline}
+          onSaveToLibrary={(newAsset) => setAssets((prev) => [newAsset, ...prev])}
+        />
+      ) : activeWorkspace === "game_audio" ? (
+        <GameAudioStudio />
+      ) : activeWorkspace === "voice_clone" ? (
+        <QwenVoiceCloneStudio
           projectId={projectId}
           onSendToTimeline={onSendToTimeline}
           onSaveToLibrary={(newAsset) => setAssets((prev) => [newAsset, ...prev])}

@@ -78,6 +78,11 @@ def _kokoro(text: str, voice: str, speed: float, out: Path) -> None:
 def _qwen3(text: str, voice: str, speed: float, language: str, out: Path) -> None:
     import time
     from engine.studio_audio import qwen3_voices
+    try:
+        from engine.system.resources import resource_manager
+        resource_manager.prepare_vram_for_sync("tts", min_free_mb=3500.0)
+    except Exception:
+        pass
     refs = qwen3_voices()
     if voice not in refs:
         raise RuntimeError(f"Qwen3-TTS has no voice {voice!r}; reference voices on disk: {', '.join(refs) or 'none'}")
@@ -111,6 +116,11 @@ def _qwen3(text: str, voice: str, speed: float, language: str, out: Path) -> Non
 def _qwen3_batch(lines: list[str], voice: str, speed: float, language: str, out_paths: list[Path]) -> None:
     import json
     from engine.studio_audio import qwen3_voices
+    try:
+        from engine.system.resources import resource_manager
+        resource_manager.prepare_vram_for_sync("tts", min_free_mb=3500.0)
+    except Exception:
+        pass
     refs = qwen3_voices()
     if voice not in refs:
         raise RuntimeError(f"Qwen3-TTS has no voice {voice!r}; reference voices on disk: {', '.join(refs) or 'none'}")

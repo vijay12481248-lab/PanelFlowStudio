@@ -166,12 +166,23 @@ class StoryAwareMusicDirector:
         # Cluster scenes into cohesive musical cues / storytelling movements
         cues = self._cluster_scenes_into_cues(scenes_meta, ordered_segments, project.title)
 
+        title_l = (project.title or "").lower()
+        if any(k in title_l for k in ("helios", "sky", "sun", "drift", "wind", "aether")):
+            overall_theme = "Luminous acoustic-hybrid sky-fantasy adventure, organic winds, strings, and brass"
+            key_center = "G Major / D Minor"
+        elif any(k in title_l for k in ("cyber", "neon", "synth", "future", "sci")):
+            overall_theme = "Atmospheric neo-noir synth hybrid, analog bass pulse, and crystalline leads"
+            key_center = "A Minor"
+        else:
+            overall_theme = f"Narrative cinematic underscore tailored for '{project.title}'"
+            key_center = "D Minor"
+
         plan = MusicDirectionPlan(
             plan_id=f"mdp_{project_id[:8]}_{int(time.time())}",
             project_id=project_id,
             storyboard_id=None,
-            overall_musical_theme="Ancient crystal techno-magic, tactical revelation, and dark fantasy tension",
-            harmonic_key="D Minor / D Dorian",
+            overall_musical_theme=overall_theme,
+            harmonic_key=key_center,
             recommended_headroom_notes=(
                 "Maintain 2 kHz - 5 kHz acoustic space for dialogue and sound effects. "
                 "Keep dynamic peaks controlled (-1.0 dBFS) to ensure speech intelligibility."

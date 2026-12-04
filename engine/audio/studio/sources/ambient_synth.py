@@ -1,4 +1,4 @@
-"""Physically-modeled parametric Ambient synthesizer: rain, wind, thunder, fire, night, and room tone (100% deterministic, zero VRAM, CC0)."""
+"""Physically-modeled parametric Ambient synthesizer: rain, wind, thunder, fire, night, room_tone, cavern_water, forge_ambience, astral_wind (100% deterministic, zero VRAM, CC0, seamless loops)."""
 from __future__ import annotations
 
 import uuid
@@ -12,7 +12,7 @@ from engine.audio.studio.plan import Candidate, Cue, Provenance, SoundPlan
 from engine.audio.studio.sources.base import Availability
 
 SR = 48000
-_MODEL = "panelflow-ambient-v1"
+_MODEL = "panelflow-ambient-v2"
 
 AMBIENT_KINDS = {
     "rain",
@@ -21,19 +21,39 @@ AMBIENT_KINDS = {
     "fire",
     "night",
     "room_tone",
+    "cavern_water",
+    "forge_ambience",
+    "astral_wind",
 }
 
 _DEFAULT_DUR = {
-    "rain": 6.0,
-    "wind": 6.0,
+    "rain": 12.0,
+    "wind": 16.0,
     "thunder": 4.5,
-    "fire": 6.0,
-    "night": 6.0,
-    "room_tone": 6.0,
+    "fire": 12.0,
+    "night": 14.0,
+    "room_tone": 12.0,
+    "cavern_water": 18.0,
+    "forge_ambience": 18.0,
+    "astral_wind": 18.0,
 }
 
 
-def _norm(x: np.ndarray, peak: float = 0.85) -> np.ndarray:
+def _make_stereo_loop(left: np.ndarray, right: np.ndarray, sr: int = SR, xfade_sec: float = 1.2, peak: float = 0.65) -> np.ndarray:
+    """Equal-power tail-to-head splice for true seamless stereo ambience looping."""
+    stereo = np.column_stack([left, right]).astype(np.float32)
+    stereo = stereo - np.mean(stereo, axis=0, keepdims=True)
+    n = len(stereo)
+    fade_n = min(int(xfade_sec * sr), n // 3)
+    if fade_n >= 64:
+        t = np.linspace(0.0, np.pi * 0.5, fade_n, dtype=np.float32)[:, None]
+        blended = stereo[-fade_n:] * np.cos(t) + stereo[:fade_n] * np.sin(t)
+        stereo = np.vstack([blended, stereo[fade_n:-fade_n]])
+    m = float(np.max(np.abs(stereo))) or 1.0
+    return (stereo / m * peak).astype(np.float32)
+
+
+def _norm_mono(x: np.ndarray, peak: float = 0.70) -> np.ndarray:
     m = float(np.max(np.abs(x))) or 1.0
     return (x / m * peak).astype(np.float32)
 
@@ -56,161 +76,185 @@ def _lowpass(data: np.ndarray, cutoff_hz: float, sr: int = SR, order: int = 2) -
 
 
 def render_rain(duration: float, seed: int, sr: int = SR) -> np.ndarray:
-    """Continuous steady rainfall with high-frequency droplet impacts."""
-    n = max(int(duration * sr), 1)
-    t = np.arange(n) / sr
+    n = max(int((duration + 1.2) * sr), 256)
     rng = np.random.default_rng(seed)
-
-    # 1. Continuous rain wash (shaped noise)
-    noise = rng.standard_normal(n)
-    wash = _bandpass(noise, 700, 4800, sr)
-
-    # 2. Individual droplet clicks
-    drops = np.zeros(n)
-    num_drops = int(duration * 45)  # ~45 distinct droplets per second
-    indices = rng.integers(0, max(1, n - 200), size=num_drops)
-    for idx in indices:
-        click_len = min(150, n - idx)
-        ct = np.arange(click_len) / sr
-        click = np.sin(2 * np.pi * rng.uniform(3200, 6500) * ct) * np.exp(-ct * 300)
-        drops[idx:idx + click_len] += click * rng.uniform(0.2, 0.6)
-
-    out = 0.75 * wash + 0.45 * drops
-    # Smooth fade in and fade out
-    fade_len = min(int(0.25 * sr), n // 2)
-    out[:fade_len] *= np.linspace(0, 1, fade_len)
-    out[-fade_len:] *= np.linspace(1, 0, fade_len)
-    return _norm(out, peak=0.70)
+    l_wash = _bandpass(rng.standard_normal(n), 600, 4200, sr)
+    r_wash = _bandpass(rng.standard_normal(n), 600, 4200, sr)
+    return _make_stereo_loop(l_wash, r_wash, sr, xfade_sec=1.2, peak=0.55)
 
 
 def render_wind(duration: float, seed: int, sr: int = SR) -> np.ndarray:
-    """Atmospheric wind with natural gust modulation."""
-    n = max(int(duration * sr), 1)
+    """Organic multi-harmonic atmospheric wind without mechanical LFO pumping."""
+    extra = 1.5
+    n = max(int((duration + extra) * sr), 256)
     t = np.arange(n) / sr
     rng = np.random.default_rng(seed)
 
-    # Low rumble base
-    noise = rng.standard_normal(n)
-    rumble = _lowpass(noise, 220, sr)
+    def _wind_ch(ch_rng):
+        noise = ch_rng.standard_normal(n)
+        rumble = _lowpass(noise, 180, sr) * 0.70
+        # Non-periodic organic gust drift using incommensurate slow sines
+        gust = 0.45 + 0.30 * np.sin(2 * np.pi * 0.09 * t + ch_rng.uniform(0, 6.28)) + 0.25 * np.sin(2 * np.pi * 0.147 * t + ch_rng.uniform(0, 6.28))
+        gust = np.clip(gust, 0.15, 1.0) ** 1.4
+        air = _bandpass(noise, 260, 1100, sr) * gust * 0.55
+        foliage = _bandpass(ch_rng.standard_normal(n), 1400, 3200, sr) * (gust ** 1.8) * 0.14
+        return rumble + air + foliage
 
-    # Mid wind whistle with gust envelope
-    gust_freq = 0.18 + 0.08 * rng.random()
-    gust = (0.5 + 0.5 * np.sin(2 * np.pi * gust_freq * t + rng.random() * 2 * np.pi)) ** 1.8
-    whisper = _bandpass(noise, 350, 1200, sr) * gust
+    return _make_stereo_loop(_wind_ch(rng), _wind_ch(np.random.default_rng(seed + 101)), sr, xfade_sec=extra, peak=0.52)
 
-    out = 0.65 * rumble + 0.55 * whisper
-    fade_len = min(int(0.3 * sr), n // 2)
-    out[:fade_len] *= np.linspace(0, 1, fade_len)
-    out[-fade_len:] *= np.linspace(1, 0, fade_len)
-    return _norm(out, peak=0.75)
+
+def render_cavern_water(duration: float, seed: int, sr: int = SR) -> np.ndarray:
+    """Subterranean aqueduct water flow + cavern air + gentle echoing water drips."""
+    extra = 1.5
+    n = max(int((duration + extra) * sr), 256)
+    t = np.arange(n) / sr
+    rng = np.random.default_rng(seed)
+
+    def _ch(ch_rng):
+        noise = ch_rng.standard_normal(n)
+        sub_cavern = _lowpass(noise, 160, sr) * 0.45
+        flow = _bandpass(noise, 320, 1650, sr) * (0.65 + 0.25 * np.sin(2 * np.pi * 0.13 * t + ch_rng.uniform(0, 6.28))) * 0.45
+        drips = np.zeros(n)
+        num_drips = max(4, int(duration * 0.9))
+        for idx in ch_rng.integers(sr // 2, n - sr // 2, size=num_drips):
+            dlen = min(int(sr * 0.14), n - idx)
+            dt = np.arange(dlen) / sr
+            f0 = ch_rng.uniform(750, 1550)
+            blip = np.sin(2 * np.pi * np.cumsum(f0 + 450 * dt * 4.0) / sr) * np.exp(-dt * 28.0) * ch_rng.uniform(0.12, 0.26)
+            drips[idx:idx + dlen] += blip
+        return sub_cavern + flow + drips
+
+    return _make_stereo_loop(_ch(rng), _ch(np.random.default_rng(seed + 202)), sr, xfade_sec=extra, peak=0.50)
+
+
+def render_forge_ambience(duration: float, seed: int, sr: int = SR) -> np.ndarray:
+    """Volcanic foundry furnace rumble, warm magma shimmer, and distant muted steam breath."""
+    extra = 1.5
+    n = max(int((duration + extra) * sr), 256)
+    t = np.arange(n) / sr
+    rng = np.random.default_rng(seed)
+
+    def _ch(ch_rng):
+        noise = ch_rng.standard_normal(n)
+        furnace = _lowpass(noise, 140, sr) * (0.75 + 0.2 * np.sin(2 * np.pi * 0.11 * t))
+        heat_hiss = _bandpass(noise, 280, 950, sr) * (0.55 + 0.25 * np.sin(2 * np.pi * 0.23 * t + ch_rng.uniform(0, 6.28))) * 0.32
+        embers = np.zeros(n)
+        for idx in ch_rng.integers(sr // 3, n - sr // 3, size=max(5, int(duration * 2.5))):
+            clen = min(int(sr * 0.04), n - idx)
+            ct = np.arange(clen) / sr
+            embers[idx:idx + clen] += _bandpass(ch_rng.standard_normal(clen), 1200, 3200, sr) * np.exp(-ct * 75.0) * 0.18
+        return furnace + heat_hiss + embers
+
+    return _make_stereo_loop(_ch(rng), _ch(np.random.default_rng(seed + 303)), sr, xfade_sec=extra, peak=0.48)
+
+
+def render_astral_wind(duration: float, seed: int, sr: int = SR) -> np.ndarray:
+    """High-altitude celestial breeze with faint harmonic crystalline air resonance."""
+    extra = 1.5
+    n = max(int((duration + extra) * sr), 256)
+    t = np.arange(n) / sr
+    rng = np.random.default_rng(seed)
+
+    def _ch(ch_rng):
+        noise = ch_rng.standard_normal(n)
+        breeze = _bandpass(noise, 220, 1200, sr) * (0.55 + 0.3 * np.sin(2 * np.pi * 0.11 * t + ch_rng.uniform(0, 6.28))) * 0.55
+        sub = _lowpass(noise, 130, sr) * 0.35
+        # Very subtle harmonic pad breath (F#3/C#4/A4)
+        shimmer = (
+            0.035 * np.sin(2 * np.pi * 185.0 * t)
+            + 0.025 * np.sin(2 * np.pi * 277.18 * t)
+            + 0.015 * np.sin(2 * np.pi * 440.0 * t)
+        ) * (0.6 + 0.4 * np.sin(2 * np.pi * 0.08 * t + ch_rng.uniform(0, 3.14)))
+        return breeze + sub + shimmer
+
+    return _make_stereo_loop(_ch(rng), _ch(np.random.default_rng(seed + 404)), sr, xfade_sec=extra, peak=0.45)
 
 
 def render_thunder(duration: float, seed: int, sr: int = SR) -> np.ndarray:
-    """Dramatic distant thunder with initial crack and low rolling rumble tail."""
-    n = max(int(duration * sr), 1)
+    n = max(int(duration * sr), 256)
     t = np.arange(n) / sr
     rng = np.random.default_rng(seed)
-
-    # 1. Initial shockwave crack
     noise = rng.standard_normal(n)
     crack_env = np.where(t < 0.08, t / 0.08, np.exp(-(t - 0.08) * 6.0))
     crack = _bandpass(noise, 200, 2400, sr) * crack_env
-
-    # 2. Heavy sub-bass pitch dive (55 Hz -> 26 Hz)
     sub = np.sin(2 * np.pi * np.cumsum(26.0 + 35.0 * np.exp(-t * 2.5)) / sr) * np.exp(-t * 1.2)
-
-    # 3. Rolling sub rumble tail
     tail_env = np.where(t < 0.15, 0.2 + 0.8 * (t / 0.15), np.exp(-(t - 0.15) * 0.95))
-    tail_mod = 1.0 + 0.35 * np.sin(2 * np.pi * 3.5 * t)
-    rumble = _lowpass(noise, 110, sr) * tail_env * tail_mod
-
-    out = 0.6 * crack + 0.8 * sub + 0.9 * rumble
-    return _norm(out, peak=0.85)
+    rumble = _lowpass(noise, 110, sr) * tail_env * (1.0 + 0.35 * np.sin(2 * np.pi * 3.5 * t))
+    return _norm_mono(0.6 * crack + 0.8 * sub + 0.9 * rumble, peak=0.85)
 
 
 def render_fire(duration: float, seed: int, sr: int = SR) -> np.ndarray:
-    """Campfire / torch ambience: warm low rumble + sporadic sharp crackles."""
-    n = max(int(duration * sr), 1)
+    extra = 1.0
+    n = max(int((duration + extra) * sr), 256)
     t = np.arange(n) / sr
     rng = np.random.default_rng(seed)
 
-    # Low warmth rumble
-    noise = rng.standard_normal(n)
-    warmth = _lowpass(noise, 240, sr) * (1.0 + 0.2 * np.sin(2 * np.pi * 1.5 * t))
+    def _ch(ch_rng):
+        noise = ch_rng.standard_normal(n)
+        warmth = _lowpass(noise, 220, sr) * (1.0 + 0.2 * np.sin(2 * np.pi * 1.3 * t))
+        crackles = np.zeros(n)
+        for idx in ch_rng.integers(sr // 4, max(sr // 4 + 1, n - 100), size=int(duration * 10)):
+            c_len = min(80, n - idx)
+            crackles[idx:idx + c_len] += ch_rng.standard_normal(c_len) * np.exp(-np.arange(c_len) / 9.0) * ch_rng.uniform(0.3, 0.8)
+        return 0.55 * warmth + 0.65 * crackles
 
-    # Sparse sharp crackles
-    crackles = np.zeros(n)
-    num_crackles = int(duration * 12)
-    c_indices = rng.integers(0, max(1, n - 100), size=num_crackles)
-    for idx in c_indices:
-        c_len = min(80, n - idx)
-        pop = rng.standard_normal(c_len) * np.exp(-np.arange(c_len) / 8.0)
-        crackles[idx:idx + c_len] += pop * rng.uniform(0.4, 0.9)
-
-    out = 0.5 * warmth + 0.7 * crackles
-    fade_len = min(int(0.2 * sr), n // 2)
-    out[:fade_len] *= np.linspace(0, 1, fade_len)
-    out[-fade_len:] *= np.linspace(1, 0, fade_len)
-    return _norm(out, peak=0.70)
+    return _make_stereo_loop(_ch(rng), _ch(np.random.default_rng(seed + 505)), sr, xfade_sec=extra, peak=0.58)
 
 
 def render_night(duration: float, seed: int, sr: int = SR) -> np.ndarray:
-    """Peaceful night ambience: gentle crickets + quiet room tone floor."""
-    n = max(int(duration * sr), 1)
+    extra = 1.0
+    n = max(int((duration + extra) * sr), 256)
     t = np.arange(n) / sr
     rng = np.random.default_rng(seed)
-
-    # 1. Cricket pulses (5 kHz sine pulsed at 5 Hz)
-    cricket_f = 4900.0 + 150.0 * (rng.random() - 0.5)
-    pulse = np.maximum(0, np.sin(2 * np.pi * 5.2 * t)) ** 3
-    crickets = np.sin(2 * np.pi * cricket_f * t) * pulse * 0.4
-
-    # 2. Very quiet low noise floor
-    noise = rng.standard_normal(n)
-    floor = _lowpass(noise, 300, sr) * 0.15
-
-    out = crickets + floor
-    fade_len = min(int(0.3 * sr), n // 2)
-    out[:fade_len] *= np.linspace(0, 1, fade_len)
-    out[-fade_len:] *= np.linspace(1, 0, fade_len)
-    return _norm(out, peak=0.65)
+    crickets = np.sin(2 * np.pi * 4850.0 * t) * (np.maximum(0, np.sin(2 * np.pi * 5.2 * t)) ** 3) * 0.35
+    floor = _lowpass(rng.standard_normal(n), 280, sr) * 0.2
+    return _make_stereo_loop(crickets + floor, crickets * 0.85 + _lowpass(rng.standard_normal(n), 280, sr) * 0.2, sr, xfade_sec=extra, peak=0.50)
 
 
 def render_room_tone(duration: float, seed: int, sr: int = SR) -> np.ndarray:
-    """Subtle, warm diffuse room tone floor for indoor spaces."""
-    n = max(int(duration * sr), 1)
+    extra = 1.0
+    n = max(int((duration + extra) * sr), 256)
     rng = np.random.default_rng(seed)
-
-    noise = rng.standard_normal(n)
-    out = _lowpass(noise, 180, sr)
-    fade_len = min(int(0.3 * sr), n // 2)
-    out[:fade_len] *= np.linspace(0, 1, fade_len)
-    out[-fade_len:] *= np.linspace(1, 0, fade_len)
-    return _norm(out, peak=0.60)
+    l = _lowpass(rng.standard_normal(n), 180, sr)
+    r = _lowpass(np.random.default_rng(seed + 11).standard_normal(n), 180, sr)
+    return _make_stereo_loop(l, r, sr, xfade_sec=extra, peak=0.45)
 
 
 def render_ambient(kind: str, duration: float, seed: int, sr: int = SR) -> np.ndarray:
     if kind == "rain":
         return render_rain(duration, seed, sr)
-    elif kind == "wind":
+    if kind == "wind":
         return render_wind(duration, seed, sr)
-    elif kind == "thunder":
+    if kind == "cavern_water":
+        return render_cavern_water(duration, seed, sr)
+    if kind == "forge_ambience":
+        return render_forge_ambience(duration, seed, sr)
+    if kind == "astral_wind":
+        return render_astral_wind(duration, seed, sr)
+    if kind == "thunder":
         return render_thunder(duration, seed, sr)
-    elif kind == "fire":
+    if kind == "fire":
         return render_fire(duration, seed, sr)
-    elif kind == "night":
+    if kind == "night":
         return render_night(duration, seed, sr)
-    elif kind in ("room_tone", "interior", "noise_bed"):
+    if kind in ("room_tone", "interior", "noise_bed"):
         return render_room_tone(duration, seed, sr)
-    else:
-        raise ValueError(f"Unknown ambient kind {kind!r}")
+    raise ValueError(f"Unknown ambient kind {kind!r}")
 
 
 def detect_ambient_kind(cue: Cue) -> str | None:
+    if cue.kind in AMBIENT_KINDS:
+        return cue.kind
     target = f"{cue.kind} {cue.intent or ''}".lower()
+    if any(k in target for k in ("forge", "foundry", "lava", "magma", "furnace", "volcan")):
+        return "forge_ambience"
+    if any(k in target for k in ("aqueduct", "cavern", "ocean", "water", "drip", "stream", "river")):
+        return "cavern_water"
+    if any(k in target for k in ("astral", "star", "observatory", "space", "celestial")):
+        return "astral_wind"
     if any(k in target for k in ("rain", "storm", "downpour", "drizzle", "shower")):
         return "rain"
-    if any(k in target for k in ("wind", "breeze", "gust", "stormy", "mountain")):
+    if any(k in target for k in ("wind", "breeze", "gust", "stormy", "mountain", "forest")):
         return "wind"
     if any(k in target for k in ("thunder", "lightning", "storm_strike")):
         return "thunder"
@@ -236,16 +280,16 @@ class AmbientSynthProvider:
 
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
-        dur = _DEFAULT_DUR.get(kind, 6.0)
+        dur = float(cue.hints.get("duration_sec") or _DEFAULT_DUR.get(kind, 12.0))
         if cue.t_out and cue.t_in and (cue.t_out > cue.t_in):
-            dur = max(0.5, cue.t_out - cue.t_in)
+            dur = max(1.0, cue.t_out - cue.t_in)
 
         cands: list[Candidate] = []
         for i in range(limit):
             seed = 3000 + i * 41
             path = out_dir / f"{cue.id}_ambient_{kind}_{seed}.wav"
             data = render_ambient(kind, dur, seed)
-            sf.write(str(path), data, SR)
+            sf.write(str(path), data, SR, subtype="PCM_16")
             cands.append(
                 Candidate(
                     id=uuid.uuid4().hex[:10],
