@@ -5,7 +5,10 @@ import fs from "fs";
 
 const rootDir = path.resolve(__dirname, "../..");
 const localAppData = process.env.LOCALAPPDATA || "";
-const appDataTokenFile = path.resolve(localAppData, "PanelFlow Studio", "engine.token");
+const homeDir = process.env.HOME || process.env.USERPROFILE || "";
+const appDataTokenFile = localAppData
+  ? path.resolve(localAppData, "PanelFlow Studio", "engine.token")
+  : path.resolve(homeDir, ".panelflow", "engine.token");
 const rootTokenFile = path.resolve(rootDir, ".engine_token");
 
 const getEngineToken = () => {

@@ -20,5 +20,8 @@
     "jsdom": "^30.1.3",
     "tough-cookie": "^6.0.2",
     "whatwg-url": "^17.3.0"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.15"
   }
 }
