@@ -1,6 +1,7 @@
 """Step 5 REPAIR: rewrite blocked lines (writer), re-judge only what changed, then fall back to plain facts."""
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from typing import Literal
@@ -11,6 +12,7 @@ from engine.narration.artifacts import (
     BeatSheet, CritiqueReport, LineCritique, LineCheck, PanelFacts, ScriptIR, SeriesBible,
 )
 from engine.narration.cache import ArtifactCache
+from engine.narration.lexicon import DEFAULT_BANNED
 from engine.narration.runtime.client import ModelClient
 from engine.narration.runtime.prompts import load_prompt
 from engine.narration.runtime.scheduler import ModelScheduler
@@ -25,6 +27,11 @@ REPAIR_PROMPT_VERSION = "v2"
 REPAIR_STEP = "repair_line"
 MAX_ROUNDS = 2
 FALLBACK_LIMIT = 0.10
+# The share of lines a style judge may reject before the chapter stops for the owner. The audited
+# 2026-11-24 chapter shipped with 34 of 41 lines rejected as description, which is the defect this
+# guards against; set PANELFLOW_NARRATION_STYLE_ALARM=0 to turn the alarm off.
+STYLE_ALARM = float(os.environ.get("PANELFLOW_NARRATION_STYLE_ALARM", "0.5") or 0)
+STYLE_ALARM_MIN_LINES = 5
 _UNKNOWN = re.compile(r"unknown_\d+")
 
 
@@ -44,6 +51,23 @@ class RepairResult:
 
 _DANGLING = {"with", "and", "in", "of", "on", "at", "a", "an", "the", "or", "to", "for", "by", "from", "into",
              "toward", "towards", "as", "his", "her", "their", "its", "while", "that", "who"}
+
+
+def style_alarm(report: CritiqueReport, threshold: float | None = None,
+                min_lines: int = STYLE_ALARM_MIN_LINES) -> str:
+    """A chapter-level alarm when most lines read as a description of the picture.
+
+    Per-line style verdicts are too noisy to block on, but a *share* of them is not: they are a
+    chapter-level signal, and this is the one that separates a recap from a caption track.
+    """
+    limit = STYLE_ALARM if threshold is None else threshold
+    total = len(report.lines)
+    if limit <= 0 or total < min_lines:
+        return ""
+    described = sum(1 for lc in report.lines
+                    if any(c.rule == "voice" and not c.passed for c in lc.checks))
+    return (f"{described} of {total} lines read as a description of the picture, not storytelling"
+            if described / total >= limit else "")
 
 
 def fallback_text(f: PanelFacts, names: dict[str, str]) -> str:
@@ -80,7 +104,7 @@ async def repair_loop(
     names = char_names(bible, sheet, cues_of(facts.values()))
     voice = bible.narrator_voice
     prompt = load_prompt(REPAIR_STEP, REPAIR_PROMPT_VERSION)
-    common = dict(banned=", ".join(voice.banned_phrases) or "(none)",
+    common = dict(banned=", ".join((*DEFAULT_BANNED, *voice.banned_phrases)) or "(none)",
                   style="; ".join(voice.style_notes) or "plain, vivid recap voice")
     revisions, cur, rep = [script], script, report
 
@@ -138,6 +162,9 @@ async def repair_loop(
     reasons = [f"{len(fallen)} of {len(final.lines)} lines fell back to facts"] if len(fallen) / len(final.lines) > FALLBACK_LIMIT else []
     if broken:
         reasons.append(f"{broken} fallback lines still break rules")
+    alarm = style_alarm(rep)
+    if alarm:
+        reasons.append(alarm)
     review = bool(reasons)
     rep = rep.model_copy(update={"gate": "review" if review else "pass", "gate_reasons": reasons})
     return RepairResult(final, rep, "review" if review else "pass", reasons, revisions)

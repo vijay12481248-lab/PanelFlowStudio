@@ -471,3 +471,14 @@ Smoke of the production function `voice_lines` with the real model: 2/2 takes wr
 **Voice consistency is now measured.** `runner.py` gained an `embed` command (the model's own 2048-d speaker encoder), `VoiceEmbedder` wraps it, and the voice step writes `voice_anchors.json` + `voice_identity.json` and returns the drifted lines. **Calibration, measured on the real library:** different reference speakers score 0.915–0.931 cosine while one speaker across recordings scores 0.929–1.000 — the encoder ranks but does not separate by a wide absolute gap. So the check is **nearest anchor with a margin** (default 0.005), not a fixed threshold; with fewer than two anchors it reports `unknown` rather than passing on faith. Real run checked: `similarity 0.982, margin 0.049` against the Marcus anchor, `match`.
 
 **Tests:** `tests/unit/narration` → **446 passed**.
+
+### 2026-12-10 — Phase 5 done (the caption gate)
+
+**One phrase list, used by both sides.** `engine/narration/lexicon.py` holds `DEFAULT_BANNED` (picture and medium language: *the viewer, camera, close-up, in this panel, the background, zooms in, we see, …*) and `APPEARANCE` (*hair, wearing, stares, eyes widen, …*). The writer prompt now receives `DEFAULT_BANNED ∪ bible.banned_phrases` — before this, the gate blocked "to the viewer" while the writer had never been told not to write it (the exact line that shipped: *“She waves cheerfully to the viewer…”*).
+
+- `banned_phrase` (blocking) now covers the viewer/camera/medium language, matched on whole words.
+- `describes_appearance` (warn) flags appearance-only lines without blocking them, because *“Kai stares at the empty throne, wearing his father's robe”* can carry a real beat.
+
+**Chapter-level style alarm.** Per-line style verdicts are too noisy to block on (documented in `judges.py`), but their *share* is not. `repair.style_alarm()` stops the chapter for the owner when ≥ 50 % of lines are rejected by the `voice` judge, with at least 5 lines (configurable: `PANELFLOW_NARRATION_STYLE_ALARM`, `0` disables). Calibration: the audited chapter shipped with **34 of 41 lines (83 %) rejected as description** — this alarm would have stopped it before spending 200 s of TTS on a caption track.
+
+**Tests:** `tests/unit/narration` → **459 passed**.

@@ -143,3 +143,34 @@ def test_narration_about_the_narration_is_banned():
 def test_article_plus_cue_description_is_not_an_unknown_name():
     from engine.narration.steps.critique.rules import _unknown_names
     assert _unknown_names("He faces The blue-skinned bald man", {"blue", "skinned", "bald", "man", "he", "faces"} | {"the"}) == []
+
+
+def test_talking_to_the_viewer_is_a_blocking_violation():
+    """The line that shipped in the audited run ("waves cheerfully to the viewer")."""
+    _, res = _run(["She waves cheerfully to the viewer with a welcoming smile"])
+    blocked = _failed(res, "L001", "banned_phrase")
+    assert blocked and blocked[0].severity == "block" and "the viewer" in blocked[0].reason
+
+
+@pytest.mark.parametrize("text", [
+    "The camera pans across the burning hall",
+    "A close-up of the broken sword on the floor",
+    "We see a hooded figure waiting by the gate",
+    "In this panel the elder turns away from his son",
+])
+def test_picture_and_medium_language_is_blocked(text):
+    _, res = _run([text])
+    assert _failed(res, "L001", "banned_phrase"), text
+
+
+def test_appearance_language_warns_without_blocking():
+    """'hair', 'wearing' and 'stares' are hints, because they can carry a real beat."""
+    _, res = _run(["Kai stares at the empty throne, wearing his father's robe"])
+    warned = _failed(res, "L001", "describes_appearance")
+    assert warned and warned[0].severity == "warn"
+    assert _failed(res, "L001", "banned_phrase") == []
+
+
+def test_a_line_about_what_happens_is_not_flagged_for_appearance():
+    _, res = _run(["Kai realises the map is fake and burns it before the clan sees"])
+    assert _failed(res, "L001", "describes_appearance") == []

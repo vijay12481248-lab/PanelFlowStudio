@@ -7,10 +7,8 @@ import re
 from engine.narration.artifacts import (
     LineCheck, NARRATOR_ID, PanelFacts, ScriptIR, SeriesBible, check_script_ids,
 )
+from engine.narration.lexicon import DEFAULT_BANNED, appearance_hits
 
-DEFAULT_BANNED = ("in this panel", "the image shows", "in the image", "we see", "this scene shows", "the panel shows",
-                  # narration about the narration, seen in real runs ("...no action or dialogue occurring")
-                  "no action", "no dialogue", "nothing happens", "the narrative", "the story continues")
 NEARBY = 3  # a character seen this many panels away is still in the scene
 _SHE = re.compile(r"\b(she|her|hers|herself)\b", re.I)
 _HE = re.compile(r"\b(he|him|his|himself)\b", re.I)
@@ -129,6 +127,7 @@ def rule_checks(script: ScriptIR, facts: dict[str, PanelFacts], story_ids: list[
     for ln, (opener, similar) in zip(script.lines, _warns(texts)):
         n, low = len(ln.text.split()), ln.text.lower()
         hit = [p for p in banned if re.search(rf"\b{re.escape(p)}\b", low)]
+        appearance = appearance_hits(ln.text)
         unknown = _unknown_names(ln.text, known)
         absent, clash = _absent_and_pronoun(ln, facts, story_ids, bible, forms)
         speaker_ok, speaker_reason = _speaker_check(ln, facts, story_ids, bible)
@@ -146,6 +145,8 @@ def rule_checks(script: ScriptIR, facts: dict[str, PanelFacts], story_ids: list[
             LineCheck(rule="speaker", passed=speaker_ok, severity="block", reason=speaker_reason),
             LineCheck(rule="repeated_opener", passed=not opener, severity="warn", reason="same opener as a recent line"),
             LineCheck(rule="similar_to_previous", passed=not similar, severity="warn", reason="near-duplicate of previous line"),
+            LineCheck(rule="describes_appearance", passed=not appearance, severity="warn",
+                      reason=f"describes how someone looks ({', '.join(appearance)}) instead of what happens"),
         ]
     return out
 

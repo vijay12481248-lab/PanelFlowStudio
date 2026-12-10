@@ -9,6 +9,7 @@ from engine.narration.artifacts import (
     BeatSheet, NARRATOR_ID, PanelFacts, ScriptIR, ScriptLine, SeriesBible, check_script_ids,
 )
 from engine.narration.cache import ArtifactCache
+from engine.narration.lexicon import DEFAULT_BANNED
 from engine.narration.learning import user_fewshot
 from engine.narration.runtime.client import ModelClient
 from engine.narration.runtime.prompts import load_prompt
@@ -82,7 +83,7 @@ async def write_chapter(
     voice = bible.narrator_voice
     common = dict(
         style="; ".join(voice.style_notes) or "plain, vivid recap voice",
-        banned=", ".join(voice.banned_phrases) or "(none)",
+        banned=", ".join((*DEFAULT_BANNED, *voice.banned_phrases)) or "(none)",
         examples="\n".join(f"facts: {r['facts']}\nline: {r['line']}"
                            for r in [*user_fewshot(bible.series_key), *load_fewshot(FEWSHOT_PACK)][:6]),
     )

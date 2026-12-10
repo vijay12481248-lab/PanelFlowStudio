@@ -64,6 +64,16 @@ def test_one_line_per_story_panel_in_order(tmp_path):
     assert "stranger" in client.calls[0][1] and "unknown_1" not in client.calls[0][1]
 
 
+def test_the_writer_is_told_the_phrases_the_critic_blocks(tmp_path):
+    """The gate rejected 'to the viewer' while the writer was never told not to write it."""
+    facts = [_facts(k) for k in range(1, 4)]
+    _, client = _run(tmp_path, facts, _sheet(("p1", "p3")), [_answer] * 3)
+    prompt = next(c[1] for c in client.calls if "exactly 3 candidates" not in c[1])
+    banned_line = next(ln for ln in prompt.splitlines() if "Do not use these phrases" in ln)
+    for phrase in ("the viewer", "camera", "close-up", "in this panel"):
+        assert phrase in banned_line, phrase
+
+
 def test_scene_over_30_panels_is_chunked(tmp_path):
     n, seq = 65, iter(range(10))
     facts = [_facts(k) for k in range(1, n + 1)]
