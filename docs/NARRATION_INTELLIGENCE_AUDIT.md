@@ -507,7 +507,37 @@ Run: `fortune-telling-lady`, 41 panels, own bible copy in temp, existing artifac
 
 **Tests:** `tests/unit/narration` → **461 passed**.
 
-### 2026-12-10 — Quality round: pacing made real, the writer made pluggable
+### 2026-12-10 - Render review: what the first watchable file actually showed
+
+Watched `chapter_paced.mp4` frame by frame and measured it. Six real defects, fixed in three commits:
+
+1. **Composition**: a scale-to-fit left 57-78% of every 1080p frame black (manhwa panels are
+   1920x1500-4950). `tools/narration/render_chapter.py` now composes each panel over a blurred copy of
+   itself (`duplicate_blur`) and a vignette: black share 63-78% -> 2.6%. It reuses an existing
+   performance/voice/timeline, so a look change costs seconds.
+2. **Non-story panels narrated**: the advisory, a "HOWEVER!" SFX panel, two decorative borders and a
+   star-motif panel each got a line. `check_script_ids` now accepts a subsequence (a panel may have no
+   line), the writer still owes one line per panel, and repair drops `lexicon.is_ornament_line` lines;
+   the timeline already holds an uncited panel silently. Measured 41 -> 35-36 lines, 228.8 -> 203-210 s.
+3. **Delivery spec**: was 24 kHz mono, unnormalised. Now 48 kHz stereo, loudnorm to -16 LUFS (measured
+   -16.1 LUFS, -4.3 dBTP).
+4. **Frozen video bug (introduced and fixed in this round)**: referencing `[0:v]` twice in the blur
+   filter made ffmpeg hold the first concat frame for the whole video (audio played, image never
+   changed). Fixed with `split=2`; verified frames now differ across the timeline.
+5. **Dark panels crushed to black**: a fixed `brightness=-0.24` fill plus a vignette turned a night
+   panel (source mean luma 30-36) into 61-65% black. The fill is now adaptive: mean <55 lifts by
+   +0.22 with no vignette, mean <95 stays near neutral, bright panels keep the original look. Same
+   hold: 61-65% -> 17-27% black, mean luma 17-18 -> 52-55.
+6. **Repair was skipped when rendering**: the render tool went straight from `script.json` to
+   `perform`, so the ornament cut never applied to the shipped file (L001, the advisory, was still
+   voiced). `--repair` now runs critique + repair first, exactly as the compiler does; measured
+   36 -> 35 lines with L001 cut and the gate reported as `review` with its reasons.
+
+Not fixed (still open, in the review): 35/35 lines still read as picture description (caption style),
+L012 typo "despished", L025/L033 identify characters by look instead of bible names, 0 character
+voices, one QA-failed take shipped, and holds of 6-7.5 s from the one-line-per-panel contract.
+
+### 2026-12-10 - Quality round: pacing made real, the writer made pluggable
 
 **Expressive pacing is now audible and measured.** The directed pace is fitted to a **target duration** (`words / (2.75 × rate)`) with a pitch-preserving stretch, not nudged by a rate argument the engine ignores. On the real model, three deliveries of similar-length lines:
 
