@@ -119,7 +119,7 @@ Three overlapping implementations of the same job. §3 RC-10.
 
 The README’s capability table confirms it: *Instruction Control* is a feature of **VoiceDesign** and **CustomVoice**; the **Base** row is blank. So the brief’s question “does the installed variant support natural-language instruction control?” — **no**, and “are emotion presets implemented?” — **no, not in any form**.
 
-The code does not detect this. `run.json` records `"model": "qwen3-tts-1.7b + base"` and nothing anywhere refuses or adapts.
+The code does not detect this. `run.json` records `"model": "qwen3-tts-1.7b + base"` — and that `base` is the **Whisper** size from `load_stt_config()`, not the TTS variant (`compiler.py:215`). The TTS variant was recorded nowhere, so nothing in the system could refuse or adapt to it.
 
 ### RC-2 — **The engine’s own direction values are dropped before synthesis** *(critical)*
 Two independent dead ends:
@@ -420,3 +420,38 @@ Pass criteria: mean WER ≤ 5 %, loudness spread ≥ 8 dB across emotional extre
 4. **Ambition on blocking rules**: may the storytelling rubric become *blocking* (which will reject some lines the current pipeline ships), or do you want it warn-only behind a flag until you have seen it on two chapters?
 
 Answer these and I will start Phase 1 (baseline harness, kept inside `tools/narration/`) and Phase 2 (the control-channel repair), which are safe, reversible, and independently valuable regardless of which route you choose for the model.
+
+---
+
+## 14. Progress log
+
+### 2026-12-10 — Phase 1 and Phase 2 done (approved route: Path A, unify on `engine/narration`, Magic Emperor acceptance, blocking on clear violations)
+
+**Shipped (commit `99c9711` plus the batch work):**
+
+- `tools/narration/take_metrics.py` — per-take pitch, loudness, voice and WER; chapter spread. Baseline instrument.
+- `tools/narration/tts_control_probe.py` — the control-channel regression probe.
+- The two pre-existing CLI test failures fixed (`tests/unit/narration/test_main.py` stubs now accept the `overrides` keyword).
+- **Pace is real**: the directed rate is applied after synthesis with ffmpeg `atempo` (WSOLA, pitch-preserving); a missing ffmpeg raises instead of silently shifting pitch.
+- **Emotion reaches the model**: the directed delivery selects a documented sampler bias (14 entries, unknown names → neutral), passed to `generate_voice_clone` through `D:\Tools\Qwen3-TTS\runner.py` (edited outside this repo; it now accepts and forwards `temperature/top_p/top_k/repetition_penalty`, in both `synth` and `batch`).
+- **No silent engine switch**: `Qwen3Tts.synth` raises `TtsError` with the engine's own message instead of falling back to Kokoro.
+- **Delivery is part of the cache key**: a take made for `calm` is not served for `angry`.
+- **One engine session per run**: `Qwen3Tts.synth_batch` speaks every pending line in one runner process (model load once, each character's voice-clone prompt built once); a line the runner reports as failed comes back as `None` and is retried alone. `voice_lines` prefetches, deduplicates identical lines, and still reuses every cached take.
+- **The variant is visible**: `_audio_model()` labels the run log `qwen3-tts-1.7b (base) + base`, reading `tts_model_type` from the weights’ own `config.json`.
+
+**Measured on this machine (RTX 5060 Ti), same sentence, same voice:**
+
+| setting | before | after |
+| --- | --- | --- |
+| pace 0.80 | 4.56 s | **6.38 s** |
+| pace 1.20 | 4.72 s | **4.07 s** |
+| separation for a 50 % pace change | 1.03× (loose sampling noise) | **1.57×** |
+| pitch drift while pacing | n/a | 3.2 % (pitch preserved) |
+
+Batch session, 6 lines: **13.8 s/line → 7.4 s/line (1.87×)**. The load is amortised over the chapter, so the audited 41-line voice step (813 s) should land near 210–250 s; that is an extrapolation, to be confirmed on the acceptance run.
+
+Smoke of the production function `voice_lines` with the real model: 2/2 takes written, pace applied per line (0.81 → 5.82 s, 0.99 → 2.86 s), retries only on the lines whose ASR disagreed.
+
+**Tests:** `tests/unit/narration` → **425 passed** (was 410 passed / 2 failed).
+
+**Still flat, by design, until the later phases.** The sampler bias is a weak lever and the reference library is still three timbres. Real emotional differentiation needs Phase 3 (per-character, per-delivery reference families plus the speaker-embedding consistency check), Phase 5 (storytelling rubric so the lines stop being captions) and Phase 6 (the full `VoiceDirective` with text shaping and pause placement).

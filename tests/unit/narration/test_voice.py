@@ -223,3 +223,42 @@ def test_delivery_change_replaces_the_take_instead_of_reusing_it(tmp_path):
     third = EmotionsTts()
     _run(script, _plan_emotions("angry"), FakeStt(stt), third, tmp_path)
     assert third.calls == [], "the same delivery must still be reused on a rerun"
+
+
+def _line_tone(text, sr=None):
+    sr = sr or SR
+    t = np.arange(int(sr * 0.3 * len(text.split()))) / sr
+    tone = (0.5 * np.sin(2 * np.pi * 220 * t)).astype(np.float32)
+    return np.concatenate([np.zeros(int(sr * 0.2), np.float32), tone])
+
+
+class BatchTts(FakeTts):
+    """Speaks the whole chapter in one session, like the Qwen3-TTS adapter does."""
+
+    def __init__(self, fail_in_batch=()):
+        super().__init__()
+        self.batch_calls: list[list[tuple]] = []
+        self.fail_in_batch = set(fail_in_batch)
+
+    def synth_batch(self, items):
+        self.batch_calls.append(list(items))
+        return [None if text in self.fail_in_batch else _line_tone(text) for text, *_ in items]
+
+
+def test_whole_chapter_is_spoken_in_one_engine_session(tmp_path):
+    script = _script("one two three", "four five six", "seven eight nine")
+    tts = BatchTts()
+    texts = [ln.text for ln in script.lines]
+    takes, _ = _run(script, _plan(3), FakeStt(texts), tts, tmp_path)
+    assert len(takes) == 3
+    assert len(tts.batch_calls) == 1 and len(tts.batch_calls[0]) == 3
+    assert tts.calls == [], "prefetched audio must be used, not synthesised again line by line"
+    assert tts.batch_calls[0][0][3] == "calm", "the delivery must travel with the batch request"
+
+
+def test_a_line_the_batch_could_not_speak_is_retried_alone(tmp_path):
+    script = _script("one two three", "four five six")
+    tts = BatchTts(fail_in_batch={"four five six"})
+    takes, _ = _run(script, _plan(2), FakeStt([ln.text for ln in script.lines]), tts, tmp_path)
+    assert [t.text if hasattr(t, "text") else t.line_id for t in takes] == ["L0", "L1"]
+    assert len(tts.calls) == 1 and "four five six" in tts.calls[0][0]

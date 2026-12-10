@@ -203,3 +203,43 @@ def test_qwen_adapter_reports_a_missing_install(tmp_path):
     with pytest.raises(TtsError, match="not installed"):
         tts.synth("a line", "narrator", 1.0)
 
+
+def test_model_variant_is_read_from_the_weights(tmp_path):
+    """A run must never claim a capability the installed weights do not have."""
+    from engine.narration.runtime.audio import qwen_model_variant
+
+    (tmp_path / "config.json").write_text('{"tts_model_type": "base"}', encoding="utf-8")
+    assert qwen_model_variant(tmp_path) == "base"
+    (tmp_path / "config.json").write_text('{"tts_model_type": "custom_voice"}', encoding="utf-8")
+    assert qwen_model_variant(tmp_path) == "custom_voice"
+    (tmp_path / "config.json").write_text("{}", encoding="utf-8")
+    assert qwen_model_variant(tmp_path) == "unknown"
+    assert qwen_model_variant(tmp_path / "missing") == "unknown"
+
+
+def test_batch_session_returns_none_for_a_line_the_runner_failed(tmp_path):
+    import sys
+
+    from engine.narration.runtime.audio import Qwen3Tts
+
+    runner = tmp_path / "runner.py"
+    runner.write_text(
+        "import argparse, json, sys\n"
+        "p = argparse.ArgumentParser(); s = p.add_subparsers(dest='cmd'); b = s.add_parser('batch')\n"
+        "b.add_argument('--input'); b.add_argument('--output')\n"
+        "a = p.parse_args()\n"
+        f"tasks = json.load(open(a.input, encoding='utf-8'))\n"
+        "import numpy as np, soundfile as sf\n"
+        "out = []\n"
+        "for t in tasks:\n"
+        "    if t['id'] == '1':\n"
+        "        out.append({'id': t['id'], 'success': False, 'error': 'boom'}); continue\n"
+        "    sf.write(t['target_path'], np.zeros(2400, np.float32), 24000, subtype='PCM_16')\n"
+        "    out.append({'id': t['id'], 'success': True, 'audio_path': t['target_path'], 'duration': 0.1})\n"
+        "json.dump(out, open(a.output, 'w', encoding='utf-8'))\n",
+        encoding="utf-8",
+    )
+    tts = Qwen3Tts(python_exe=Path(sys.executable), runner_script=runner)
+    audios = tts.synth_batch([("one line", "narrator", 1.0, "calm"), ("two line", "narrator", 1.0, "calm")])
+    assert audios[0] is not None and audios[1] is None  # the caller retries only the failed line
+

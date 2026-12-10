@@ -22,6 +22,20 @@ from tests.unit.narration.fakes import FakeModelClient, RecordingUnloader, make_
 from tests.unit.narration.test_voice import FakeStt, FakeTts
 
 
+def test_audio_model_label_names_the_installed_variant(monkeypatch):
+    """The run log must record what actually spoke: Qwen3-TTS Base cannot be instructed."""
+    from engine.narration import compiler as comp
+    from engine.narration.runtime.audio import KokoroTts, Qwen3Tts
+    from engine.narration.runtime.roles import SttConfig, TtsConfig
+
+    monkeypatch.setattr(comp, "load_tts_config", lambda: TtsConfig(model="qwen3-tts-1.7b", voice="marcus_male"))
+    monkeypatch.setattr(comp, "load_stt_config", lambda: SttConfig(model="base"))
+    monkeypatch.setattr(comp, "qwen_model_variant", lambda *a, **k: "base")
+    qwen = Qwen3Tts(python_exe=__import__("pathlib").Path("x"), runner_script=__import__("pathlib").Path("y"))
+    assert comp._audio_model(qwen) == "qwen3-tts-1.7b (base) + base"
+    assert comp._audio_model(KokoroTts()) == "qwen3-tts-1.7b + base"
+
+
 def _draft(is_story=True):
     return PanelFactsDraft(is_story=is_story, shot="medium", characters_visible=[], action="A man stands.",
                            emotion="tense", speakers=[], sfx=[], setting="hall", importance=3, confidence=0.9)

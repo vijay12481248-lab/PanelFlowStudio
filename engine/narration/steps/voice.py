@@ -58,11 +58,14 @@ def _key(spoken: str, voice: str, rate: float, bible: SeriesBible, model: str, e
 
 async def _take(line, rate: float, spoken: str, key: str, model: str, tts: Tts, stt: Stt, out_dir: Path, voice: str,
                 names: frozenset[str] = frozenset(), ledger: "TakeLedger | None" = None,
-                emotion: str = "neutral") -> VoiceTake:
+                emotion: str = "neutral", prefetched: np.ndarray | None = None) -> VoiceTake:
     best: tuple[VoiceTake, Path] | None = None
     for attempt, step in enumerate(RATE_STEPS, 1):
-        eff = rate * step
-        audio = await asyncio.to_thread(tts.synth, spoken, voice, eff, emotion)
+        eff = round(rate * step, 3)
+        if attempt == 1 and prefetched is not None:  # already spoken in the run's one batch session
+            audio, prefetched = prefetched, None
+        else:
+            audio = await asyncio.to_thread(tts.synth, spoken, voice, eff, emotion)
         try:
             audio, lead, tail = normalize_silence(audio)
         except ValueError:  # silent output: try the next rate
@@ -95,6 +98,16 @@ async def _take(line, rate: float, spoken: str, key: str, model: str, tts: Tts, 
     return take
 
 
+def _load_take(wav: Path, meta: Path) -> VoiceTake | None:
+    """A take already on disk for this exact text, voice, delivery and model."""
+    if not (wav.exists() and meta.exists()):
+        return None
+    try:
+        return VoiceTake.model_validate_json(meta.read_text(encoding="utf-8"))
+    except ValueError:
+        return None
+
+
 async def voice_lines(script: ScriptIR, plan: PerformancePlan, bible: SeriesBible, tts: Tts, stt: Stt,
                       out_dir: Path, voice: str, facts: Sequence[PanelFacts] = (),
                       cast: Mapping[str, str] | None = None,
@@ -108,26 +121,48 @@ async def voice_lines(script: ScriptIR, plan: PerformancePlan, bible: SeriesBibl
     marks = {m.line_id: m for m in plan.lines}
     takes: list[VoiceTake] = []
     spoken_by_line: dict[str, str] = {}
+
+    # Everything the takes need, worked out once so the whole chapter can be spoken in a
+    # single engine session (the runner loads the model once and caches each voice prompt).
+    spoken_all = {ln.line_id: tts_text(ln.text, bible) for ln in script.lines}
+    voice_all = {ln.line_id: (cast or {}).get(getattr(ln, "speaker_id", NARRATOR_ID), "") or voice
+                 for ln in script.lines}
+    keys = {ln.line_id: _key(spoken_all[ln.line_id], voice_all[ln.line_id], marks[ln.line_id].rate,
+                             bible, model, marks[ln.line_id].emotion) for ln in script.lines}
+    cached = {ln.line_id: _load_take(out_dir / f"{keys[ln.line_id]}.wav", out_dir / f"{keys[ln.line_id]}.json")
+              for ln in script.lines}
+    prefetched: dict[str, np.ndarray] = {}
+    pending: list[str] = []
+    seen_keys: set[str] = set()
+    for ln in script.lines:
+        key = keys[ln.line_id]
+        if cached[ln.line_id] is None and key not in seen_keys:
+            seen_keys.add(key)
+            pending.append(ln.line_id)
+    synth_batch = getattr(tts, "synth_batch", None)
+    if pending and callable(synth_batch):
+        items = [(spoken_all[lid], voice_all[lid], marks[lid].rate, marks[lid].emotion) for lid in pending]
+        audios = await asyncio.to_thread(synth_batch, items)
+        by_key = {keys[lid]: a for lid, a in zip(pending, audios) if a is not None}
+        prefetched = {ln.line_id: by_key[keys[ln.line_id]] for ln in script.lines if keys[ln.line_id] in by_key}
+
+    written: dict[str, VoiceTake] = {}
     for line in script.lines:
-        marks_for_line = marks[line.line_id]
-        rate = marks_for_line.rate
-        emotion = marks_for_line.emotion
-        spoken = tts_text(line.text, bible)
+        rate = marks[line.line_id].rate
+        emotion = marks[line.line_id].emotion
+        spoken = spoken_all[line.line_id]
         spoken_by_line[line.line_id] = spoken
-        line_voice = (cast or {}).get(getattr(line, "speaker_id", NARRATOR_ID), "") or voice
-        key = _key(spoken, line_voice, rate, bible, model, emotion)  # base rate: a retried take is still found on rerun
+        line_voice = voice_all[line.line_id]
+        key = keys[line.line_id]
         wav, meta = out_dir / f"{key}.wav", out_dir / f"{key}.json"
-        take = None
-        if wav.exists() and meta.exists():
-            try:
-                take = VoiceTake.model_validate_json(meta.read_text(encoding="utf-8"))
-            except ValueError:
-                take = None
+        take = cached[line.line_id] or written.get(key)
         if take is None:
-            take = await _take(line, rate, spoken, key, model, tts, stt, out_dir, line_voice, names, ledger, emotion)
+            take = await _take(line, rate, spoken, key, model, tts, stt, out_dir, line_voice, names, ledger,
+                               emotion, prefetched.pop(line.line_id, None))
             tmp = meta.with_suffix(f".json.{uuid.uuid4().hex[:8]}.tmp")
             tmp.write_text(take.model_dump_json(), encoding="utf-8")
             os.replace(tmp, meta)
+            written[key] = take
         takes.append(take.model_copy(update={"line_id": line.line_id}))
     flagged = sum(t.flagged for t in takes)
     reasons = [f"{flagged} of {len(takes)} takes failed the speech check"] if flagged > FLAG_LIMIT * len(takes) else []

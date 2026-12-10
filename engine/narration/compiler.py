@@ -25,7 +25,9 @@ from engine.narration.ledger import TakeLedger, outdated_lines
 from engine.narration.qa import QaReport, qa_report
 from engine.narration.readiness import ReadinessReport, readiness
 from engine.narration.stoppoints import add_stop_point
-from engine.narration.runtime.audio import KokoroTts, Stt, Tts, WhisperStt, get_default_tts, release_audio_models
+from engine.narration.runtime.audio import (
+    KokoroTts, Qwen3Tts, Stt, Tts, WhisperStt, get_default_tts, qwen_model_variant, release_audio_models,
+)
 from engine.narration.runtime.client import ModelClient, StepModelError
 from engine.narration.runtime.roles import load_stt_config, load_tts_config
 from engine.narration.runtime.scheduler import ModelScheduler
@@ -35,6 +37,19 @@ from engine.narration.steps.factview import char_names, cues_of, panel_line
 from engine.narration.steps.understand import NeedsReview
 
 Gate = Literal["pass", "review", "failed"]
+
+
+def _audio_model(tts: Tts) -> str:
+    """What actually spoke and heard this run, variant included.
+
+    The installed Qwen3-TTS weights are one of several variants with different powers
+    (Base can clone a voice but cannot be instructed; CustomVoice and VoiceDesign can).
+    Recording the variant keeps a flat chapter traceable to the model that made it.
+    """
+    name = load_tts_config().model
+    if isinstance(tts, Qwen3Tts):
+        name = f"{name} ({qwen_model_variant()})"
+    return f"{name} + {load_stt_config().model}"
 
 
 def _write_json(path: Path, payload) -> None:
@@ -210,9 +225,10 @@ class NarrationCompiler:
                     plan = await perform.perform(script, sheet, facts, bible, self.client, self.scheduler, counter)
                 _write_json(run_dir / "performance.json", plan.model_dump(mode="json"))
 
-            await self.scheduler.release()  # the LLM leaves the GPU before Kokoro arrives
+            await self.scheduler.release()  # the LLM leaves the GPU before the speech model arrives
             tts_cfg = load_tts_config()
-            audio_model = f"{tts_cfg.model} + {load_stt_config().model}"
+            tts_engine = self.tts or get_default_tts()
+            audio_model = _audio_model(tts_engine)
             heard = {}  # voice review: takes the owner listened to; audio_path is keyed on the line text, so an edited line differs
             if (run_dir / "takes.json").exists():
                 heard = {t["line_id"]: t["audio_path"] for t in json.loads((run_dir / "takes.json").read_text(encoding="utf-8"))}
@@ -224,7 +240,7 @@ class NarrationCompiler:
                                 provider=tts_cfg.model)
             with _recorded(log, "voice", audio_model, "-", _CountingCache(self.cache)):
                 takes, reasons = await voice.voice_lines(  # cached takes cost no synthesis; an edited line is voiced fresh
-                    script, plan, bible, self.tts or get_default_tts(), self.stt or WhisperStt(),
+                    script, plan, bible, tts_engine, self.stt or WhisperStt(),
                     Path(workspace) / "narration" / "voice", tts_cfg.voice, facts, cast_voices, ledger)
                 takes = [t.model_copy(update={"flagged": False}) if heard.get(t.line_id) == t.audio_path else t for t in takes]
                 if heard:
@@ -368,9 +384,10 @@ class NarrationCompiler:
             if stop_after == "perform":
                 return passed()
 
-            await self.scheduler.release()  # the LLM leaves the GPU before Kokoro arrives
+            await self.scheduler.release()  # the LLM leaves the GPU before the speech model arrives
             tts_cfg = load_tts_config()
-            audio_model = f"{tts_cfg.model} + {load_stt_config().model}"
+            tts_engine = self.tts or get_default_tts()
+            audio_model = _audio_model(tts_engine)
             cast_plan, cast_voices = cast_for_script(inputs.series_key, bible, script)
             _write_json(run_dir / "casting.json", cast_plan.model_dump(mode="json"))
             _casting_stop_points(run_dir, cast_plan)
@@ -379,7 +396,7 @@ class NarrationCompiler:
                                 provider=tts_cfg.model)
             with _recorded(log, "voice", audio_model, "-", _CountingCache(self.cache)):
                 takes, reasons = await voice.voice_lines(
-                    script, plan, bible, self.tts or get_default_tts(), self.stt or WhisperStt(),
+                    script, plan, bible, tts_engine, self.stt or WhisperStt(),
                     Path(workspace) / "narration" / "voice", tts_cfg.voice, facts, cast_voices, ledger)
                 _write_json(run_dir / "takes.json", [t.model_dump(mode="json") for t in takes])
                 _write_json(run_dir / "qa.json", {lid: r.model_dump(mode="json") for lid, r in

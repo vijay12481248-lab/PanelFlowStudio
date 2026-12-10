@@ -1,6 +1,7 @@
 """Local speech adapters (Kokoro TTS, faster-whisper STT) and signal helpers."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -8,7 +9,7 @@ import subprocess
 import tempfile
 import wave
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, Sequence
 
 import numpy as np
 
@@ -58,6 +59,21 @@ DELIVERY_SAMPLER: dict[str, dict[str, float]] = {
 def sampler_for(emotion: str | None) -> dict[str, float]:
     """The sampler for a delivery name; unknown names fall back to neutral, never to a random one."""
     return DELIVERY_SAMPLER.get((emotion or "").strip().lower(), DELIVERY_SAMPLER["neutral"])
+
+
+def qwen_model_variant(model_dir: Path | None = None) -> str:
+    """The variant the installed weights declare ('base', 'custom_voice', 'voice_design'), or 'unknown'.
+
+    Read from the model's own config.json so a run log can never claim a power the weights
+    do not have.
+    """
+    root = model_dir or Path(os.environ.get("PANELFLOW_QWEN3_TTS_DIR", r"D:\models\Qwen3-TTS\Qwen3-TTS-12Hz-1.7B-Base"))
+    try:
+        import json as _json
+        config = _json.loads((root / "config.json").read_text(encoding="utf-8"))
+        return str(config.get("tts_model_type") or "unknown")
+    except (OSError, ValueError):
+        return "unknown"
 
 
 def time_stretch(audio: np.ndarray, rate: float, sr: int = SR) -> np.ndarray:
@@ -189,6 +205,69 @@ class Qwen3Tts:
                     tmp_wav.unlink(missing_ok=True)
                 except Exception:
                     pass
+
+    def synth_batch(self, items: Sequence[tuple[str, str, float, str]]) -> list[np.ndarray | None]:
+        """Synthesise many lines in one runner session: the model loads once and each
+        character's voice-clone prompt is built once.
+
+        `items` is (text, voice, rate, emotion) per line, in order. A line the runner
+        reports as failed comes back as None so the caller can retry it alone; a session
+        that fails wholesale raises, because a silently empty chapter is worse than a stop.
+        """
+        if not items:
+            return []
+        if not self.python_exe.exists() or not self.runner_script.exists():
+            raise TtsError(f"Qwen3-TTS is not installed at {self.python_exe} / {self.runner_script}")
+
+        try:
+            from engine.audio.synthesis import resolve_voice_reference
+        except Exception:
+            def resolve_voice_reference(voice: str) -> str | None:  # noqa: ANN001 - optional helper
+                return None
+
+        import soundfile as sf
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            tasks = []
+            for index, (text, voice, rate, emotion) in enumerate(items):
+                ref = resolve_voice_reference(voice)
+                task = {
+                    "id": str(index),
+                    "text": text,
+                    "target_path": str(work / f"{index}.wav"),
+                    "language": "English",
+                    **{k: sampler_for(emotion)[k] for k in ("temperature", "top_p", "top_k", "repetition_penalty")},
+                }
+                if ref and Path(ref).exists():
+                    task["ref_audio"] = str(ref)
+                tasks.append(task)
+            inp, out = work / "in.json", work / "out.json"
+            inp.write_text(json.dumps(tasks, ensure_ascii=False), encoding="utf-8")
+
+            cmd = [str(self.python_exe), str(self.runner_script), "batch", "--input", str(inp), "--output", str(out)]
+            timeout = max(self.timeout_s, 30.0 + 15.0 * len(tasks))
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+            if res.returncode != 0 or not out.exists():
+                detail = (res.stderr or res.stdout or "").strip()[-400:]
+                raise TtsError(f"Qwen3-TTS batch session failed: {detail or f'exit {res.returncode}'}")
+
+            by_id = {str(r.get("id")): r for r in json.loads(out.read_text(encoding="utf-8"))}
+            audios: list[np.ndarray | None] = []
+            for index, (_text, _voice, rate, _emotion) in enumerate(items):
+                result = by_id.get(str(index), {})
+                path = Path(str(result.get("audio_path", "")))
+                if not result.get("success") or not path.exists():
+                    audios.append(None)
+                    continue
+                data, sr = sf.read(str(path), dtype="float32")
+                if len(data.shape) > 1:
+                    data = data[:, 0]
+                if sr != SR:
+                    n = max(1, round(data.size * SR / sr))
+                    data = np.interp(np.linspace(0, data.size - 1, n), np.arange(data.size), data).astype(np.float32)
+                audios.append(time_stretch(data, rate, SR))
+            return audios
 
 
 def get_default_tts() -> Tts:
