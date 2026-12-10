@@ -18,7 +18,9 @@ from engine.narration.artifacts import (
 from engine.narration.cache import ArtifactCache
 from engine.narration.ledger import TakeLedger
 from engine.narration.qa import qa_report
-from engine.narration.runtime.audio import Stt, Tts, _tokens, normalize_silence, wer, write_wav_atomic
+from engine.narration.runtime.audio import (
+    SR, Stt, Tts, _tokens, normalize_silence, time_stretch, wer, write_wav_atomic,
+)
 from engine.narration.runtime.roles import load_tts_config
 
 WER_LIMIT = 0.15
@@ -51,14 +53,37 @@ def _score(ref: str, spoken: str, heard: str, names: frozenset[str] = frozenset(
         return 1.0
 
 
-def _key(spoken: str, voice: str, rate: float, bible: SeriesBible, model: str, emotion: str = "neutral") -> str:
-    blob = json.dumps([spoken, voice, rate, emotion, sorted(_pronunciations(bible).items()), model], ensure_ascii=False)
+def _key(spoken: str, voice: str, rate: float, bible: SeriesBible, model: str, emotion: str = "neutral",
+         target_s: float | None = None) -> str:
+    blob = json.dumps([spoken, voice, rate, emotion, target_s, sorted(_pronunciations(bible).items()), model],
+                      ensure_ascii=False)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def fit_duration(audio: np.ndarray, target_s: float | None, sr: int = SR,
+                 deadband: float = 0.08, max_ratio: float = 1.40) -> np.ndarray:
+    """Stretch or squeeze a take to the length the direction asked for, pitch preserved.
+
+    A take inside the deadband is left exactly as the model spoke it: the point is to make a
+    directed pace audible, not to flatten every line to a metronome. The stretch is capped so a
+    line the model read in half the time cannot be mangled into something unnatural.
+    """
+    if not target_s or not audio.size:
+        return audio
+    current = len(audio) / sr
+    if current <= 0:
+        return audio
+    ratio = target_s / current
+    if abs(ratio - 1.0) <= deadband:
+        return audio
+    ratio = max(1.0 / max_ratio, min(max_ratio, ratio))
+    return time_stretch(audio, 1.0 / ratio, sr)
 
 
 async def _take(line, rate: float, spoken: str, key: str, model: str, tts: Tts, stt: Stt, out_dir: Path, voice: str,
                 names: frozenset[str] = frozenset(), ledger: "TakeLedger | None" = None,
-                emotion: str = "neutral", prefetched: np.ndarray | None = None) -> VoiceTake:
+                emotion: str = "neutral", prefetched: np.ndarray | None = None,
+                target_s: float | None = None) -> VoiceTake:
     best: tuple[VoiceTake, Path] | None = None
     for attempt, step in enumerate(RATE_STEPS, 1):
         eff = round(rate * step, 3)
@@ -70,6 +95,9 @@ async def _take(line, rate: float, spoken: str, key: str, model: str, tts: Tts, 
             audio, lead, tail = normalize_silence(audio)
         except ValueError:  # silent output: try the next rate
             continue
+        if target_s:  # the directed pace is made real here, not in the engine's ignored rate argument
+            # a retry is for intelligibility, not for pacing: the target length stays as directed
+            audio = await asyncio.to_thread(fit_duration, audio, target_s, SR)
         path = out_dir / f"{key}.a{attempt}.wav"
         duration = write_wav_atomic(path, audio)
         stt_text, words = await asyncio.to_thread(stt.words, path)
@@ -127,8 +155,10 @@ async def voice_lines(script: ScriptIR, plan: PerformancePlan, bible: SeriesBibl
     spoken_all = {ln.line_id: tts_text(ln.text, bible) for ln in script.lines}
     voice_all = {ln.line_id: (cast or {}).get(getattr(ln, "speaker_id", NARRATOR_ID), "") or voice
                  for ln in script.lines}
+    # the target length is part of the cache identity: a re-directed pace must re-cut the take
     keys = {ln.line_id: _key(spoken_all[ln.line_id], voice_all[ln.line_id], marks[ln.line_id].rate,
-                             bible, model, marks[ln.line_id].emotion) for ln in script.lines}
+                             bible, model, marks[ln.line_id].emotion,
+                             marks[ln.line_id].target_seconds) for ln in script.lines}
     cached = {ln.line_id: _load_take(out_dir / f"{keys[ln.line_id]}.wav", out_dir / f"{keys[ln.line_id]}.json")
               for ln in script.lines}
     prefetched: dict[str, np.ndarray] = {}
@@ -158,7 +188,7 @@ async def voice_lines(script: ScriptIR, plan: PerformancePlan, bible: SeriesBibl
         take = cached[line.line_id] or written.get(key)
         if take is None:
             take = await _take(line, rate, spoken, key, model, tts, stt, out_dir, line_voice, names, ledger,
-                               emotion, prefetched.pop(line.line_id, None))
+                               emotion, prefetched.pop(line.line_id, None), marks[line.line_id].target_seconds)
             tmp = meta.with_suffix(f".json.{uuid.uuid4().hex[:8]}.tmp")
             tmp.write_text(take.model_dump_json(), encoding="utf-8")
             os.replace(tmp, meta)

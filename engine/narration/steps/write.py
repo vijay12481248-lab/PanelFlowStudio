@@ -21,7 +21,8 @@ from engine.narration.steps.factview import (
 )
 from engine.narration.steps.understand import NeedsReview
 
-WRITE_PROMPT_VERSION = "v3"
+WRITE_PROMPT_VERSION = "v4"  # scene prompt: v4 adds worked caption-to-story examples; schema unchanged
+CANDIDATE_PROMPT_VERSION = "v3"  # the hook/cliffhanger candidates prompt is unchanged
 FEWSHOT_PACK = "recap_v2"  # story-telling lines; recap_v1 taught picture captions
 SCENE_STEP = "write_scene"
 CANDIDATE_STEP = "write_candidates"
@@ -155,7 +156,7 @@ async def write_chapter(
     if problems := check_script_ids(script, [f.panel_id for f in story]):
         raise NeedsReview(problems)
 
-    cprompt = load_prompt(CANDIDATE_STEP, WRITE_PROMPT_VERSION)
+    cprompt = load_prompt(CANDIDATE_STEP, CANDIDATE_PROMPT_VERSION)
     moments = [("hook", "opening hook", story[0], sheet.hook),
                ("cliffhanger", "closing cliffhanger", story[-1], sheet.scenes[-1].turn)]
     texts = [cprompt.render(kind=label, seed=seed, panel=panel_line(1, f, names), **common)

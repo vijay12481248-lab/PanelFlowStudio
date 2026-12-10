@@ -46,6 +46,33 @@ def test_hosted_role_needs_an_api_key(monkeypatch):
     assert set(_hosted_providers(roles())) == {"planner"}
 
 
+def test_the_writer_can_be_any_openai_compatible_model(monkeypatch):
+    """The 9B local model is the narration ceiling; this is how a stronger writer plugs in."""
+    from engine.narration.runtime.roles import hosted_providers
+
+    cfg = dict(temperature=0.7, max_tokens=4096)
+    roles_ = {"writer": RoleConfig(model="deepseek-chat", provider="openai", base_url="https://api.deepseek.com/v1",
+                                   api_key_env="DEEPSEEK_API_KEY", **cfg)}
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="DEEPSEEK_API_KEY"):
+        hosted_providers(roles_)
+
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+    providers = hosted_providers(roles_)
+    assert set(providers) == {"writer"}
+    p = providers["writer"]
+    assert p.model_name == "deepseek-chat" and p.endpoint_url.rstrip("/") == "https://api.deepseek.com/v1"
+
+
+def test_an_openai_role_without_a_base_url_is_refused(monkeypatch):
+    from engine.narration.runtime.roles import hosted_providers
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    roles_ = {"writer": RoleConfig(model="x", provider="openai", temperature=0.5, max_tokens=1000)}
+    with pytest.raises(RuntimeError, match="no base_url"):
+        hosted_providers(roles_)
+
+
 def test_scheduler_runs_hosted_roles_wide_without_touching_the_local_model():
     async def unload(model):
         raise AssertionError("must not unload")

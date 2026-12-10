@@ -506,3 +506,27 @@ Run: `fortune-telling-lady`, 41 panels, own bible copy in temp, existing artifac
 3. **Spelling slips reach the script** (*“despished”*). A dictionary check is cheap and belongs in the rules; it is not implemented yet.
 
 **Tests:** `tests/unit/narration` → **461 passed**.
+
+### 2026-12-10 — Quality round: pacing made real, the writer made pluggable
+
+**Expressive pacing is now audible and measured.** The directed pace is fitted to a **target duration** (`words / (2.75 × rate)`) with a pitch-preserving stretch, not nudged by a rate argument the engine ignores. On the real model, three deliveries of similar-length lines:
+
+| line | emotion | rate | target | actual | error |
+| --- | --- | --- | --- | --- | --- |
+| grief | 0.86 | 5.50 s | **5.48 s** | −0.4 % |
+| tense | 0.97 | 4.50 s | **4.48 s** | −0.4 % |
+| action | 1.08 | 3.70 s | **3.68 s** | −0.5 % |
+
+Duration spread across the three: **1.49×**. Before this round the same three directions landed within 3 % of each other, because the band was 0.90–1.00 and the model's own variance was larger than the direction. The wide band (0.86–1.08) only became meaningful once the take is fitted to it. A bug found while measuring: the retry loop was multiplying the target by 0.95 and 0.90, so every take landed 10 % short — a retry is for intelligibility, not pacing.
+
+**The writer role can now be any OpenAI-compatible model.** `RoleConfig` gained `provider: "openai"`, `base_url` and `api_key_env`; `hosted_providers()` builds it once for the CLI, the API and the review jobs. The YAML ships a commented DeepSeek example. This exists because the evidence says the local 9B is the ceiling, not the prompt.
+
+**What did not work, measured:**
+
+- The v4 writer prompt (worked caption→story examples, "event then consequence", explicit ornament rule) moved the caption share **not at all**: 35 of 41 lines still rejected by the style judge, against 32/41 before. The examples are correct and stay, but they are not a fix.
+- A new blocking rule (`appearance_identity`: "a man with red hair", "a man in a formal blue suit") caught 2 lines and sent them to review rather than getting them rewritten — the model could not produce a named line even when told why. Correct behaviour, no quality gain.
+- Blocking near-duplicate lines was **reverted**: a character-level ratio cannot tell a deliberate rhythm from a repeat, and it fired on templated fixtures.
+
+**The honest conclusion of this round:** every text-level lever now available (prompt, examples, three new rules, a directed rewrite pass) hits the same wall. The remaining quality ceiling is the writer model and the one-line-per-panel contract, in that order. Pacing, identity and the gate are solved and measured; the prose is not.
+
+**Tests:** `tests/unit/narration` → **470 passed**.

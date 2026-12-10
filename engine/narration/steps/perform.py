@@ -33,16 +33,32 @@ class SceneMarksDraft(BaseModel):
 
 def marks_to_tts(draft: MarksDraft, beat_function: str, is_scene_last: bool, is_last: bool,
                  next_is_reveal: bool = False) -> tuple[float, int]:
-    """(rate, pause_after_ms). The pause is 0 for the chapter's last line, otherwise within 150-800."""
-    rate = 0.95
+    """(rate, pause_after_ms).
+
+    The band is deliberately wide (0.86-1.08): a +/-5 % nudge is smaller than the model's own
+    run-to-run length variance (measured: the same sentence came out 4.08 s and 6.00 s), so it
+    could not be heard. The pace that is finally spoken is then fitted to a target duration in
+    `voice._take`, which is what makes the direction deterministic instead of decorative.
+    """
+    rate = 0.97
     if draft.energy == "high" or beat_function in ("escalate", "payoff"):
-        rate = 1.0
-    if draft.energy == "low" or beat_function == "reveal":  # shortcut: slow wins when both apply
-        rate = 0.9
-    rate = min(1.1, max(0.9, rate))
+        rate = 1.08
+    if draft.energy == "low":
+        rate = 0.90
+    if beat_function == "reveal":  # a reveal is held back even when the energy is high
+        rate = 0.86
+    rate = min(1.08, max(0.86, rate))
     if is_last:
         return rate, 0
     return rate, min(800, max(150, 650 if is_scene_last or next_is_reveal else 250))
+
+
+WORDS_PER_SECOND = 2.75  # measured Qwen3-TTS pace at rate 1.0 (docs/ORIGINAL_STORY_STUDIO.md)
+
+
+def target_seconds(text: str, rate: float) -> float:
+    """How long the line should take when it is delivered at this pace."""
+    return max(1.0, len(text.split()) / (WORDS_PER_SECOND * rate))
 
 
 def _problems(draft: SceneMarksDraft, n: int) -> list[str]:
@@ -97,6 +113,7 @@ async def perform(script: ScriptIR, sheet: BeatSheet, facts: list[PanelFacts], b
             # the last line's 0 ms pause is stored as the 150 ms floor the artifact allows
             marks[i] = LineMarks(line_id=ln.line_id, emotion=d.emotion, energy=d.energy, rate=rate,
                                  pause_after_ms=max(150, pause), emphasis_words=words,
+                                 target_seconds=round(target_seconds(ln.text, rate), 2),
                                  intent=" ".join(d.intent.split())[:160])
     return PerformancePlan(project_id=script.project_id, script_revision=script.revision,
                            revision=script.revision, lines=[marks[i] for i in range(len(script.lines))])

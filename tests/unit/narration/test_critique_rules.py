@@ -174,3 +174,20 @@ def test_appearance_language_warns_without_blocking():
 def test_a_line_about_what_happens_is_not_flagged_for_appearance():
     _, res = _run(["Kai realises the map is fake and burns it before the clan sees"])
     assert _failed(res, "L001", "describes_appearance") == []
+
+
+@pytest.mark.parametrize("text", [
+    "A man with red hair smiles at the nobles",
+    "A man in a formal blue suit asks about the garden",
+    "The woman in the blue dress kneels by the flowers",
+])
+def test_identifying_someone_by_their_look_is_blocked(text):
+    """The bible has names and roles; 'a man with red hair' turns a character back into a costume."""
+    _, res = _run([text])
+    blocked = _failed(res, "L001", "appearance_identity")
+    assert blocked and blocked[0].severity == "block", text
+
+
+def test_a_named_character_with_a_look_detail_is_not_blocked():
+    _, res = _run(["Petro adjusts his collar while the nobles wait"])
+    assert _failed(res, "L001", "appearance_identity") == []

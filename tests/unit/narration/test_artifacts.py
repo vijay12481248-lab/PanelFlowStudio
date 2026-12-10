@@ -82,10 +82,10 @@ def _marks(**kw):
 
 
 def test_marks_rate_bounds():
-    for bad in ({"rate": 0.89}, {"rate": 1.11}, {"pause_after_ms": 149}, {"pause_after_ms": 801}):
+    for bad in ({"rate": 0.79}, {"rate": 1.21}, {"pause_after_ms": 149}, {"pause_after_ms": 801}):
         with pytest.raises(ValidationError):
             _marks(**bad)
-    assert _marks(rate=0.9, pause_after_ms=800).rate == 0.9
+    assert _marks(rate=0.86, pause_after_ms=800).rate == 0.86
     from engine.narration.artifacts import PerformancePlan
     with pytest.raises(ValidationError):
         PerformancePlan(project_id="p", script_revision=0, lines=[_marks(), _marks()])

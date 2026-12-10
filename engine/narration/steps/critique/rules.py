@@ -7,7 +7,7 @@ import re
 from engine.narration.artifacts import (
     LineCheck, NARRATOR_ID, PanelFacts, ScriptIR, SeriesBible, check_script_ids,
 )
-from engine.narration.lexicon import DEFAULT_BANNED, appearance_hits
+from engine.narration.lexicon import DEFAULT_BANNED, appearance_hits, appearance_identity
 
 NEARBY = 3  # a character seen this many panels away is still in the scene
 _SHE = re.compile(r"\b(she|her|hers|herself)\b", re.I)
@@ -83,6 +83,10 @@ def _absent_and_pronoun(ln, facts: dict[str, PanelFacts], story_ids: list[str], 
     return absent, clash
 
 
+def _ratio(a: str, b: str) -> float:
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+
 def _warns(texts: list[str]) -> list[tuple[bool, bool]]:
     """Per line: (repeated_opener, similar_to_previous)."""
     first = [t.split()[0].lower() if t.split() else "" for t in texts]
@@ -124,10 +128,11 @@ def rule_checks(script: ScriptIR, facts: dict[str, PanelFacts], story_ids: list[
     texts = [ln.text for ln in script.lines]
     forms = _name_forms(bible)
     out: dict[str, list[LineCheck]] = {}
-    for ln, (opener, similar) in zip(script.lines, _warns(texts)):
+    for i, (ln, (opener, similar)) in enumerate(zip(script.lines, _warns(texts))):
         n, low = len(ln.text.split()), ln.text.lower()
         hit = [p for p in banned if re.search(rf"\b{re.escape(p)}\b", low)]
         appearance = appearance_hits(ln.text)
+        anon = appearance_identity(ln.text)
         unknown = _unknown_names(ln.text, known)
         absent, clash = _absent_and_pronoun(ln, facts, story_ids, bible, forms)
         speaker_ok, speaker_reason = _speaker_check(ln, facts, story_ids, bible)
@@ -144,9 +149,14 @@ def rule_checks(script: ScriptIR, facts: dict[str, PanelFacts], story_ids: list[
                       reason="raw unknown_<n> label in line"),
             LineCheck(rule="speaker", passed=speaker_ok, severity="block", reason=speaker_reason),
             LineCheck(rule="repeated_opener", passed=not opener, severity="warn", reason="same opener as a recent line"),
-            LineCheck(rule="similar_to_previous", passed=not similar, severity="warn", reason="near-duplicate of previous line"),
+            # warn only: near-identical sentences are sometimes deliberate rhythm, and a character-level
+            # ratio cannot tell "step 1" from "step 2" apart from a real repeat
+            LineCheck(rule="similar_to_previous", passed=not similar, severity="warn",
+                      reason="near-duplicate of previous line"),
             LineCheck(rule="describes_appearance", passed=not appearance, severity="warn",
                       reason=f"describes how someone looks ({', '.join(appearance)}) instead of what happens"),
+            LineCheck(rule="appearance_identity", passed=not anon, severity="block",
+                      reason=f"identifies someone by how they look ({', '.join(anon)}); use their name or role"),
         ]
     return out
 

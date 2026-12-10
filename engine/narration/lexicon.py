@@ -27,6 +27,21 @@ APPEARANCE: tuple[str, ...] = (
 
 _APPEARANCE_RE = re.compile(r"\b(" + "|".join(re.escape(w) for w in APPEARANCE) + r")\b", re.I)
 
+# "A man with red hair", "a man in a formal blue suit", "the woman in the blue dress": the writer
+# has a bible with names and roles, and this is how a named character turns back into a costume.
+# Not every one is wrong (a genuinely anonymous extra), but the bible rule is a role, never a look.
+_ANON = r"(?:a|an|the|another|one)"
+_NOUN = r"(?:man|woman|girl|boy|person|figure|stranger|lady|guy)"
+_LINK = r"(?:with|in|wearing|dressed|clad)"
+APPEARANCE_IDENTITY = re.compile(
+    rf"\b{_ANON}\s+(?:(?:young|old|tall|short|masked|hooded|red-haired|pink-haired|blonde|blue-eyed)\s+)?"
+    rf"{_NOUN}\s+(?:{_LINK})\b", re.I)
+
+
+def appearance_identity(text: str) -> list[str]:
+    """Phrases that identify a person by how they look instead of who they are."""
+    return [m.group(0) for m in APPEARANCE_IDENTITY.finditer(text)]
+
 
 def appearance_hits(text: str) -> list[str]:
     """The appearance words in a line, if any: a hint for the reviewer, never a block."""

@@ -262,3 +262,39 @@ def test_a_line_the_batch_could_not_speak_is_retried_alone(tmp_path):
     takes, _ = _run(script, _plan(2), FakeStt([ln.text for ln in script.lines]), tts, tmp_path)
     assert [t.text if hasattr(t, "text") else t.line_id for t in takes] == ["L0", "L1"]
     assert len(tts.calls) == 1 and "four five six" in tts.calls[0][0]
+
+def test_the_take_is_fitted_to_the_directed_length(tmp_path):
+    """The pace the plan asks for must be audible, so the take is cut to it, not nudged."""
+    from engine.narration.steps.voice import fit_duration
+
+    tone = np.zeros(SR * 4, dtype=np.float32)
+    tone[SR // 2: SR * 3] = (np.sin(np.linspace(0, 100, SR * 3 - SR // 2)) * 0.5).astype(np.float32)
+    assert fit_duration(tone, 4.1) is tone  # 2.5% off: left exactly as spoken
+    longer = fit_duration(tone, 5.0, max_ratio=2.0)
+    assert len(longer) / SR == pytest.approx(5.0, rel=0.05)
+    capped = fit_duration(tone, 12.0)  # the cap keeps a wild target from mangling the read
+    assert len(capped) / SR == pytest.approx(5.6, rel=0.06)
+
+
+def test_fit_duration_is_pitch_preserving():
+    from engine.narration.steps.voice import fit_duration
+
+    t = np.arange(SR * 3) / SR
+    tone = (0.4 * np.sin(2 * np.pi * 180 * t)).astype(np.float32)
+    out = fit_duration(tone, 3.75)
+    zc = lambda a: int(np.sum(np.diff(np.signbit(a)))) / (len(a) / SR)
+    assert len(out) / SR == pytest.approx(3.75, rel=0.05)
+    assert zc(out) == pytest.approx(zc(tone), rel=0.12)
+
+
+def test_a_new_target_re_cuts_the_take(tmp_path):
+    """A re-directed length must re-cut, even when the words and the emotion are unchanged."""
+    script = _script("the hero draws his sword")
+    stt = ["the hero draws his sword"]
+    plan = _plan_emotions("calm")
+    plan = plan.model_copy(update={"lines": [plan.lines[0].model_copy(update={"target_seconds": 3.0})]})
+    slow, _ = _run(script, plan, FakeStt(stt), FakeTts(), tmp_path)
+    faster = plan.model_copy(update={"lines": [plan.lines[0].model_copy(update={"target_seconds": 1.5})]})
+    fast, _ = _run(script, faster, FakeStt(stt), FakeTts(), tmp_path)
+    assert slow[0].audio_path != fast[0].audio_path
+    assert fast[0].duration < slow[0].duration

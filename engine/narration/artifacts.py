@@ -258,9 +258,10 @@ class LineMarks(_Strict):
     line_id: str
     emotion: str
     energy: Literal["low", "med", "high"]
-    rate: float = Field(ge=0.9, le=1.1)
+    rate: float = Field(ge=0.8, le=1.2)
     pause_after_ms: int = Field(ge=150, le=800)
     emphasis_words: list[str] = Field(default_factory=list)
+    target_seconds: float | None = Field(default=None, gt=0)  # the length the direction asks for
     intent: str = ""  # why this line is said, in one clause ("hold the tension before the reveal")
 
 

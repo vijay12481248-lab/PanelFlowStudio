@@ -17,13 +17,49 @@ class RoleConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     model: str
-    provider: Literal["ollama", "gemini"] = "ollama"  # gemini: Google's API with GEMINI_API_KEY, opt-in per role
+    # gemini: Google's API with GEMINI_API_KEY; openai: any OpenAI-compatible endpoint (DeepSeek,
+    # OpenRouter, a local vLLM), configured with base_url and api_key_env. Opt-in per role.
+    provider: Literal["ollama", "gemini", "openai"] = "ollama"
+    base_url: str | None = None  # required by provider "openai"
+    api_key_env: str = "OPENAI_API_KEY"  # the environment variable holding the key for "openai"
     temperature: float
     top_p: float | None = None
     max_tokens: int
     num_ctx: int = 8192
     concurrency: int = Field(default=1, ge=1)
     timeout_s: float = 120.0
+
+
+GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai"
+
+
+def hosted_providers(roles: dict[str, "RoleConfig"]):
+    """One provider per role the user pointed at a hosted model.
+
+    Kept here rather than in the CLI so the API, the CLI and the review jobs all build the same
+    thing: a writer can be DeepSeek or Gemini while the vision role stays local.
+    """
+    import os
+
+    from engine.llm.providers.openai_compatible import OpenAICompatibleProvider
+
+    out = {}
+    for name, role in roles.items():
+        if role.provider == "ollama":
+            continue
+        if role.provider == "gemini":
+            endpoint, key_env, label = GEMINI_ENDPOINT, "GEMINI_API_KEY", "Google Gemini API"
+        else:
+            endpoint = (role.base_url or "").strip()
+            key_env, label = role.api_key_env, f"{name}: {role.base_url}"
+            if not endpoint:
+                raise RuntimeError(f"role '{name}' uses provider openai but has no base_url")
+        key = os.environ.get(key_env, "").strip()
+        if not key:
+            raise RuntimeError(f"role '{name}' uses a hosted model but {key_env} is not set")
+        out[name] = OpenAICompatibleProvider(endpoint, role.model, key, timeout=role.timeout_s,
+                                             provider_id=f"{name}_hosted", display_name=label)
+    return out
 
 
 def _read_roles(path: Path) -> dict:

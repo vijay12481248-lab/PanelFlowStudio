@@ -31,19 +31,11 @@ async def _local_provider():
     return provider
 
 
-GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai"
-
-
 def _hosted_providers(roles) -> dict:
-    """Roles the user switched to provider: gemini. Needs an AI Studio / Vertex API key in GEMINI_API_KEY."""
-    wanted = {name: r for name, r in roles.items() if r.provider == "gemini"}
-    if not wanted:
-        return {}
-    key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if not key:
-        raise RuntimeError(f"roles {', '.join(wanted)} use Gemini but GEMINI_API_KEY is not set")
-    return {name: OpenAICompatibleProvider(GEMINI_ENDPOINT, r.model, key, timeout=r.timeout_s, provider_id="gemini",
-                                           display_name="Google Gemini API") for name, r in wanted.items()}
+    """Roles the user pointed at a hosted model (Gemini, or any OpenAI-compatible endpoint)."""
+    from engine.narration.runtime.roles import hosted_providers
+
+    return hosted_providers(roles)
 
 
 def _make_compiler(provider, cache_dir: Path, bibles: BibleStore) -> NarrationCompiler:
