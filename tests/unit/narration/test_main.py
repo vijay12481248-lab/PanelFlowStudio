@@ -63,8 +63,8 @@ def test_cli_prints_line_stats(monkeypatch, capsys):
 
     monkeypatch.setattr(cli, "NarrationCompiler", _Compiler)
     monkeypatch.setattr(cli, "load_roles", lambda: {})
-    monkeypatch.setattr(cli, "ProviderModelClient", lambda *a: None)
-    monkeypatch.setattr(cli, "ModelScheduler", lambda *a: None)
+    monkeypatch.setattr(cli, "ProviderModelClient", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "ModelScheduler", lambda *a, **k: None)
     assert cli.main(["run", "abc"]) == 0
     out = capsys.readouterr().out
     assert seen["stop_after"] == "write"
@@ -94,8 +94,8 @@ def test_cli_apply_projects(monkeypatch, capsys):
 
     monkeypatch.setattr(cli, "NarrationCompiler", _Compiler)
     monkeypatch.setattr(cli, "load_roles", lambda: {})
-    monkeypatch.setattr(cli, "ProviderModelClient", lambda *a: None)
-    monkeypatch.setattr(cli, "ModelScheduler", lambda *a: None)
+    monkeypatch.setattr(cli, "ProviderModelClient", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "ModelScheduler", lambda *a, **k: None)
     monkeypatch.setattr(cli, "apply_to_project", apply)
     assert cli.main(["run", "abc", "--apply"]) == 0
     out = capsys.readouterr().out

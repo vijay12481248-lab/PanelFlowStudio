@@ -13,7 +13,7 @@ class FakeTts:
     def __init__(self):
         self.calls = []
 
-    def synth(self, text, voice, rate):
+    def synth(self, text, voice, rate, emotion="neutral"):
         self.calls.append((text, voice, rate))
         n = len(text.split())
         t = np.arange(int(SR * 0.3 * n)) / SR

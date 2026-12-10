@@ -270,9 +270,9 @@ def test_llm_released_before_voice(tmp_path):
     seen = []
 
     class _Tts(FakeTts):
-        def synth(self, text, voice, rate):
+        def synth(self, text, voice, rate, emotion="neutral"):
             seen.append(list(unloader.unloaded))
-            return super().synth(text, voice, rate)
+            return super().synth(text, voice, rate, emotion)
 
     tts = _Tts()
     result = _go(tmp_path, _compiler(tmp_path, _write_responses(), tts, _Echo(tts), unloader), stop_after="timeline")

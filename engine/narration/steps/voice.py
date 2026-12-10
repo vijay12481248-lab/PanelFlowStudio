@@ -51,17 +51,18 @@ def _score(ref: str, spoken: str, heard: str, names: frozenset[str] = frozenset(
         return 1.0
 
 
-def _key(spoken: str, voice: str, rate: float, bible: SeriesBible, model: str) -> str:
-    blob = json.dumps([spoken, voice, rate, sorted(_pronunciations(bible).items()), model], ensure_ascii=False)
+def _key(spoken: str, voice: str, rate: float, bible: SeriesBible, model: str, emotion: str = "neutral") -> str:
+    blob = json.dumps([spoken, voice, rate, emotion, sorted(_pronunciations(bible).items()), model], ensure_ascii=False)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
 async def _take(line, rate: float, spoken: str, key: str, model: str, tts: Tts, stt: Stt, out_dir: Path, voice: str,
-                names: frozenset[str] = frozenset(), ledger: "TakeLedger | None" = None) -> VoiceTake:
+                names: frozenset[str] = frozenset(), ledger: "TakeLedger | None" = None,
+                emotion: str = "neutral") -> VoiceTake:
     best: tuple[VoiceTake, Path] | None = None
     for attempt, step in enumerate(RATE_STEPS, 1):
         eff = rate * step
-        audio = await asyncio.to_thread(tts.synth, spoken, voice, eff)
+        audio = await asyncio.to_thread(tts.synth, spoken, voice, eff, emotion)
         try:
             audio, lead, tail = normalize_silence(audio)
         except ValueError:  # silent output: try the next rate
@@ -108,11 +109,13 @@ async def voice_lines(script: ScriptIR, plan: PerformancePlan, bible: SeriesBibl
     takes: list[VoiceTake] = []
     spoken_by_line: dict[str, str] = {}
     for line in script.lines:
-        rate = marks[line.line_id].rate
+        marks_for_line = marks[line.line_id]
+        rate = marks_for_line.rate
+        emotion = marks_for_line.emotion
         spoken = tts_text(line.text, bible)
         spoken_by_line[line.line_id] = spoken
         line_voice = (cast or {}).get(getattr(line, "speaker_id", NARRATOR_ID), "") or voice
-        key = _key(spoken, line_voice, rate, bible, model)  # base rate: a retried take is still found on rerun
+        key = _key(spoken, line_voice, rate, bible, model, emotion)  # base rate: a retried take is still found on rerun
         wav, meta = out_dir / f"{key}.wav", out_dir / f"{key}.json"
         take = None
         if wav.exists() and meta.exists():
@@ -121,7 +124,7 @@ async def voice_lines(script: ScriptIR, plan: PerformancePlan, bible: SeriesBibl
             except ValueError:
                 take = None
         if take is None:
-            take = await _take(line, rate, spoken, key, model, tts, stt, out_dir, line_voice, names, ledger)
+            take = await _take(line, rate, spoken, key, model, tts, stt, out_dir, line_voice, names, ledger, emotion)
             tmp = meta.with_suffix(f".json.{uuid.uuid4().hex[:8]}.tmp")
             tmp.write_text(take.model_dump_json(), encoding="utf-8")
             os.replace(tmp, meta)

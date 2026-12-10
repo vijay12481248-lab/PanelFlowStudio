@@ -3,6 +3,8 @@ import wave
 import numpy as np
 import pytest
 
+from pathlib import Path
+
 from engine.narration.runtime.audio import SR, normalize_silence, wer, write_wav_atomic
 from engine.narration.runtime.roles import load_stt_config, load_tts_config
 
@@ -103,3 +105,101 @@ def test_qwen3_tts_adapter_and_default_routing(monkeypatch):
     monkeypatch.setattr("engine.narration.runtime.roles.load_tts_config", lambda: TtsConfig(model="qwen3-tts-1.7b", voice="marcus_male"))
     adapter = get_default_tts()
     assert isinstance(adapter, Qwen3Tts)
+
+
+# ---- the control channel: pace, sampler and failure behaviour of the Qwen3-TTS adapter ----
+
+def _fake_runner(tmp_path, body: str):
+    """A stand-in runner script: same CLI, no model. `body` may use `out` (the --output path)."""
+    script = tmp_path / "runner.py"
+    script.write_text(
+        "import argparse, json, sys\n"
+        "from pathlib import Path\n"
+        "import numpy as np, soundfile as sf\n"
+        "p = argparse.ArgumentParser(); s = p.add_subparsers(dest='cmd'); sp = s.add_parser('synth')\n"
+        "sp.add_argument('--text'); sp.add_argument('--output'); sp.add_argument('--ref-audio', dest='ref_audio')\n"
+        "sp.add_argument('--temperature'); sp.add_argument('--top-p', dest='top_p'); sp.add_argument('--top-k', dest='top_k')\n"
+        "sp.add_argument('--repetition-penalty', dest='rep')\n"
+        "a = p.parse_args()\n"
+        "out = a.output\n"
+        "sr = 24000\n"
+        "t = np.arange(int(sr * 2.0)) / sr\n"
+        "sf.write(out, (0.4 * np.sin(2 * np.pi * 180 * t)).astype(np.float32), sr, subtype='PCM_16')\n"
+        f"{body}\n",
+        encoding="utf-8",
+    )
+    return script
+
+
+def test_qwen_adapter_applies_directed_pace(tmp_path):
+    """A 0.80 direction must make the take longer than a 1.20 direction: the pace is real now."""
+    import sys
+
+    from engine.narration.runtime.audio import Qwen3Tts
+
+    runner = _fake_runner(tmp_path, "")
+    tts = Qwen3Tts(python_exe=Path(sys.executable), runner_script=runner)
+    slow = tts.synth("four words are said here", "narrator", 0.80)
+    fast = tts.synth("four words are said here", "narrator", 1.20)
+    slow_s, fast_s = slow.size / SR, fast.size / SR
+    assert slow_s > fast_s * 1.25, (slow_s, fast_s)
+    assert slow_s == pytest.approx(2.0 / 0.80, rel=0.06) and fast_s == pytest.approx(2.0 / 1.20, rel=0.06)
+
+
+def test_qwen_adapter_passes_the_emotion_sampler_to_the_runner(tmp_path):
+    import sys
+
+    from engine.narration.runtime.audio import DELIVERY_SAMPLER, Qwen3Tts
+
+    seen = tmp_path / "argv.json"
+    runner = _fake_runner(tmp_path, f"Path({str(seen)!r}).write_text(json.dumps(sys.argv[1:]))")
+    tts = Qwen3Tts(python_exe=Path(sys.executable), runner_script=runner)
+    tts.synth("a line", "narrator", 1.0, emotion="grief")
+    argv = seen.read_text(encoding="utf-8")
+    assert "--temperature" in argv and str(DELIVERY_SAMPLER["grief"]["temperature"]) in argv
+    assert "--top-k" in argv and str(int(DELIVERY_SAMPLER["grief"]["top_k"])) in argv
+
+
+def test_sampler_for_unknown_emotion_is_neutral():
+    from engine.narration.runtime.audio import DELIVERY_SAMPLER, sampler_for
+
+    assert sampler_for("deeply melancholic") == DELIVERY_SAMPLER["neutral"]
+    assert sampler_for(None) == DELIVERY_SAMPLER["neutral"]
+    assert sampler_for("GRIEF ") == DELIVERY_SAMPLER["grief"]
+    assert 0.5 <= DELIVERY_SAMPLER["grief"]["temperature"] <= 1.0  # a bias, not a runaway sampler
+
+
+def test_time_stretch_keeps_pitch_and_changes_length():
+    import numpy as np
+
+    from engine.narration.runtime.audio import time_stretch
+
+    t = np.arange(int(SR * 2.0)) / SR
+    tone = (0.4 * np.sin(2 * np.pi * 200 * t)).astype(np.float32)
+    slow = time_stretch(tone, 0.8)
+    fast = time_stretch(tone, 1.2)
+    assert slow.size / SR == pytest.approx(2.5, rel=0.03) and fast.size / SR == pytest.approx(1.667, rel=0.03)
+    # pitch stays: count zero crossings per second on the stretched signal
+    zc = lambda a: int(np.sum(np.diff(np.signbit(a)))) / (a.size / SR)  # noqa: E731
+    assert zc(slow) == pytest.approx(zc(tone), rel=0.12) and zc(fast) == pytest.approx(zc(tone), rel=0.12)
+    assert time_stretch(tone, 1.01) is tone  # inside the dead band nothing is reprocessed
+
+
+def test_qwen_adapter_fails_loudly_instead_of_switching_engine(tmp_path):
+    import sys
+
+    from engine.narration.runtime.audio import Qwen3Tts, TtsError
+
+    runner = _fake_runner(tmp_path, "sys.stderr.write('CUDA out of memory'); sys.exit(3)")
+    tts = Qwen3Tts(python_exe=Path(sys.executable), runner_script=runner)
+    with pytest.raises(TtsError, match="CUDA out of memory"):
+        tts.synth("a line", "narrator", 1.0)
+
+
+def test_qwen_adapter_reports_a_missing_install(tmp_path):
+    from engine.narration.runtime.audio import Qwen3Tts, TtsError
+
+    tts = Qwen3Tts(python_exe=tmp_path / "nope" / "python.exe", runner_script=tmp_path / "nope" / "runner.py")
+    with pytest.raises(TtsError, match="not installed"):
+        tts.synth("a line", "narrator", 1.0)
+

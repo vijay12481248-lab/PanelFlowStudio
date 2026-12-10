@@ -15,7 +15,7 @@ class FakeTts:
     def __init__(self):
         self.calls = []
 
-    def synth(self, text, voice, rate):
+    def synth(self, text, voice, rate, emotion="neutral"):
         self.calls.append((text, voice, rate))
         n = len(text.split())
         t = np.arange(int(SR * 0.3 * n)) / SR
@@ -138,7 +138,7 @@ def test_identical_text_lines_keep_their_own_line_id(tmp_path):
 
 
 class SilentTts(FakeTts):
-    def synth(self, text, voice, rate):
+    def synth(self, text, voice, rate, emotion="neutral"):
         self.calls.append((text, voice, rate))
         return np.zeros(SR, np.float32)
 
@@ -154,7 +154,7 @@ def test_silent_output_is_flagged_not_fatal(tmp_path):
 
 def test_silent_first_attempt_then_good(tmp_path):
     class Once(FakeTts):
-        def synth(self, text, voice, rate):
+        def synth(self, text, voice, rate, emotion="neutral"):
             return np.zeros(SR, np.float32) if not self.calls and not self.calls.append(1) else super().synth(text, voice, rate)
 
     takes, _ = _run(_script("the hero draws his sword"), _plan(1), FakeStt(["the hero draws his sword"]), Once(), tmp_path)
@@ -183,3 +183,43 @@ def test_partial_rerun_synthesises_only_the_missing_line(tmp_path):
     tts = FakeTts()
     b, _ = _run(script, _plan(2), FakeStt([script.lines[1].text]), tts, tmp_path)
     assert len(tts.calls) == 1 and b[0] == a[0]
+
+
+class EmotionsTts(FakeTts):
+    """Records the delivery name with every call (the four-argument protocol)."""
+
+    def synth(self, text, voice, rate, emotion="neutral"):
+        self.calls.append((text, voice, rate, emotion))
+        n = len(text.split())
+        t = np.arange(int(SR * 0.3 * n)) / SR
+        tone = (0.5 * np.sin(2 * np.pi * 220 * t)).astype(np.float32)
+        return np.concatenate([np.zeros(int(SR * 0.2), np.float32), tone])
+
+
+def _plan_emotions(*emotions):
+    return PerformancePlan(project_id="p", script_revision=0, lines=[
+        LineMarks(line_id=f"L{i}", emotion=e, energy="med", rate=1.0, pause_after_ms=200)
+        for i, e in enumerate(emotions)])
+
+
+def test_direction_reaches_the_speech_engine(tmp_path):
+    """The performance plan's emotion and rate must arrive at the TTS, or direction is decoration."""
+    tts = EmotionsTts()
+    _run(_script("the hero draws his sword"), _plan_emotions("grief"), FakeStt(["the hero draws his sword"]),
+         tts, tmp_path)
+    assert tts.calls[0][3] == "grief" and tts.calls[0][2] == pytest.approx(1.0)
+
+
+def test_delivery_change_replaces_the_take_instead_of_reusing_it(tmp_path):
+    """A take made for 'calm' must not be served for 'angry' just because the words match."""
+    script = _script("the hero draws his sword")
+    stt = ["the hero draws his sword"]
+    first = EmotionsTts()
+    a, _ = _run(script, _plan_emotions("calm"), FakeStt(stt), first, tmp_path)
+    second = EmotionsTts()
+    b, _ = _run(script, _plan_emotions("angry"), FakeStt(stt), second, tmp_path)
+    assert len(second.calls) == 1, "a new delivery must be synthesised, not served from the cache"
+    assert b[0].audio_path != a[0].audio_path
+    third = EmotionsTts()
+    _run(script, _plan_emotions("angry"), FakeStt(stt), third, tmp_path)
+    assert third.calls == [], "the same delivery must still be reused on a rerun"

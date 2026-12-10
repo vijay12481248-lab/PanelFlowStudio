@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import wave
@@ -19,12 +20,83 @@ PAD_MS = 80
 _FRAME_MS = 20
 
 
+class TtsError(RuntimeError):
+    """The configured speech engine failed. It is never replaced by another engine silently."""
+
+
 class Tts(Protocol):
-    def synth(self, text: str, voice: str, rate: float) -> np.ndarray: ...
+    def synth(self, text: str, voice: str, rate: float, emotion: str = "neutral") -> np.ndarray: ...
 
 
 class Stt(Protocol):
     def words(self, wav_path: Path) -> tuple[str, list[Word]]: ...
+
+
+# Qwen3-TTS Base has no instruction channel, so the generation sampler is the only
+# acoustic lever it exposes. These values are a modest, auditable bias, not a claim of
+# emotional acting: the real delivery levers are the reference clip (voice identity and
+# the delivery recorded in it), the text shaping and the pace applied after synthesis.
+DELIVERY_SAMPLER: dict[str, dict[str, float]] = {
+    "neutral":     {"temperature": 0.90, "top_p": 0.95, "top_k": 50, "repetition_penalty": 1.05},
+    "calm":        {"temperature": 0.85, "top_p": 0.92, "top_k": 45, "repetition_penalty": 1.06},
+    "sad":         {"temperature": 0.82, "top_p": 0.90, "top_k": 40, "repetition_penalty": 1.08},
+    "grief":       {"temperature": 0.80, "top_p": 0.88, "top_k": 35, "repetition_penalty": 1.08},
+    "tender":      {"temperature": 0.84, "top_p": 0.90, "top_k": 40, "repetition_penalty": 1.06},
+    "tense":       {"temperature": 0.88, "top_p": 0.93, "top_k": 45, "repetition_penalty": 1.06},
+    "suspense":    {"temperature": 0.86, "top_p": 0.90, "top_k": 40, "repetition_penalty": 1.07},
+    "fear":        {"temperature": 0.92, "top_p": 0.95, "top_k": 55, "repetition_penalty": 1.05},
+    "angry":       {"temperature": 0.95, "top_p": 0.97, "top_k": 60, "repetition_penalty": 1.04},
+    "excited":     {"temperature": 0.98, "top_p": 0.97, "top_k": 70, "repetition_penalty": 1.03},
+    "surprised":   {"temperature": 0.97, "top_p": 0.97, "top_k": 65, "repetition_penalty": 1.04},
+    "amused":      {"temperature": 0.94, "top_p": 0.96, "top_k": 60, "repetition_penalty": 1.04},
+    "wry":         {"temperature": 0.90, "top_p": 0.94, "top_k": 50, "repetition_penalty": 1.05},
+    "determined":  {"temperature": 0.90, "top_p": 0.94, "top_k": 50, "repetition_penalty": 1.05},
+    "whisper":     {"temperature": 0.80, "top_p": 0.88, "top_k": 35, "repetition_penalty": 1.08},
+}
+
+
+def sampler_for(emotion: str | None) -> dict[str, float]:
+    """The sampler for a delivery name; unknown names fall back to neutral, never to a random one."""
+    return DELIVERY_SAMPLER.get((emotion or "").strip().lower(), DELIVERY_SAMPLER["neutral"])
+
+
+def time_stretch(audio: np.ndarray, rate: float, sr: int = SR) -> np.ndarray:
+    """Pitch-preserving tempo change: rate 0.90 makes the line ~11% longer, 1.10 ~9% shorter.
+
+    ffmpeg's atempo is a WSOLA time-stretch, so the speaker's pitch does not move with the
+    pace. A missing ffmpeg is an error, not a quiet pitch shift.
+    """
+    if not audio.size or abs(rate - 1.0) < 0.02:
+        return audio
+    exe = shutil.which("ffmpeg")
+    if not exe:
+        raise TtsError("ffmpeg is required to apply the directed pace and was not found on PATH")
+    # atempo accepts 0.5-2.0 per stage; chain stages for anything outside that window.
+    stages, remaining = [], float(rate)
+    while remaining < 0.5:
+        stages.append(0.5)
+        remaining /= 0.5
+    while remaining > 2.0:
+        stages.append(2.0)
+        remaining /= 2.0
+    stages.append(remaining)
+    with tempfile.TemporaryDirectory() as tmp:
+        src, dst = Path(tmp) / "in.wav", Path(tmp) / "out.wav"
+        write_wav_atomic(src, audio, sr)
+        cmd = [exe, "-hide_banner", "-loglevel", "error", "-y", "-i", str(src),
+               "-filter:a", ",".join(f"atempo={s:.6f}" for s in stages), str(dst)]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0 or not dst.exists():
+            raise TtsError(f"ffmpeg time-stretch failed: {res.stderr.strip()[:300] or 'no output'}")
+        import soundfile as sf
+        out, out_sr = sf.read(str(dst), dtype="float32")
+    if out.ndim > 1:
+        out = out.mean(axis=1)
+    if out_sr != sr:
+        n = max(1, round(out.size * sr / out_sr))
+        out = np.interp(np.linspace(0, out.size - 1, n), np.arange(out.size), out).astype(np.float32)
+    return out.astype(np.float32)
+
 
 
 _pipeline = None
@@ -42,7 +114,7 @@ def _force_offline() -> None:
 
 
 class KokoroTts:
-    def synth(self, text: str, voice: str, rate: float) -> np.ndarray:
+    def synth(self, text: str, voice: str, rate: float, emotion: str = "neutral") -> np.ndarray:
         global _pipeline
         if _pipeline is None:
             _force_offline()
@@ -55,25 +127,35 @@ class KokoroTts:
 
 
 class Qwen3Tts:
-    r"""Qwen3-TTS adapter executing via D:\Tools\Qwen3-TTS runner on CUDA."""
+    r"""Qwen3-TTS adapter executing via D:\Tools\Qwen3-TTS runner on CUDA.
 
-    def __init__(self, python_exe: Path | None = None, runner_script: Path | None = None):
+    The installed weights are the 1.7B **Base** variant: it can clone a voice but cannot be
+    told *how* to say a line. The direction therefore reaches it through the three levers it
+    does have: the reference clip (identity and the delivery recorded in it), the generation
+    sampler, and a pitch-preserving tempo change after synthesis. A failure is raised, never
+    covered up by switching engine.
+    """
+
+    def __init__(self, python_exe: Path | None = None, runner_script: Path | None = None,
+                 timeout_s: float = 180.0):
         self.python_exe = python_exe or Path(os.environ.get("PANELFLOW_QWEN3_TTS_PYTHON", r"D:\Tools\Qwen3-TTS\.venv\Scripts\python.exe"))
         self.runner_script = runner_script or Path(os.environ.get("PANELFLOW_QWEN3_TTS_RUNNER", r"D:\Tools\Qwen3-TTS\runner.py"))
+        self.timeout_s = timeout_s
 
-    def synth(self, text: str, voice: str, rate: float) -> np.ndarray:
+    def synth(self, text: str, voice: str, rate: float = 1.0, emotion: str = "neutral") -> np.ndarray:
         if not self.python_exe.exists() or not self.runner_script.exists():
-            return KokoroTts().synth(text, voice, rate)
+            raise TtsError(f"Qwen3-TTS is not installed at {self.python_exe} / {self.runner_script}")
 
         try:
             from engine.audio.synthesis import resolve_voice_reference
             ref_path = resolve_voice_reference(voice)
-        except Exception:
+        except Exception:  # the reference resolver is optional; the runner has its own default
             ref_path = None
 
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
             tmp_wav = Path(tmp.name)
 
+        sampler = sampler_for(emotion)
         try:
             cmd = [
                 str(self.python_exe),
@@ -81,11 +163,18 @@ class Qwen3Tts:
                 "synth",
                 "--text", text,
                 "--output", str(tmp_wav),
+                "--temperature", str(sampler["temperature"]),
+                "--top-p", str(sampler["top_p"]),
+                "--top-k", str(int(sampler["top_k"])),
+                "--repetition-penalty", str(sampler["repetition_penalty"]),
             ]
             if ref_path and Path(ref_path).exists():
                 cmd.extend(["--ref-audio", str(ref_path)])
 
-            res = subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=120)
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=self.timeout_s)
+            if res.returncode != 0 or not tmp_wav.exists():
+                detail = (res.stderr or res.stdout or "").strip()[-400:]
+                raise TtsError(f"Qwen3-TTS synthesis failed: {detail or f'exit {res.returncode}'}")
             import soundfile as sf
             data, sr = sf.read(str(tmp_wav), dtype="float32")
             if len(data.shape) > 1:
@@ -93,9 +182,7 @@ class Qwen3Tts:
             if sr != SR:
                 n = max(1, round(data.size * SR / sr))
                 data = np.interp(np.linspace(0, data.size - 1, n), np.arange(data.size), data).astype(np.float32)
-            return data
-        except Exception:
-            return KokoroTts().synth(text, voice, rate)
+            return time_stretch(data, rate, SR)
         finally:
             if tmp_wav.exists():
                 try:
