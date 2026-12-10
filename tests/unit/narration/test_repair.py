@@ -66,6 +66,24 @@ def test_repair_fixes_line_in_one_round(tmp_path):
     assert BAD in writer_prompt and "step 1" in writer_prompt and "step 3" in writer_prompt
 
 
+def test_a_style_rewrite_that_breaks_a_rule_is_repaired_in_the_same_run(tmp_path):
+    """The style pass runs first, so anything it breaks is caught by the blocking rounds."""
+    script, *rest = _setup(n=6)
+    seen = {"style": 0}
+
+    def writer(prompt):
+        if "reads as a description" in prompt:
+            seen["style"] += 1
+            return RepairDraft(text="Kai turns to the viewer and grins at the gate", facts_used=["action"])
+        return RepairDraft(text="Kai seals the gate before the clan arrives", facts_used=["action"])
+
+    res, _ = _go(tmp_path, script, *rest, _bad_if("walks"), [writer] * 200)
+    assert seen["style"] == 6
+    assert not any(lc.blocked for lc in res.report.lines), [c for lc in res.report.lines for c in lc.checks if c.blocked]
+    assert all("viewer" not in ln.text for ln in res.script.lines)
+    assert res.gate == "pass" and res.reasons == []
+
+
 def test_two_rounds_then_fallback(tmp_path):
     script, *rest = _setup(n=10)
     _broken(script, 1)
@@ -123,14 +141,23 @@ def test_short_fallback_is_not_blocked_by_word_budget(tmp_path):
     assert res.gate == "pass" and not any(lc.blocked for lc in res.report.lines)
 
 
-def test_fallback_that_breaks_a_rule_goes_to_review(tmp_path):
-    # names in facts are trusted; a banned phrase copied from the facts still breaks a rule
+def test_fallback_never_ships_picture_language(tmp_path):
+    """A caption copied from the panel facts is cut to its story, or sent to the owner."""
     script, *rest = _setup(n=10, action="Kai sees what the image shows now")
     _broken(script, 1)
     res, _ = _go(tmp_path, script, *rest, _bad_if("Bad"), [_fix("Bad again fix one here"), _fix("Bad again fix two here")])
-    assert res.script.lines[1].status == "fallback"
-    assert res.gate == "review" and res.reasons == ["1 fallback lines still break rules"]
+    assert res.script.lines[1].status == "needs_review"
+    assert res.gate == "review"
     assert [lc.line_id for lc in res.report.lines if lc.blocked] == ["L002"]
+
+
+def test_a_caption_fact_keeps_the_part_that_is_story(tmp_path):
+    from engine.narration.artifacts import PanelFacts
+    from engine.narration.steps.repair import fallback_text
+
+    f = PanelFacts(panel_id="p", order=1, is_story=True, shot="medium", importance=3, confidence=0.9,
+                   emotion="tense", action="The guard turns to the viewer, then swears the gate is sealed")
+    assert fallback_text(f, {}) == "Then swears the gate is sealed."
 
 def test_repair_normalises_model_style_facts_used(tmp_path):
     script, *rest = _setup()
@@ -146,6 +173,6 @@ def test_blank_action_fallback_is_needs_review_not_canned_text(tmp_path):
     res, _ = _go(tmp_path, script, *rest, _bad_if("Bad"), [_fix("Bad again fix one here"), _fix("Bad again fix two here")])
     ln = res.script.lines[1]
     assert ln.status == "needs_review" and "no action" not in ln.text
-    assert res.gate == "review" and res.reasons == ["1 fallback lines still break rules"]
+    assert res.gate == "review" and res.reasons == ["1 lines still break rules and need a person"]
     with pytest.raises(ValueError, match="no action"):
         fallback_text(rest[0]["p2"], {})

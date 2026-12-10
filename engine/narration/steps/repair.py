@@ -9,7 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from engine.narration.artifacts import (
-    BeatSheet, CritiqueReport, LineCritique, LineCheck, PanelFacts, ScriptIR, SeriesBible,
+    NARRATOR_ID, BeatSheet, CritiqueReport, LineCritique, LineCheck, PanelFacts, ScriptIR, SeriesBible,
 )
 from engine.narration.cache import ArtifactCache
 from engine.narration.lexicon import DEFAULT_BANNED
@@ -32,6 +32,7 @@ FALLBACK_LIMIT = 0.10
 # guards against; set PANELFLOW_NARRATION_STYLE_ALARM=0 to turn the alarm off.
 STYLE_ALARM = float(os.environ.get("PANELFLOW_NARRATION_STYLE_ALARM", "0.5") or 0)
 STYLE_ALARM_MIN_LINES = 5
+STYLE_REPAIR_MAX = int(os.environ.get("PANELFLOW_NARRATION_STYLE_REPAIR_LINES", "12") or 0)
 _UNKNOWN = re.compile(r"unknown_\d+")
 
 
@@ -70,9 +71,23 @@ def style_alarm(report: CritiqueReport, threshold: float | None = None,
             if described / total >= limit else "")
 
 
+def _clauses_without_picture_language(text: str) -> str:
+    """The part of a caption that can be said as story: clauses that do not talk about the picture.
+
+    A fallback line is a transcription of the panel facts, and those facts are sometimes written
+    as captions ("turns to the viewer and states ..."). Dropping the clauses that name the viewer or
+    the medium is the only honest repair; if nothing usable is left, the line goes to review.
+    """
+    banned = (*DEFAULT_BANNED,)
+    kept = [c for c in re.split(r"(?<=[.;])\s+|,\s+", text)
+            if c.strip() and not any(re.search(rf"\b{re.escape(p)}\b", c, re.I) for p in banned)]
+    return ", ".join(c.strip().rstrip(",;") for c in kept)
+
+
 def fallback_text(f: PanelFacts, names: dict[str, str]) -> str:
     ids = sorted({*f.characters_visible, *_UNKNOWN.findall(f.action)}, key=len, reverse=True)
-    text = f.action
+    scrubbed = _clauses_without_picture_language(f.action)
+    text = scrubbed
     if ids:
         text = re.sub(r"\b(?:" + "|".join(map(re.escape, ids)) + r")\b", lambda m: display_name(m.group(), names), text)
     words = " ".join(text.split()[:MAX_WORDS]).rstrip(".!?,;: ").split()
@@ -81,7 +96,17 @@ def fallback_text(f: PanelFacts, names: dict[str, str]) -> str:
     text = " ".join(words).rstrip(".!?,;: ")
     if not text:
         raise ValueError("panel has no action to fall back to")
+    if scrubbed.strip() != f.action.strip() and len(words) < 4:
+        # the caption was cut down to a fragment: a person has to write this line, not the code
+        raise ValueError("panel has no action left to fall back to (only picture language)")
     return text[0].upper() + text[1:] + "."
+
+
+def style_repair_ids(report: CritiqueReport, limit: int = STYLE_REPAIR_MAX) -> list[str]:
+    """The lines a style pass should rewrite: those the style judge rejected, in chapter order."""
+    out = [lc.line_id for lc in report.lines
+           if any(c.rule == "voice" and not c.passed for c in lc.checks)]
+    return out[:limit]
 
 
 def with_successors(script: ScriptIR, ids: list[str]) -> list[str]:
@@ -110,6 +135,34 @@ async def repair_loop(
 
     async def one(text: str) -> RepairDraft:
         return await cached_call(client, cache, "writer", REPAIR_STEP, prompt.sha256, text, RepairDraft)
+
+    def _render(lid: str, failures: str) -> str:
+        i = next(k for k, ln in enumerate(cur.lines) if ln.line_id == lid)
+        return prompt.render(
+            failures=failures, line=cur.lines[i].text, panel=panel_line(1, facts[cur.lines[i].panel_id], names),
+            story=beat_context(sheet, cur.lines[i].panel_id),
+            previous=cur.lines[i - 1].text if i else "(none)",
+            next=cur.lines[i + 1].text if i + 1 < len(cur.lines) else "(none)", **common)
+
+    # The style alarm is also a repair instruction, and it runs FIRST: a rewrite can introduce a
+    # grounding fault, and the blocking rounds below then catch and fix it. Running it after them
+    # left those new faults sitting blocked, which is worse than not rewriting at all.
+    if STYLE_REPAIR_MAX > 0 and style_alarm(rep):
+        targets = style_repair_ids(rep)
+        if targets:
+            texts = [_render(lid, "- voice: this reads as a description of the picture. Say what happens, why it "
+                                  "matters and what the character wants or feels. Never mention looks, framing "
+                                  "or the viewer.") for lid in targets]
+            drafts = await scheduler.map("writer", texts, one)
+            new = {}
+            for lid, d in zip(targets, drafts):
+                i = next(k for k, ln in enumerate(cur.lines) if ln.line_id == lid)
+                used = [x for x in normalize_facts(d.facts_used) if FACT_REF.match(x)] or cur.lines[i].facts_used
+                new[lid] = dict(text=" ".join(d.text.split()), facts_used=used, status="repaired")
+            cur = revise(cur, new)
+            revisions.append(cur)
+            rep = await critique(cur, facts, story_ids, sheet, bible, client, scheduler, cache,
+                                 line_ids=with_successors(cur, list(new)), previous=rep)
 
     for _ in range(MAX_ROUNDS):
         blocked = {lc.line_id: lc for lc in rep.lines if lc.blocked}
@@ -142,9 +195,10 @@ async def repair_loop(
         for lid in fallen:
             try:
                 new[lid] = dict(text=fallback_text(facts[by_panel[lid]], names), facts_used=["action", "characters"],
-                                status="fallback")
+                                status="fallback", speaker_id=NARRATOR_ID)
             except ValueError:
-                new[lid] = dict(status="needs_review")
+                # no readable story left in the panel facts (often a caption): a person decides
+                new[lid] = dict(status="needs_review", speaker_id=NARRATOR_ID)
                 stuck.add(lid)
         cur = revise(cur, new)
         revisions.append(cur)
@@ -156,12 +210,13 @@ async def repair_loop(
         broken = sum(lc.blocked or lc.line_id in stuck for lc in rep.lines if lc.line_id in fallen)
     else:
         broken = 0
+
     final = cur.model_copy(update={"lines": [
         ln if ln.status != "draft" else ln.model_copy(update={"status": "passed"}) for ln in cur.lines]})
     revisions[-1] = final
     reasons = [f"{len(fallen)} of {len(final.lines)} lines fell back to facts"] if len(fallen) / len(final.lines) > FALLBACK_LIMIT else []
     if broken:
-        reasons.append(f"{broken} fallback lines still break rules")
+        reasons.append(f"{broken} lines still break rules and need a person")
     alarm = style_alarm(rep)
     if alarm:
         reasons.append(alarm)

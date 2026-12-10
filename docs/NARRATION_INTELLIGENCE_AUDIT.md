@@ -482,3 +482,27 @@ Smoke of the production function `voice_lines` with the real model: 2/2 takes wr
 **Chapter-level style alarm.** Per-line style verdicts are too noisy to block on (documented in `judges.py`), but their *share* is not. `repair.style_alarm()` stops the chapter for the owner when ≥ 50 % of lines are rejected by the `voice` judge, with at least 5 lines (configurable: `PANELFLOW_NARRATION_STYLE_ALARM`, `0` disables). Calibration: the audited chapter shipped with **34 of 41 lines (83 %) rejected as description** — this alarm would have stopped it before spending 200 s of TTS on a caption track.
 
 **Tests:** `tests/unit/narration` → **459 passed**.
+
+### 2026-12-10 — First gate A/B on the real chapter (isolated run, owner's data untouched)
+
+Run: `fortune-telling-lady`, 41 panels, own bible copy in temp, existing artifact cache reused for perceive/understand, `stop_after=write`. Script: `%TEMP%\opencode\probe_gate_ab.py`.
+
+**What the new gate did on the real chapter:**
+
+| | before (2026-11-24 run) | after (this gate) |
+| --- | --- | --- |
+| Gate | `pass` | `review`, 2 reasons |
+| Lines with viewer/camera language | shipped | blocked → 3 lines `needs_review` |
+| Caption-share signal | none | "32 of 41 lines read as a description of the picture, not storytelling" |
+| Style rewrite pass | none | 12 lines rewritten; most are better (e.g. *“Camilla uses supernatural foresight to predict the count's child's gender”*, *“Two maids discuss the head maid's death with casual concern”*) |
+| Fallback text | could copy caption language | picture language is cut from the clause; if nothing story-like remains the line goes to a person instead of shipping a caption |
+
+**Two bugs the A/B found and fixed:** a fallback kept its character speaker (so `speaker 'c_1' does not quote any dialogue` blocked it forever), and the style pass originally ran *after* the blocking rounds, so a rewrite that introduced a grounding fault sat blocked. The style pass now runs first and the blocking rounds catch whatever it breaks (regression test: `test_a_style_rewrite_that_breaks_a_rule_is_repaired_in_the_same_run`).
+
+**What the A/B proved is still missing (not plumbing):**
+
+1. **Decorative panels are forced to become lines.** L017 *“The word HOWEVER appears over a shattered glass effect”*, L020 *“A decorative border with bows and lace frames an empty space”*, L027 *“Ghostly star and flower motifs float across a white background”*, L035 *“A decorative border marks the pause”*. A storyteller **skips** these panels; the writer is contractually obliged to write exactly one line per story panel (`write_scene/v3.md`: “Write exactly $n lines, one per P-number”). Removing that invariant means a panel with no line — the line's audio simply covers the image — which touches the timeline, the ledger, the inspector and their tests. This is the next real design change, and it is the single largest remaining cause of captioning.
+2. **The 9B model's ceiling.** Even with the style instruction, ~30 of 41 lines remain descriptions by the judge's reading; the model reliably writes captions for ornament and reaction panels. A stronger writer role (the configured cloud/Gemini role, or DeepSeek V4.1 for text once a key is set) is the lever, not more rules.
+3. **Spelling slips reach the script** (*“despished”*). A dictionary check is cheap and belongs in the rules; it is not implemented yet.
+
+**Tests:** `tests/unit/narration` → **461 passed**.
