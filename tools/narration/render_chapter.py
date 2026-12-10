@@ -125,7 +125,11 @@ def _video(inputs, tl, wav: Path, out: Path) -> None:
     rows.append(rows[-2])
     lst = out.with_suffix(".txt")
     lst.write_text("\n".join(rows), encoding="utf-8")
-    fc = (f"[0:v]{BLUR_BG}[bg];[0:v]{FOREGROUND}[fg];"
+    # Split the concat stream once: one branch becomes the blurred fill, the other the sharp
+    # foreground. Referencing [0:v] twice freezes the second tap on the first frame (ffmpeg
+    # does not duplicate a live demuxed stream), which made the whole video show one panel.
+    fc = (f"[0:v]split=2[bgsrc][fgsrc];"
+          f"[bgsrc]{BLUR_BG}[bg];[fgsrc]{FOREGROUND}[fg];"
           f"[bg][fg]overlay=(W-w)/2:(H-h)/2,vignette=PI/5,format=yuv420p[v]")
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(lst),
            "-i", str(wav), "-filter_complex", fc, "-map", "[v]", "-map", "1:a",
