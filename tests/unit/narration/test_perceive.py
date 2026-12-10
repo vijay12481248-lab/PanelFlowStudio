@@ -4,6 +4,7 @@ import pytest
 
 from engine.narration.artifacts import BibleCharacter, SeriesBible
 from engine.narration.cache import ArtifactCache
+from engine.narration.inputs import ChapterInputs, OcrRegionInput, PanelInput
 from engine.narration.runtime.client import StepModelError
 from engine.narration.runtime.roles import RoleConfig
 from engine.narration.runtime.scheduler import ModelScheduler
@@ -65,6 +66,44 @@ def test_bible_ids_echoed_by_model_map_to_known_character(tmp_path):
     facts, _ = _run(tmp_path, [d], {1: ["hi"]})
     assert facts[0].characters_visible == ["c1"]
     assert facts[0].dialogue[0].speaker_id == "c1"
+    assert facts[0].unknown_cues == {}
+
+
+# ---- a speaker the project already holds wins over the vision model's guess ----
+
+def _held(tmp_path, drafts, ocr, held, **kw):
+    inputs = make_chapter_inputs(tmp_path, len(drafts), ocr)
+    panels = [PanelInput(p.panel_id, p.order, p.image_path,
+                         [OcrRegionInput(r.region_id, r.text, r.region_type, *held.get(r.region_id, ("", "")))
+                          for r in p.ocr], p.sfx)
+              for p in inputs.panels]
+    inputs = ChapterInputs(inputs.project_id, inputs.series_key, panels)
+    client = FakeModelClient({"vision": list(drafts)})
+    facts = asyncio.run(perceive_chapter(inputs, kw.get("bible") or _bible(), client, _sched(), ArtifactCache(tmp_path / "cache")))
+    return facts
+
+
+def test_an_owners_attribution_overrides_the_model_guess(tmp_path):
+    """The owner said who speaks; the model's guess must not replace it."""
+    d = _draft(speakers=[SpeakerGuess(region_id="p1-r1", speaker="someone else", confidence=0.9)])
+    facts = _held(tmp_path, [d], {1: ["You dare?!"]}, {"p1-r1": ("c1", "MANUAL")})
+    assert facts[0].dialogue[0].speaker_id == "c1"
+    assert facts[0].dialogue[0].speaker_confidence == 1.0
+
+
+def test_a_geometry_attribution_is_trusted_but_less_than_a_person(tmp_path):
+    d = _draft(speakers=[])
+    facts = _held(tmp_path, [d], {1: ["a line"]}, {"p1-r1": ("c1", "BALLOON_GEOMETRY")})
+    assert facts[0].dialogue[0].speaker_id == "c1"
+    assert facts[0].dialogue[0].speaker_confidence == 0.85
+
+
+def test_an_attribution_to_an_unknown_character_is_not_invented_into_the_bible(tmp_path):
+    """A held id the bible does not know is a data problem: flag it, do not create a character."""
+    d = _draft(speakers=[SpeakerGuess(region_id="p1-r1", speaker="Yulin")])
+    facts = _held(tmp_path, [d], {1: ["a line"]}, {"p1-r1": ("not_in_bible", "MANUAL")})
+    assert facts[0].dialogue[0].speaker_id == "c1"  # the model's readable guess still applies
+    assert facts[0].needs_review is True
     assert facts[0].unknown_cues == {}
 
 

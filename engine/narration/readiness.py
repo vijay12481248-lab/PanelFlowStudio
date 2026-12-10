@@ -42,6 +42,7 @@ class ReadinessReport(_Strict):
     characters_without_a_voice: list[str] = Field(default_factory=list)
     failed_qa_lines: list[str] = Field(default_factory=list)
     outdated_take_lines: list[str] = Field(default_factory=list)
+    voice_drift_lines: list[str] = Field(default_factory=list)  # takes that stopped sounding like their character
     music_tracks: int = 0
 
     @property
@@ -63,6 +64,7 @@ def readiness(
     outdated: list[str] | None = None,
     review_line_ids: list[str] | None = None,
     music_tracks: int | None = None,
+    voice_drift: list[str] | None = None,
 ) -> ReadinessReport:
     """Work out what is still open before the project renders."""
     issues: list[OpenIssue] = []
@@ -77,6 +79,8 @@ def readiness(
         if without:
             issues.append(OpenIssue(kind="voice", severity="block",
                                     detail=f"{len(without)} characters have no voice", character_ids=without))
+        for note in getattr(cast_plan, "notes", []) or []:
+            issues.append(OpenIssue(kind="voice", severity="warn", detail=note))
 
     qa = qa or {}
     failed = [lid for lid, r in qa.items() if not r.passed]
@@ -89,6 +93,12 @@ def readiness(
         issues.append(OpenIssue(kind="outdated", severity="warn",
                                 detail=f"{len(outdated)} takes no longer match their line", line_ids=outdated))
 
+    voice_drift = list(voice_drift or [])
+    if voice_drift:
+        issues.append(OpenIssue(kind="voice", severity="warn",
+                                detail=f"{len(voice_drift)} takes no longer sound like their character",
+                                line_ids=voice_drift))
+
     if music_tracks is not None and not music_tracks:
         issues.append(OpenIssue(kind="music", severity="warn", detail="no music track is set"))
 
@@ -99,5 +109,6 @@ def readiness(
         characters_without_a_voice=list(cast_plan.uncast) if cast_plan is not None else [],
         failed_qa_lines=failed,
         outdated_take_lines=outdated,
+        voice_drift_lines=voice_drift,
         music_tracks=music_tracks or 0,
     )

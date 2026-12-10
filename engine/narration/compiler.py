@@ -14,8 +14,8 @@ from typing import Literal
 from pydantic import BaseModel
 
 from engine.narration.artifacts import (
-    BeatSheet, CritiqueReport, LockedTimeline, PanelFacts, PerformancePlan, ReviewItem, ScriptIR, StopPoint,
-    VoiceTake,
+    BeatSheet, CritiqueReport, LockedTimeline, NARRATOR_ID, PanelFacts, PerformancePlan, ReviewItem, ScriptIR,
+    StopPoint, VoiceTake,
 )
 from engine.narration.bible.store import BibleStore, apply_once
 from engine.narration.cache import ArtifactCache
@@ -118,6 +118,57 @@ def _casting_stop_points(run_dir: Path, cast_plan) -> None:
         ))
 
 
+def _voice_identity(run_dir: Path, takes: list[VoiceTake], script: ScriptIR,
+                    cast_voices: dict[str, str], narrator_voice: str, tts: Tts) -> list[str]:
+    """Check that every take still sounds like the voice it was cast to.
+
+    Writes voice_anchors.json (the reference embeddings) and voice_identity.json (the verdict per
+    line), and returns the lines whose voice drifted. A failure of the embedding step is recorded
+    as an error in the file, never claimed as a pass, and never stops the chapter. Engines other
+    than Qwen3-TTS ship no speaker encoder, so the check is skipped for them.
+    """
+    from engine.narration import speaker_check
+    from engine.narration.runtime import voices as voice_refs
+    from engine.narration.runtime.audio import Qwen3Tts, VoiceEmbedder, TtsError
+
+    if not isinstance(tts, Qwen3Tts):
+        return []
+
+    wanted: dict[str, str] = {**cast_voices, NARRATOR_ID: narrator_voice}
+    clip_to_anchor: dict[str, str] = {}
+    alias: dict[str, str] = {}
+    clips: dict[str, Path] = {}
+    for cid, voice_id in wanted.items():
+        path = voice_refs.resolve(voice_id) if voice_id else None
+        if path is None:
+            continue
+        key = str(path)
+        if key in clip_to_anchor:  # two characters on one clip: compare against the one anchor
+            alias[cid] = clip_to_anchor[key]
+            continue
+        clip_to_anchor[key] = cid
+        clips[cid] = path
+
+    line_anchor = {ln.line_id: alias.get(getattr(ln, "speaker_id", NARRATOR_ID),
+                                         getattr(ln, "speaker_id", NARRATOR_ID)) for ln in script.lines}
+    embedder = VoiceEmbedder()
+    try:
+        anchors = embedder.embed(clips)
+        takes_by_line = {t.line_id: Path(t.audio_path) for t in takes}
+        embeddings = embedder.embed(takes_by_line)
+    except (TtsError, OSError, ValueError) as exc:
+        (run_dir / "voice_identity.json").write_text(
+            json.dumps({"error": f"voice identity not checked: {exc}"}, ensure_ascii=False, indent=2),
+            encoding="utf-8")
+        return []
+    if not anchors or not embeddings:
+        return []
+    (run_dir / "voice_anchors.json").write_text(json.dumps(anchors), encoding="utf-8")
+    identities = speaker_check.match_takes(line_anchor, embeddings, anchors)
+    speaker_check.write_report(run_dir / "voice_identity.json", identities)
+    return [lid for lid, ident in identities.items() if ident.verdict == "drift"]
+
+
 def _readiness(run_dir: Path, script: ScriptIR, takes: list[VoiceTake] | None, cast_plan) -> ReadinessReport:
     """What is still open before the project renders."""
     qa: dict[str, QaReport] = {}
@@ -140,7 +191,13 @@ def _readiness(run_dir: Path, script: ScriptIR, takes: list[VoiceTake] | None, c
         ledger = TakeLedger(script, direction_revision=plan.revision if plan else script.revision,
                             voice_profile_ids=profiles)
         outdated = outdated_lines(takes, ledger)
-    return readiness(script, takes, qa, cast_plan, outdated)
+    drift: list[str] = []
+    try:
+        raw = json.loads((run_dir / "voice_identity.json").read_text(encoding="utf-8"))
+        drift = list(raw.get("drift_lines", []))
+    except (ValueError, KeyError, TypeError, OSError):
+        drift = []
+    return readiness(script, takes, qa, cast_plan, outdated, voice_drift=drift)
 
 
 @dataclass
@@ -249,6 +306,9 @@ class NarrationCompiler:
                 _write_json(run_dir / "takes.json", [t.model_dump(mode="json") for t in takes])
                 _write_json(run_dir / "qa.json", {lid: r.model_dump(mode="json") for lid, r in
                                                   qa_report(takes, {ln.line_id: ln.text for ln in script.lines}).items()})
+                drift = _voice_identity(run_dir, takes, script, cast_voices, tts_cfg.voice, tts_engine)
+                if drift:
+                    reasons = [*reasons, f"{len(drift)} takes no longer sound like their character"]
                 if reasons:
                     raise NeedsReview(reasons)
 
@@ -401,6 +461,9 @@ class NarrationCompiler:
                 _write_json(run_dir / "takes.json", [t.model_dump(mode="json") for t in takes])
                 _write_json(run_dir / "qa.json", {lid: r.model_dump(mode="json") for lid, r in
                                                   qa_report(takes, {ln.line_id: ln.text for ln in script.lines}).items()})
+                drift = _voice_identity(run_dir, takes, script, cast_voices, tts_cfg.voice, tts_engine)
+                if drift:
+                    reasons = [*reasons, f"{len(drift)} takes no longer sound like their character"]
                 if reasons:
                     raise NeedsReview(reasons)
             if stop_after == "voice":

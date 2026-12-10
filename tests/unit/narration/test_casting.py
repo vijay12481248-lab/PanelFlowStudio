@@ -117,3 +117,71 @@ def test_a_corrupt_casting_file_is_ignored(tmp_path, monkeypatch):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("{not json", encoding="utf-8")
     assert load_cast("s") == {}
+
+
+# ---- a reference-cloning engine can only speak the voices it has a clip for ----
+
+REF_CATALOG = [
+    VoiceProfile(id="narrator", name="The Narrator", voice="aria_female_narrator", gender="female"),
+    VoiceProfile(id="marcus", name="Marcus", voice="marcus_male", gender="male"),
+    VoiceProfile(id="adam", name="Adam", voice="am_adam", gender="male"),
+]
+
+
+@pytest.fixture
+def ref_dir(tmp_path, monkeypatch):
+    folder = tmp_path / "refs"
+    folder.mkdir()
+    for name in ("aria_female_narrator.wav", "marcus_male.wav", "seraphina_low.wav"):
+        (folder / name).write_bytes(b"RIFF")
+    monkeypatch.setattr("engine.narration.runtime.voices.reference_dir", lambda: folder)
+    return folder
+
+
+def _men(*ids):
+    return SeriesBible(series_key="s", characters=[BibleCharacter(id=i, name=i.title(), pronouns="he") for i in ids])
+
+
+def test_a_preset_voice_is_not_offered_to_a_cloning_engine(ref_dir):
+    """The catalog must not promise a voice the engine cannot clone (am_adam became Marcus)."""
+    plan = resolve_cast("s", _men("c1"), ["c1"], REF_CATALOG, {}, engine="qwen3-tts-1.7b")
+    assert [r.profile_id for r in plan.recommendations] == ["marcus"]
+    assert any("am_adam" in note for note in plan.notes)
+
+
+def test_an_assignment_the_engine_cannot_speak_is_reported_not_used(ref_dir):
+    plan = resolve_cast("s", _men("c1"), ["c1"], REF_CATALOG, {"c1": "adam"}, engine="qwen3-tts-1.7b")
+    assert plan.assignments == []
+    assert any("c1 is cast to 'adam'" in note for note in plan.notes)
+    assert [r.profile_id for r in plan.recommendations] == ["marcus"]
+
+
+def test_two_characters_on_one_voice_are_reported(ref_dir):
+    """Two people sounding identical is a defect the owner should see, not a silent default."""
+    plan = resolve_cast("s", _men("c1", "c2"), ["c1", "c2"], REF_CATALOG,
+                        {"c1": "marcus", "c2": "marcus"}, engine="qwen3-tts-1.7b")
+    assert any("c1, c2 all read with the voice 'marcus'" in note for note in plan.notes)
+
+
+def test_cast_for_script_omits_a_voice_the_engine_cannot_speak(tmp_path, monkeypatch, ref_dir):
+    from engine.narration.runtime.roles import TtsConfig
+
+    monkeypatch.setattr("engine.narration.casting.settings.app_data_dir", tmp_path)
+    monkeypatch.setattr("engine.narration.casting.load_tts_config",
+                        lambda: TtsConfig(model="qwen3-tts-1.7b", voice="aria_female_narrator"))
+    bible = SeriesBible(series_key="s", characters=[BibleCharacter(id="c1", name="Kai", pronouns="he")])
+    save_cast("s", {"c1": "adam"})
+    _, voices = cast_for_script("s", bible, _script(NARRATOR_ID, "c1"), REF_CATALOG)
+    assert "c1" not in voices  # it reads with the narrator until it is re-cast
+
+
+def test_cast_for_script_keeps_a_voice_with_a_clip(tmp_path, monkeypatch, ref_dir):
+    from engine.narration.runtime.roles import TtsConfig
+
+    monkeypatch.setattr("engine.narration.casting.settings.app_data_dir", tmp_path)
+    monkeypatch.setattr("engine.narration.casting.load_tts_config",
+                        lambda: TtsConfig(model="qwen3-tts-1.7b", voice="aria_female_narrator"))
+    bible = SeriesBible(series_key="s", characters=[BibleCharacter(id="c1", name="Kai", pronouns="he")])
+    save_cast("s", {"c1": "marcus"})
+    _, voices = cast_for_script("s", bible, _script(NARRATOR_ID, "c1"), REF_CATALOG)
+    assert voices == {"c1": "marcus_male"}

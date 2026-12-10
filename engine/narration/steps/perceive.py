@@ -96,17 +96,38 @@ def _facts(panel: PanelInput, d: PanelFactsDraft, namer: _Namer) -> PanelFacts:
     visible = list(dict.fromkeys(namer.map(n, cues) for n in d.characters_visible if n.strip()))
     region_ids = {r.region_id for r in panel.ocr}
     guesses = {g.region_id: g for g in d.speakers if g.region_id in region_ids and g.speaker.strip()}
-    speaker = {rid: namer.map(g.speaker, cues) for rid, g in guesses.items()}
+    # A speaker the project already holds (the owner's pick, or balloon geometry) is evidence,
+    # not a hypothesis: it wins over the vision model's guess when it names a known character.
+    held = {r.region_id: r for r in panel.ocr if r.speaker_id}
+    speaker: dict[str, str] = {}
+    unresolved_attribution = False
+    for rid in region_ids:
+        hold = held.get(rid)
+        if hold is not None:
+            known = namer.by_name.get(hold.speaker_id.casefold())
+            if known:
+                speaker[rid] = known
+                continue
+            unresolved_attribution = True  # the project names someone the bible does not know
+        if rid in guesses:
+            speaker[rid] = namer.map(guesses[rid].speaker, cues)
     credits = any(k in r.text.casefold() for r in panel.ocr for k in AD_KEYWORDS)
     # Stylised banner lettering defeats OCR; the vision model still says what it is, and a banner has no bubbles.
     credits = credits or (not d.bubble_text and bool(_PROMO_ACTION.search(d.action)))
     # The vision model reads the bubble itself; comic fonts garble OCR badly enough to mislead the whole story.
     read = {b.region_id: " ".join(b.text.split()) for b in d.bubble_text if b.region_id in region_ids and b.text.strip()}
+
+    def _confidence(rid: str) -> float | None:
+        hold = held.get(rid)
+        if hold is not None and rid in speaker:
+            return 1.0 if hold.speaker_method.upper() == "MANUAL" else 0.85
+        return guesses[rid].confidence if rid in guesses else None
+
     dialogue = [
         OcrDialogue(
             region_id=r.region_id, text=read.get(r.region_id, r.text),
             speaker_id=speaker.get(r.region_id),
-            speaker_confidence=guesses[r.region_id].confidence if r.region_id in guesses else None,
+            speaker_confidence=_confidence(r.region_id),
         )
         for r in panel.ocr
     ]
@@ -121,7 +142,7 @@ def _facts(panel: PanelInput, d: PanelFactsDraft, namer: _Namer) -> PanelFacts:
         panel_id=panel.panel_id, order=panel.order, is_story=not credits, shot=d.shot,
         characters_visible=visible, unknown_cues=cues, names_mentioned=names, action=action, emotion=d.emotion,
         dialogue=dialogue, sfx=list(dict.fromkeys([*d.sfx, *panel.sfx])), setting=d.setting, importance=d.importance,
-        confidence=d.confidence, needs_review=d.confidence < 0.5,
+        confidence=d.confidence, needs_review=d.confidence < 0.5 or unresolved_attribution,
     )
 
 

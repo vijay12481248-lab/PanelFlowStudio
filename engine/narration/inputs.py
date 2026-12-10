@@ -18,6 +18,10 @@ class OcrRegionInput:
     region_id: str
     text: str
     region_type: str
+    # An attribution the project already holds (the owner's, or balloon geometry). The vision
+    # model's guess is a hypothesis; this is evidence, so it wins when it names a known character.
+    speaker_id: str = ""
+    speaker_method: str = ""  # MANUAL, BALLOON_GEOMETRY, LLM_INFERRED, RULE_BASED
 
 
 @dataclass(frozen=True)
@@ -85,9 +89,14 @@ def load_chapter_inputs(db: Session, project_id: str) -> ChapterInputs:
         ocr, sfx = [], []
         for r in regions:
             text = (r.corrected_text or "").strip() or (r.raw_text or "").strip()
-            if text:
-                (sfx if r.region_type == "SFX" else ocr).append(
-                    text if r.region_type == "SFX" else OcrRegionInput(r.id, text, r.region_type))
+            if not text:
+                continue
+            if r.region_type == "SFX":
+                sfx.append(text)
+            else:
+                ocr.append(OcrRegionInput(r.id, text, r.region_type,
+                                          speaker_id=(r.speaker_character_id or "").strip(),
+                                          speaker_method=(r.speaker_assignment_method or "").strip()))
         if not ocr and not sfx:
             ocr, sfx = _panel_ocr_result(db, row.id)
         image = resolve_contained_path(panels_dir, row.crop_filename, must_be_file=True)

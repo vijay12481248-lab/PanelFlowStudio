@@ -113,3 +113,31 @@ def test_redacted_blurred_and_sfx_regions_are_filtered(tmp_path):
     panel = load_chapter_inputs(SessionLocal(), pid).panels[0]
     assert [r.text for r in panel.ocr] == ["Hi"] and panel.ocr[0].region_type == "SPEECH"
     assert panel.sfx == ["BOOM"]
+
+
+def test_a_speaker_the_project_already_holds_is_carried_into_the_inputs(tmp_path):
+    """The owner's pick and balloon geometry live on the region; narration must not ignore them."""
+    pid, ids = _project(tmp_path, [(1, "DETECTED")], [(0, 1, "You dare?!", "", "DETECTED")])
+    with SessionLocal() as db:
+        region = db.query(TextRegionRecord).filter(TextRegionRecord.panel_id == ids[0]).first()
+        region.speaker_character_id = "c1"
+        region.speaker_assignment_method = "MANUAL"
+        db.commit()
+    held = load_chapter_inputs(SessionLocal(), pid).panels[0].ocr[0]
+    assert (held.speaker_id, held.speaker_method) == ("c1", "MANUAL")
+
+
+def test_inputs_round_trip_keeps_the_held_speaker(tmp_path):
+    from engine.narration.inputs import dump_chapter_inputs, load_chapter_inputs_from_dir
+
+    pid, ids = _project(tmp_path, [(1, "DETECTED")], [(0, 1, "You dare?!", "", "DETECTED")])
+    with SessionLocal() as db:
+        region = db.query(TextRegionRecord).filter(TextRegionRecord.panel_id == ids[0]).first()
+        region.speaker_character_id = "c1"
+        region.speaker_assignment_method = "BALLOON_GEOMETRY"
+        db.commit()
+    inputs = load_chapter_inputs(SessionLocal(), pid)
+    dump_chapter_inputs(inputs, tmp_path / "dump")
+    again = load_chapter_inputs_from_dir(tmp_path / "dump")
+    assert again.panels[0].ocr[0].speaker_id == "c1"
+    assert again.panels[0].ocr[0].speaker_method == "BALLOON_GEOMETRY"

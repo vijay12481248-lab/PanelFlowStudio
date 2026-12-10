@@ -455,3 +455,19 @@ Smoke of the production function `voice_lines` with the real model: 2/2 takes wr
 **Tests:** `tests/unit/narration` → **425 passed** (was 410 passed / 2 failed).
 
 **Still flat, by design, until the later phases.** The sampler bias is a weak lever and the reference library is still three timbres. Real emotional differentiation needs Phase 3 (per-character, per-delivery reference families plus the speaker-embedding consistency check), Phase 5 (storytelling rubric so the lines stop being captions) and Phase 6 (the full `VoiceDirective` with text shaping and pause placement).
+
+### 2026-12-10 — Phase 3 done (identity, casting, speaker attribution)
+
+**Casting can no longer lie.** `engine/narration/runtime/voices.py` resolves a voice id strictly to a file: the stem must exist in the reference folder. No substring guessing. `_match_gender` now only offers profiles the configured engine can actually speak (`usable_profiles`), so a preset name like `am_adam` is no longer offered to a Qwen3-TTS run and then silently rendered as Marcus.
+
+- A character assigned a voice the engine cannot speak is reported (`cast_plan.notes`, a readiness warning) and reads with the narrator until re-cast — never with another character's timbre under a wrong label.
+- Two characters ending up on one voice is reported as a cast note ("c1, c2 all read with the voice 'marcus'").
+- Readiness surfaces both as warn-level voice issues, so they reach the Studio instead of a log line.
+
+**The adapter refuses to substitute.** `Qwen3Tts._reference()` raises `TtsError` naming the available clips when a voice has no clip, in both `synth` and `synth_batch`. The runner's default-reference fallback can no longer swallow an identity error.
+
+**The project's own speaker attributions now reach the narration.** `TextRegionRecord.speaker_character_id` / `speaker_assignment_method` (the owner's pick, or balloon geometry) are carried into `OcrRegionInput` and win over the vision model's guess in `perceive`: confidence 1.0 for `MANUAL`, 0.85 for geometry. An attribution naming a character the bible does not know is flagged `needs_review` and never invented into the bible. This closes RC-7 for the classes of attribution the project already stores; a geometry pass on projects that never ran the story path is still Phase 5 work.
+
+**Voice consistency is now measured.** `runner.py` gained an `embed` command (the model's own 2048-d speaker encoder), `VoiceEmbedder` wraps it, and the voice step writes `voice_anchors.json` + `voice_identity.json` and returns the drifted lines. **Calibration, measured on the real library:** different reference speakers score 0.915–0.931 cosine while one speaker across recordings scores 0.929–1.000 — the encoder ranks but does not separate by a wide absolute gap. So the check is **nearest anchor with a margin** (default 0.005), not a fixed threshold; with fewer than two anchors it reports `unknown` rather than passing on faith. Real run checked: `similarity 0.982, margin 0.049` against the Marcus anchor, `match`.
+
+**Tests:** `tests/unit/narration` → **446 passed**.

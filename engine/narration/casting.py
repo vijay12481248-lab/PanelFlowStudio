@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from engine.config.settings import settings
 from engine.narration.artifacts import NARRATOR_ID, SeriesBible
+from engine.narration.runtime import voices as voice_refs
 from engine.narration.runtime.roles import VoiceProfile, load_tts_config, load_voice_catalog
 
 NARRATOR_PROFILE_ID = "narrator"
@@ -43,6 +44,7 @@ class CastPlan(_Strict):
     uncast: list[str] = Field(default_factory=list)  # characters with no voice at all
     recommendations: list[CastAssignment] = Field(default_factory=list)  # proposals, not applied
     changes: list[CastAssignment] = Field(default_factory=list)  # a proposal that would replace an assignment
+    notes: list[str] = Field(default_factory=list)  # what the owner should know: unusable voices, shared voices
 
     def assignment_of(self, character_id: str) -> CastAssignment | None:
         return next((a for a in self.assignments if a.character_id == character_id), None)
@@ -86,7 +88,11 @@ def save_cast(series_key: str, assignments: dict[str, str]) -> None:
 
 
 def preferred_narrator(catalog: list[VoiceProfile]) -> str:
-    """The profile that reads the narration: the owner's configured voice, if it is approved."""
+    """The profile that reads the narration: the owner's configured voice, if it is approved.
+
+    When the configured voice is not in the usable catalog (a preset name on a cloning engine,
+    for example) the narrator profile is used instead, and the cast notes say so.
+    """
     configured = load_tts_config().voice
     for p in catalog:
         if p.voice == configured:
@@ -115,19 +121,44 @@ def _match_gender(character_id: str, bible: SeriesBible, catalog: list[VoiceProf
     return free[0] if free else None
 
 
+def usable_profiles(catalog: list[VoiceProfile], engine: str | None = None) -> list[VoiceProfile]:
+    """The profiles the configured engine can actually speak with.
+
+    A reference-cloning engine (Qwen3-TTS) can only read a voice it has a clip for. Offering
+    a preset name it cannot clone would make the catalog lie and, worse, let two characters
+    share one timbre under different labels.
+    """
+    if not voice_refs.uses_reference_voices(engine):
+        return list(catalog)
+    return [p for p in catalog if voice_refs.can_speak(p.voice, engine)]
+
+
+def _shared_voice_notes(plan: CastPlan) -> list[str]:
+    """Characters that ended up on the same voice: they will sound like one person."""
+    by_profile: dict[str, list[str]] = {}
+    for a in plan.assignments:
+        by_profile.setdefault(a.profile_id, []).append(a.character_id)
+    return [f"{', '.join(who)} all read with the voice '{pid}'"
+            for pid, who in by_profile.items() if len(who) > 1]
+
+
 def resolve_cast(
     series_key: str,
     bible: SeriesBible,
     character_ids: list[str],
     catalog: list[VoiceProfile] | None = None,
     assigned: dict[str, str] | None = None,
+    engine: str | None = None,
 ) -> CastPlan:
     """Work out the cast for a chapter.
 
     The owner's assignments win. A character without one gets a recommendation, which is
     returned as a proposal rather than applied, so nothing is decided behind the owner's back.
     """
-    catalog = catalog if catalog is not None else load_voice_catalog()
+    catalog_all = catalog if catalog is not None else load_voice_catalog()
+    engine = engine if engine is not None else load_tts_config().model
+    catalog = usable_profiles(catalog_all, engine)
+    unusable = [p for p in catalog_all if p not in catalog]
     assigned = assigned if assigned is not None else load_cast(series_key)
     by_id = {p.id: p for p in catalog}
     narrator = preferred_narrator(catalog)
@@ -136,6 +167,11 @@ def resolve_cast(
     uncast: list[str] = []
     taken: set[str] = set()
     changes: list[CastAssignment] = []
+    notes: list[str] = []
+
+    if unusable:
+        names = ", ".join(f"{p.id} ({p.voice})" for p in unusable)
+        notes.append(f"voices the {engine} engine cannot speak with, so they are not offered: {names}")
 
     for cid in dict.fromkeys(character_ids):
         if cid == NARRATOR_ID:
@@ -143,6 +179,9 @@ def resolve_cast(
             taken.add(narrator)
             continue
         keep = assigned.get(cid, "")
+        if keep and keep not in by_id and keep in {p.id for p in unusable}:
+            notes.append(f"{cid} is cast to '{keep}', which the {engine} engine cannot speak with; it reads "
+                         f"with the narrator's voice until it is re-cast")
         if keep and keep in by_id:  # the owner's own assignment is never replaced
             assignments.append(CastAssignment(character_id=cid, profile_id=keep, source="assigned"))
             taken.add(keep)
@@ -159,8 +198,10 @@ def resolve_cast(
         recommendations.append(CastAssignment(character_id=cid, profile_id=fit.id, source="recommended"))
         taken.add(fit.id)
 
-    return CastPlan(series_key=series_key, assignments=assignments, uncast=uncast,
-                    recommendations=recommendations, changes=changes)
+    plan = CastPlan(series_key=series_key, assignments=assignments, uncast=uncast,
+                    recommendations=recommendations, changes=changes, notes=notes)
+    plan.notes.extend(_shared_voice_notes(plan))
+    return plan
 
 
 def speakers_of(script) -> list[str]:
@@ -180,15 +221,15 @@ def cast_for_script(series_key: str, bible: SeriesBible, script,
     """
     catalog = catalog if catalog is not None else load_voice_catalog()
     plan = resolve_cast(series_key, bible, speakers_of(script), catalog)
+    speakable = {p.id for p in usable_profiles(catalog)}
     voices = {}
     for cid in speakers_of(script):
         if cid == NARRATOR_ID:
             continue
         profile = plan.profile_of(cid, catalog)
-        if profile is not None:
+        if profile is not None and profile.id in speakable:
             voices[cid] = profile.voice
     return plan, voices
-
 
 def apply_recommendations(plan: CastPlan, series_key: str, catalog: list[VoiceProfile] | None = None) -> dict[str, str]:
     """The owner accepts the proposals: they become the assignments, and are kept from now on."""

@@ -158,15 +158,25 @@ class Qwen3Tts:
         self.runner_script = runner_script or Path(os.environ.get("PANELFLOW_QWEN3_TTS_RUNNER", r"D:\Tools\Qwen3-TTS\runner.py"))
         self.timeout_s = timeout_s
 
+    def _reference(self, voice: str) -> Path | None:
+        """The clip this voice names, resolved strictly: a voice without a clip is an error.
+
+        Letting the runner fall back to its default reference would give a character the
+        narrator's (or another character's) voice without anyone noticing.
+        """
+        from engine.narration.runtime import voices as voice_refs
+
+        path = voice_refs.resolve(voice)
+        if path is None:
+            known = ", ".join(sorted(voice_refs.available())) or "none"
+            raise TtsError(f"voice '{voice}' has no reference clip for Qwen3-TTS; available: {known}")
+        return path
+
     def synth(self, text: str, voice: str, rate: float = 1.0, emotion: str = "neutral") -> np.ndarray:
         if not self.python_exe.exists() or not self.runner_script.exists():
             raise TtsError(f"Qwen3-TTS is not installed at {self.python_exe} / {self.runner_script}")
 
-        try:
-            from engine.audio.synthesis import resolve_voice_reference
-            ref_path = resolve_voice_reference(voice)
-        except Exception:  # the reference resolver is optional; the runner has its own default
-            ref_path = None
+        ref_path = self._reference(voice)
 
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
             tmp_wav = Path(tmp.name)
@@ -183,9 +193,8 @@ class Qwen3Tts:
                 "--top-p", str(sampler["top_p"]),
                 "--top-k", str(int(sampler["top_k"])),
                 "--repetition-penalty", str(sampler["repetition_penalty"]),
+                "--ref-audio", str(ref_path),
             ]
-            if ref_path and Path(ref_path).exists():
-                cmd.extend(["--ref-audio", str(ref_path)])
 
             res = subprocess.run(cmd, capture_output=True, text=True, timeout=self.timeout_s)
             if res.returncode != 0 or not tmp_wav.exists():
@@ -219,28 +228,20 @@ class Qwen3Tts:
         if not self.python_exe.exists() or not self.runner_script.exists():
             raise TtsError(f"Qwen3-TTS is not installed at {self.python_exe} / {self.runner_script}")
 
-        try:
-            from engine.audio.synthesis import resolve_voice_reference
-        except Exception:
-            def resolve_voice_reference(voice: str) -> str | None:  # noqa: ANN001 - optional helper
-                return None
-
         import soundfile as sf
 
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             tasks = []
             for index, (text, voice, rate, emotion) in enumerate(items):
-                ref = resolve_voice_reference(voice)
                 task = {
                     "id": str(index),
                     "text": text,
                     "target_path": str(work / f"{index}.wav"),
                     "language": "English",
+                    "ref_audio": str(self._reference(voice)),
                     **{k: sampler_for(emotion)[k] for k in ("temperature", "top_p", "top_k", "repetition_penalty")},
                 }
-                if ref and Path(ref).exists():
-                    task["ref_audio"] = str(ref)
                 tasks.append(task)
             inp, out = work / "in.json", work / "out.json"
             inp.write_text(json.dumps(tasks, ensure_ascii=False), encoding="utf-8")
@@ -281,6 +282,42 @@ def get_default_tts() -> Tts:
     except Exception:
         pass
     return KokoroTts()
+
+
+class VoiceEmbedder:
+    r"""Speaker embeddings from the installed Qwen3-TTS speaker encoder, via the same runner.
+
+    Used to check that a character keeps one voice across a chapter (nearest-anchor, see
+    `engine.narration.speaker_check`). One runner session embeds many clips.
+    """
+
+    def __init__(self, python_exe: Path | None = None, runner_script: Path | None = None,
+                 timeout_s: float = 300.0):
+        self.python_exe = python_exe or Path(os.environ.get("PANELFLOW_QWEN3_TTS_PYTHON", r"D:\Tools\Qwen3-TTS\.venv\Scripts\python.exe"))
+        self.runner_script = runner_script or Path(os.environ.get("PANELFLOW_QWEN3_TTS_RUNNER", r"D:\Tools\Qwen3-TTS\runner.py"))
+        self.timeout_s = timeout_s
+
+    def embed(self, clips: dict[str, Path]) -> dict[str, list[float]]:
+        """Voice id -> embedding. A clip that cannot be embedded is left out, never faked."""
+        if not clips:
+            return {}
+        if not self.python_exe.exists() or not self.runner_script.exists():
+            raise TtsError(f"Qwen3-TTS is not installed at {self.python_exe} / {self.runner_script}")
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            items = [{"id": key, "audio": str(path)} for key, path in clips.items() if Path(path).exists()]
+            if not items:
+                return {}
+            inp, out = work / "in.json", work / "out.json"
+            inp.write_text(json.dumps(items, ensure_ascii=False), encoding="utf-8")
+            res = subprocess.run([str(self.python_exe), str(self.runner_script), "embed",
+                                  "--input", str(inp), "--output", str(out)],
+                                 capture_output=True, text=True, timeout=self.timeout_s)
+            if res.returncode != 0 or not out.exists():
+                detail = (res.stderr or res.stdout or "").strip()[-400:]
+                raise TtsError(f"Qwen3-TTS speaker embedding failed: {detail or f'exit {res.returncode}'}")
+            return {item["id"]: item["embedding"] for item in json.loads(out.read_text(encoding="utf-8"))
+                    if item.get("success") and item.get("embedding")}
 
 
 class WhisperStt:

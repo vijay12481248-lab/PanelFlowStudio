@@ -109,6 +109,28 @@ def test_qwen3_tts_adapter_and_default_routing(monkeypatch):
 
 # ---- the control channel: pace, sampler and failure behaviour of the Qwen3-TTS adapter ----
 
+@pytest.fixture
+def voice_dir(tmp_path, monkeypatch):
+    """A reference folder with one clip, so a voice id names a file and nothing is guessed."""
+    folder = tmp_path / "refs"
+    folder.mkdir()
+    (folder / "narrator.wav").write_bytes(b"RIFF")
+    monkeypatch.setattr("engine.narration.runtime.voices.reference_dir", lambda: folder)
+    return folder
+
+
+def test_a_voice_without_a_clip_is_an_error(tmp_path, voice_dir):
+    """No substitution: a character must never get another character's timbre silently."""
+    import sys
+
+    from engine.narration.runtime.audio import Qwen3Tts, TtsError
+
+    runner = _fake_runner(tmp_path, "")
+    tts = Qwen3Tts(python_exe=Path(sys.executable), runner_script=runner)
+    with pytest.raises(TtsError, match="no reference clip"):
+        tts.synth("a line", "am_adam", 1.0)
+
+
 def _fake_runner(tmp_path, body: str):
     """A stand-in runner script: same CLI, no model. `body` may use `out` (the --output path)."""
     script = tmp_path / "runner.py"
@@ -131,7 +153,7 @@ def _fake_runner(tmp_path, body: str):
     return script
 
 
-def test_qwen_adapter_applies_directed_pace(tmp_path):
+def test_qwen_adapter_applies_directed_pace(tmp_path, voice_dir):
     """A 0.80 direction must make the take longer than a 1.20 direction: the pace is real now."""
     import sys
 
@@ -146,7 +168,7 @@ def test_qwen_adapter_applies_directed_pace(tmp_path):
     assert slow_s == pytest.approx(2.0 / 0.80, rel=0.06) and fast_s == pytest.approx(2.0 / 1.20, rel=0.06)
 
 
-def test_qwen_adapter_passes_the_emotion_sampler_to_the_runner(tmp_path):
+def test_qwen_adapter_passes_the_emotion_sampler_to_the_runner(tmp_path, voice_dir):
     import sys
 
     from engine.narration.runtime.audio import DELIVERY_SAMPLER, Qwen3Tts
@@ -185,7 +207,7 @@ def test_time_stretch_keeps_pitch_and_changes_length():
     assert time_stretch(tone, 1.01) is tone  # inside the dead band nothing is reprocessed
 
 
-def test_qwen_adapter_fails_loudly_instead_of_switching_engine(tmp_path):
+def test_qwen_adapter_fails_loudly_instead_of_switching_engine(tmp_path, voice_dir):
     import sys
 
     from engine.narration.runtime.audio import Qwen3Tts, TtsError
@@ -217,7 +239,7 @@ def test_model_variant_is_read_from_the_weights(tmp_path):
     assert qwen_model_variant(tmp_path / "missing") == "unknown"
 
 
-def test_batch_session_returns_none_for_a_line_the_runner_failed(tmp_path):
+def test_batch_session_returns_none_for_a_line_the_runner_failed(tmp_path, voice_dir):
     import sys
 
     from engine.narration.runtime.audio import Qwen3Tts
