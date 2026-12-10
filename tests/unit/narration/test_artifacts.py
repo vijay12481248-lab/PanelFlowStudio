@@ -61,7 +61,8 @@ def test_script_ir_rejects_duplicate_line_ids():
 def test_check_script_ids_reports_order_and_count():
     def probs(ids):
         return check_script_ids(ScriptIR(project_id="p", lines=[_line(i) for i in ids]), ["a", "b", "c"])
-    assert len(probs(["a", "c"])) == 1 and "count" in probs(["a", "c"])[0]
+    # a panel may carry no line (a decoration panel is held silently), but order and ids must hold
+    assert probs(["a", "c"]) == []
     assert len(probs(["b", "a", "c"])) == 1 and "order" in probs(["b", "a", "c"])[0]
     assert any("z" in p for p in probs(["a", "z", "c"]))
     assert probs(["a", "b", "c"]) == []

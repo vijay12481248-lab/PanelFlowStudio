@@ -46,3 +46,19 @@ def appearance_identity(text: str) -> list[str]:
 def appearance_hits(text: str) -> list[str]:
     """The appearance words in a line, if any: a hint for the reviewer, never a block."""
     return list(dict.fromkeys(m.group(0).lower() for m in _APPEARANCE_RE.finditer(text)))
+
+
+# A line that is only the frame, never the story. These are the exact shapes the audited chapter
+# produced for decoration panels: they are dropped (the panel is held on screen with no narration)
+# rather than rewritten, because there is nothing in them to tell.
+ORNAMENT_LINE = re.compile(
+    r"\b(decorative border|ornamental border|text overlay|title card|sound effect|special effect|"
+    r"glass effect|motifs? (?:float|drift|decorate)|white background|frames? the (?:space|scene|pause)|"
+    r"series advisory|content warning)\b",
+    re.I,
+)
+
+
+def is_ornament_line(text: str) -> bool:
+    """True when a line describes the panel or the medium and carries no story."""
+    return bool(ORNAMENT_LINE.search(text or ""))

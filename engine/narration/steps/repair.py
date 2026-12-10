@@ -12,7 +12,7 @@ from engine.narration.artifacts import (
     NARRATOR_ID, BeatSheet, CritiqueReport, LineCritique, LineCheck, PanelFacts, ScriptIR, SeriesBible,
 )
 from engine.narration.cache import ArtifactCache
-from engine.narration.lexicon import DEFAULT_BANNED
+from engine.narration.lexicon import DEFAULT_BANNED, is_ornament_line
 from engine.narration.runtime.client import ModelClient
 from engine.narration.runtime.prompts import load_prompt
 from engine.narration.runtime.scheduler import ModelScheduler
@@ -116,6 +116,15 @@ def with_successors(script: ScriptIR, ids: list[str]) -> list[str]:
             if ln.line_id in want or (i and script.lines[i - 1].line_id in want)]
 
 
+def drop_lines(script: ScriptIR, ids: list[str]) -> ScriptIR:
+    """Remove lines that say nothing about the story; their panels are held silently."""
+    keep = [ln for ln in script.lines if ln.line_id not in set(ids)]
+    if len(keep) == len(script.lines):
+        return script
+    return ScriptIR(project_id=script.project_id, revision=script.revision + 1, parent_revision=script.revision,
+                    changed_line_ids=list(ids), lines=keep)
+
+
 def revise(script: ScriptIR, new: dict[str, dict]) -> ScriptIR:
     lines = [ln.model_copy(update=new[ln.line_id]) if ln.line_id in new else ln for ln in script.lines]
     return ScriptIR(project_id=script.project_id, revision=script.revision + 1, parent_revision=script.revision,
@@ -211,6 +220,13 @@ async def repair_loop(
     else:
         broken = 0
 
+    # A decoration or sound-effect line is cut here, after repair had its chance to find a story in
+    # it. The timeline holds those panels silently, so the image still reads as a beat.
+    cut = [ln.line_id for ln in cur.lines if is_ornament_line(ln.text)]
+    if cut:
+        cur = drop_lines(cur, cut)
+        revisions.append(cur)
+        rep = rep.model_copy(update={"lines": [lc for lc in rep.lines if lc.line_id not in set(cut)]})
     final = cur.model_copy(update={"lines": [
         ln if ln.status != "draft" else ln.model_copy(update={"status": "passed"}) for ln in cur.lines]})
     revisions[-1] = final

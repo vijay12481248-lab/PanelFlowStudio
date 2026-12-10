@@ -176,3 +176,19 @@ def test_blank_action_fallback_is_needs_review_not_canned_text(tmp_path):
     assert res.gate == "review" and res.reasons == ["1 lines still break rules and need a person"]
     with pytest.raises(ValueError, match="no action"):
         fallback_text(rest[0]["p2"], {})
+
+
+def test_a_decoration_line_is_cut_and_its_panel_stays_silent(tmp_path):
+    """A border or a sound effect has no story to tell: drop the line, hold the panel."""
+    from engine.narration.lexicon import is_ornament_line
+    from engine.narration.steps.repair import drop_lines
+
+    assert is_ornament_line("A decorative border frames the space between the scenes")
+    assert is_ornament_line("Ghostly star and flower motifs float across a white background")
+    assert not is_ornament_line("Camilla realises the border guard already knows her name")
+
+    script, *rest = _setup(n=3)
+    script.lines[1].text = "A decorative border frames the space as the story pauses"
+    res, _ = _go(tmp_path, script, *rest, _bad_if("never"), [_fix()] * 4)
+    assert [ln.line_id for ln in res.script.lines] == ["L001", "L003"]
+    assert "L002" not in [lc.line_id for lc in res.report.lines]

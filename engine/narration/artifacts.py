@@ -242,14 +242,22 @@ class StopPoint(_Strict):
 
 
 def check_script_ids(script: ScriptIR, story_panel_ids: list[str]) -> list[str]:
+    """Lines must be a subsequence of the story panels, in reading order.
+
+    A panel may have no line: a decorative border or a sound-effect panel is held on screen
+    while the narration carries on (the timeline holds it, UNVOICED_HOLD). What is not allowed
+    is a line for a panel that does not exist, or lines out of order.
+    """
     got = [ln.panel_id for ln in script.lines]
     problems = []
-    if len(got) != len(story_panel_ids):
-        problems.append(f"count mismatch: {len(got)} lines for {len(story_panel_ids)} story panels")
-    unknown = [p for p in got if p not in set(story_panel_ids)]
+    known = set(story_panel_ids)
+    unknown = [p for p in got if p not in known]
     if unknown:
         problems.append(f"unknown panel ids: {', '.join(unknown)}")
-    elif len(got) == len(story_panel_ids) and got != story_panel_ids:
+        return problems
+    pos = {p: i for i, p in enumerate(story_panel_ids)}
+    order = [pos[p] for p in got]
+    if order != sorted(order) or len(set(order)) != len(order):
         problems.append("order mismatch: lines are not in reading order")
     return problems
 

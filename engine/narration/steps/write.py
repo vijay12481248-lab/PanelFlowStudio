@@ -62,6 +62,8 @@ def _problems(draft: SceneLinesDraft, n: int, beat_ids: set[str]) -> list[str]:
     except ValueError:
         return ["every line needs non-empty text"]
     out = check_script_ids(script, [f"P{k}" for k in range(1, n + 1)])
+    if len(draft.lines) != n:  # the writer owes one line per panel; only repair may cut a panel
+        out.insert(0, f"count mismatch: {len(draft.lines)} lines for {n} panels")
     for d in draft.lines:
         for f in d.facts_used:
             if not FACT_REF.match(f) or (f.startswith("beat:") and f[5:] not in beat_ids):
