@@ -6,10 +6,10 @@ from __future__ import annotations
 
 from typing import Any
 
-START_MODES = ("text", "first", "first_last", "last", "reference", "from_video")
-SEG_SECONDS = 5.17
+START_MODES = ("text", "first", "first_last", "last", "from_video")
+SEG_SECONDS = 5.06  # one Wan 2.2 clip (81 frames at 16 fps)
 MAX_LENGTH_SECONDS = 600
-_SLOTS = {"text": (), "first": ("first",), "from_video": ("first",), "first_last": ("first", "last"), "last": ("last",), "reference": ("ref1", "ref2")}
+_SLOTS = {"text": (), "first": ("first",), "from_video": ("first",), "first_last": ("first", "last"), "last": ("last",)}
 _CHAINED = ("text", "first", "from_video")  # modes whose later segments continue from the previous clip's tail frame
 
 
@@ -32,10 +32,10 @@ def build_plan(mode: str, length_seconds: float, title: str = "Untitled Video") 
     scenes = []
     for i in range(n):
         last_left = length_seconds - (n - 1) * SEG_SECONDS
-        duration = round(min(SEG_SECONDS, max(1.0, last_left)), 2) if i == n - 1 else SEG_SECONDS  # 5.2 would snap up to 141 frames, 5.17 is the 124-frame clip
+        duration = round(min(SEG_SECONDS, max(1.0, last_left)), 2) if i == n - 1 else SEG_SECONDS
         scenes.append({
             "shot_index": i + 1, "title": f"Shot {i + 1}", "shot_type": "Medium Tracking", "duration": duration,
-            "start_mode": mode, "workflow": {"reference": "reference", "first_last": "flf2v"}.get(mode, "sliding_window"),
+            "start_mode": mode, "workflow": {"first_last": "flf2v"}.get(mode, "sliding_window"),
             "prompt": "", "first_frame": "", "last_frame": "", "ref_images": [], "first_prompt": "", "last_prompt": "",
             "state": "empty", "approved": False, "inherits_tail": i >= 1 and mode in _CHAINED,
         })
@@ -53,9 +53,8 @@ def effective_mode(scene: dict[str, Any], index: int) -> str:
 def missing_inputs(scene: dict[str, Any], index: int) -> list[str]:
     """Slots (and `prompt`) the card still needs before it can render. Never silently changes the mode."""
     mode = effective_mode(scene, index)
-    refs = scene.get("ref_images") or []
-    have = {"first": scene.get("first_frame"), "last": scene.get("last_frame"), "ref1": refs[0] if refs else ""}
-    need = {"text": [], "first": ["first"], "first_last": ["first", "last"], "last": ["last"], "reference": ["ref1"]}[mode]
+    have = {"first": scene.get("first_frame"), "last": scene.get("last_frame")}
+    need = {"text": [], "first": ["first"], "first_last": ["first", "last"], "last": ["last"]}[mode]
     out = [s for s in need if not have[s]]
     if "first" in out and scene.get("inherits_tail"):
         out.remove("first")  # the tail frame is supplied at render time

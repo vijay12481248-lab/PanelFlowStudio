@@ -355,7 +355,7 @@ export const QualityInspectorScreen: React.FC = () => {
                 onClick={handleRepair}
                 disabled={isRepairing}
               >
-                {isRepairing ? "Repairing via SDXL..." : "Auto-Repair (SDXL)"}
+                {isRepairing ? "Repairing with Z-Image..." : "Auto-repair (Z-Image)"}
               </Button>
             )}
             {defectsList.length > 0 && mode === "video" && !videoRepairResult && (

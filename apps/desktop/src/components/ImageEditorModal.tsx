@@ -130,10 +130,6 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
   const [inpaintStatusText, setInpaintStatusText] = useState<string>("");
   const [inpaintError, setInpaintError] = useState<string | null>(null);
 
-  // Pose & camera transfer: the picture the poses and the camera angle are taken from (a data URL read from disk)
-  const [poseImageData, setPoseImageData] = useState<string | null>(null);
-  const [poseFileName, setPoseFileName] = useState<string>("");
-  const [transferNote, setTransferNote] = useState<string>("");
 
   // Micro-feedback state
   const [copiedSha, setCopiedSha] = useState<boolean>(false);
@@ -512,43 +508,12 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
     }
   };
 
-  const handlePoseFile = (file?: File) => {
-    if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      setInpaintError("Choose an image file for the pose picture.");
-      return;
-    }
-    if (file.size > 20 * 1024 * 1024) {
-      setInpaintError("The pose picture is larger than 20 MB.");
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      setPoseImageData(String(reader.result));
-      setPoseFileName(file.name);
-      setInpaintError(null);
-    };
-    reader.readAsDataURL(file);
-  };
-
   const handleEditSubmit = () => {
     if (!prompt.trim()) {
       setInpaintError("Please enter an instruction describing what the picture should become.");
       return;
     }
-    return runEdit({ prompt: prompt.trim() }, "Editing with MiniMax H3 Image...", "Edit complete! New asset created.");
-  };
-
-  const handleTransferSubmit = () => {
-    if (!poseImageData) {
-      setInpaintError("Choose the picture whose poses and camera angle should be used.");
-      return;
-    }
-    return runEdit(
-      { pose_image_data: poseImageData, prompt: transferNote.trim() },
-      "Transferring the poses and camera angle with MiniMax H3 Image...",
-      "Pose and camera transferred! New asset created.",
-    );
+    return runEdit({ prompt: prompt.trim() }, "Editing with Z-Image...", "Edit complete! New asset created.");
   };
 
   const runEdit = async (request: Partial<ComfyEditRequest>, runningText: string, doneToast: string) => {
@@ -1024,14 +989,6 @@ export const ImageEditorModal: React.FC<ImageEditorModalProps> = ({
                 seed={seed}
                 onSeed={setSeed}
                 onEdit={handleEditSubmit}
-                pose={{
-                  imageData: poseImageData,
-                  fileName: poseFileName,
-                  note: transferNote,
-                  onNote: setTransferNote,
-                  onFile: handlePoseFile,
-                  onSubmit: handleTransferSubmit,
-                }}
                 inpaint={{
                   tool,
                   onTool: setTool,

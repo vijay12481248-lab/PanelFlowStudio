@@ -11,6 +11,7 @@ Empirically stress-tests:
 from __future__ import annotations
 
 import copy
+import functools
 import hashlib
 import json
 import os
@@ -43,12 +44,7 @@ ENTRY_WAN = next(
 )
 GRAPH_WAN = json.loads((COMFY_DIR / "workflows" / ENTRY_WAN["filename"]).read_text(encoding="utf-8"))
 
-ENTRY_H3 = next(
-    e
-    for e in json.loads((COMFY_DIR / "workflow_registry.json").read_text(encoding="utf-8"))
-    if e["id"] == animate.FAST_H3_ID
-)
-GRAPH_H3 = json.loads((COMFY_DIR / "workflows" / ENTRY_H3["filename"]).read_text(encoding="utf-8"))
+beats21 = functools.partial(animate.animate_beats, workflow_id=animate.WAN21_I2V_ID)  # these tests drive the Wan 2.1 graph
 
 
 def make_test_story(
@@ -576,17 +572,9 @@ def test_wan_motion_prompt_strict_proscription_of_minimax_xml():
     story = make_test_story(n_scenes=3, per_scene=3)
     for p in story.panels:
         prompt_wan = animate.wan_motion_prompt(story, p)
-        prompt_dispatched = animate.motion_prompt(story, p, workflow_id=animate.WAN21_I2V_ID)
 
-        assert prompt_wan == prompt_dispatched
         for tok in forbidden_tokens:
             assert tok not in prompt_wan, f"Forbidden MiniMax token '{tok}' leaked into Wan2.1 prompt!"
-
-    # Verify FAST_H3_ID still produces MiniMax XML tags
-    prompt_h3 = animate.motion_prompt(story, story.panels[0], workflow_id=animate.FAST_H3_ID)
-    assert "<Picture 1>" in prompt_h3
-    assert "integrated_multimodal_description:" in prompt_h3
-    assert "overall_soundscape:" in prompt_h3
 
 
 # ==============================================================================
@@ -610,7 +598,7 @@ def test_wan21_custom_resolutions_patching(fake_rig, custom_width: int, custom_h
     """Adversarial Test: Custom resolution parameter overrides wired to WanImageToVideo node 10."""
     story, ws, client, engines, released, _ = fake_rig
 
-    out = animate.animate_beats(
+    out = beats21(
         story,
         ws,
         ["p01"],
@@ -639,7 +627,7 @@ def test_wan21_negative_prompt_overrides(fake_rig, neg_input: str | None, expect
     """Adversarial Test: Negative prompt override handling (default vs custom vs empty)."""
     story, ws, client, engines, released, _ = fake_rig
 
-    out = animate.animate_beats(
+    out = beats21(
         story,
         ws,
         ["p01"],
@@ -656,7 +644,7 @@ def test_wan21_seed_determinism_and_entropy(fake_rig):
     """Adversarial Test: Seed generation determinism across runs and divergence across beats."""
     story, ws, client, engines, released, _ = fake_rig
 
-    out1 = animate.animate_beats(story, ws, ["p01", "p02"], client=client)
+    out1 = beats21(story, ws, ["p01", "p02"], client=client)
     log1 = json.loads((ws / "clips" / "animate.json").read_text())
 
     seed_p01 = log1["p01"]["seed"]
@@ -820,7 +808,7 @@ def test_animate_beats_zero_panels_lifecycle(fake_rig):
         panels=[],
     )
 
-    out = animate.animate_beats(empty_story, ws, client=client)
+    out = beats21(empty_story, ws, client=client)
     assert out["animated"] == []
     assert out["reused"] == []
     assert out["failed"] == []
@@ -834,7 +822,7 @@ def test_animate_beats_unknown_beat_rejected_before_gpu(fake_rig):
     story, ws, client, engines, released, _ = fake_rig
 
     with pytest.raises(ValueError, match="unknown beats: \\['non_existent_beat'\\]"):
-        animate.animate_beats(story, ws, ["non_existent_beat"], client=client)
+        beats21(story, ws, ["non_existent_beat"], client=client)
 
     assert released == []
     assert len(engines) == 0
@@ -847,7 +835,7 @@ def test_animate_beats_missing_panel_image_rejected_before_gpu(fake_rig):
     (ws / "panels" / "p01.png").unlink()
 
     with pytest.raises(ValueError, match="no picture yet for: \\['p01'\\]"):
-        animate.animate_beats(story, ws, ["p01"], client=client)
+        beats21(story, ws, ["p01"], client=client)
 
     assert released == []
     assert len(engines) == 0
@@ -858,7 +846,7 @@ def test_animate_beats_multi_beat_failure_isolation(fake_rig):
     story, ws, client, engines, released, fail_set = fake_rig
     fail_set.add("uploaded_p02.png")
 
-    out = animate.animate_beats(story, ws, ["p01", "p02", "p03"], client=client)
+    out = beats21(story, ws, ["p01", "p02", "p03"], client=client)
 
     # p01 and p03 must succeed
     assert out["animated"] == ["p01", "p03"]
@@ -884,7 +872,7 @@ def test_animate_beats_cancellation_during_pipeline(fake_rig):
 
     # Cancel immediately
     with pytest.raises(RuntimeError, match="cancelled"):
-        animate.animate_beats(story, ws, ["p01", "p02"], client=client, is_cancelled=lambda: True)
+        beats21(story, ws, ["p01", "p02"], client=client, is_cancelled=lambda: True)
 
     assert not (ws / "clips" / "p01.mp4").exists()
 
@@ -897,7 +885,7 @@ def test_animate_beats_cancellation_during_pipeline(fake_rig):
         return call_count > 1
 
     with pytest.raises(RuntimeError, match="cancelled"):
-        animate.animate_beats(story, ws, ["p01", "p02"], client=client, is_cancelled=cancel_after_first)
+        beats21(story, ws, ["p01", "p02"], client=client, is_cancelled=cancel_after_first)
 
     # First beat was completed before second beat cancelled
     assert (ws / "clips" / "p01.mp4").is_file()
@@ -908,10 +896,10 @@ def test_animate_beats_free_llm_memory_flag(fake_rig):
     """Adversarial Test: free_llm_memory=False bypasses release_ollama call."""
     story, ws, client, engines, released, _ = fake_rig
 
-    animate.animate_beats(story, ws, ["p01"], client=client, free_llm_memory=False)
+    beats21(story, ws, ["p01"], client=client, free_llm_memory=False)
     assert released == []
 
-    animate.animate_beats(story, ws, ["p02"], client=client, free_llm_memory=True)
+    beats21(story, ws, ["p02"], client=client, free_llm_memory=True)
     assert released == [1]
 
 
@@ -920,12 +908,12 @@ def test_animate_beats_mtime_caching_and_staleness(fake_rig):
     story, ws, client, engines, released, _ = fake_rig
 
     # 1. Initial generation
-    out1 = animate.animate_beats(story, ws, ["p01"], client=client)
+    out1 = beats21(story, ws, ["p01"], client=client)
     assert out1["animated"] == ["p01"]
     assert out1["reused"] == []
 
     # 2. Re-run without touching panel -> reused
-    out2 = animate.animate_beats(story, ws, ["p01"], client=client)
+    out2 = beats21(story, ws, ["p01"], client=client)
     assert out2["animated"] == []
     assert out2["reused"] == ["p01"]
 
@@ -934,7 +922,7 @@ def test_animate_beats_mtime_caching_and_staleness(fake_rig):
     newer_time = time.time() + 100
     os.utime(panel_file, (newer_time, newer_time))
 
-    out3 = animate.animate_beats(story, ws, ["p01"], client=client)
+    out3 = beats21(story, ws, ["p01"], client=client)
     assert out3["animated"] == ["p01"]
     assert out3["reused"] == []
 
@@ -944,12 +932,12 @@ def test_animate_beats_appends_to_existing_animate_json(fake_rig):
     story, ws, client, engines, released, _ = fake_rig
 
     # Batch 1: p01
-    animate.animate_beats(story, ws, ["p01"], client=client)
+    beats21(story, ws, ["p01"], client=client)
     log1 = json.loads((ws / "clips" / "animate.json").read_text())
     assert set(log1.keys()) == {"p01"}
 
     # Batch 2: p02
-    animate.animate_beats(story, ws, ["p02"], client=client)
+    beats21(story, ws, ["p02"], client=client)
     log2 = json.loads((ws / "clips" / "animate.json").read_text())
     assert set(log2.keys()) == {"p01", "p02"}
     assert log2["p01"] == log1["p01"]

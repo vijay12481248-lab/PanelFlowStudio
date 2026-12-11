@@ -102,7 +102,7 @@ def test_pose_only_request_writes_two_pose_pictures(bank):
         assert (inputs / body[key]).is_file()
     from PIL import Image
     assert Image.open(inputs / body["ref_first"]).size == (640, 360)   # the source frame is fitted to the card canvas
-    assert "first_frame" not in body                      # nothing is drawn without stylize
+    assert "first_frame" not in body                      # nothing is drawn
 
 
 def test_motion_frames_refuses_bad_requests(bank):
@@ -114,46 +114,14 @@ def test_motion_frames_refuses_bad_requests(bank):
     assert post(motion_id="nope").status_code == 404
     assert post(motion_id="mot_fake").status_code == 400
     assert post(motion_id="mot_norights").status_code == 400
-    assert post(motion_id="mot_real", character_picture="missing.png").status_code == 400
-    assert post(motion_id="mot_real", character_picture="../hero.png").status_code == 400
     assert post(motion_id="mot_real", start_pct=0.8, end_pct=0.2).status_code == 400
 
 
-def test_stylize_failure_is_reported_never_replaced_by_the_raw_skeleton(bank, monkeypatch):
-    add, inputs = bank
+def test_drawing_a_character_into_the_pose_is_refused(bank):
+    add, _ = bank
     add("mot_real")
-    (inputs / "hero.png").write_bytes(b"png")
-
-    def boom(*a, **k):
-        raise RuntimeError("ComfyUI is not running")
-
-    monkeypatch.setattr(motion_frames, "stylize_pose", boom)
-    res = TestClient(app).post("/api/chronoflow/storyboard/motion_frames", json={"motion_id": "mot_real", "character_picture": "hero.png"})
-    assert res.status_code == 502 and "ComfyUI is not running" in res.json()["detail"]
-
-
-def test_stylize_returns_both_pictures_through_the_engine(bank, monkeypatch):
-    add, inputs = bank
-    add("mot_real")
-    (inputs / "hero.png").write_bytes(b"png")
-    calls = []
-    monkeypatch.setattr(motion_frames, "stylize_pose", lambda ch, pose, hint="", **kw: (calls.append(pose[:4]) or (b"PNGDATA", "caption")))
-    res = TestClient(app).post("/api/chronoflow/storyboard/motion_frames", json={"motion_id": "mot_real", "character_picture": "hero.png"})
-    assert res.status_code == 200, res.text
-    body = res.json()
-    assert len(calls) == 2 and all(c[1:4] == b"PNG" for c in calls)  # two real PNG frames went in as the pose picture (not skeletons)
-    assert (inputs / body["first_frame"]).read_bytes() == b"PNGDATA" and (inputs / body["last_frame"]).is_file()
-
-
-def test_stylize_needs_the_source_video_but_preview_does_not(bank):
-    add, inputs = bank
-    add("mot_nosrc", source=False)
-    (inputs / "hero.png").write_bytes(b"png")
-    c = TestClient(app)
-    base = {"motion_id": "mot_nosrc", "character_picture": "hero.png"}
-    assert c.post("/api/chronoflow/storyboard/motion_frames", json={**base, "stylize": False}).status_code == 200
-    res = c.post("/api/chronoflow/storyboard/motion_frames", json={**base, "stylize": True})
-    assert res.status_code == 400 and "source video" in res.json()["detail"]
+    res = TestClient(app).post("/api/chronoflow/storyboard/motion_frames", json={"motion_id": "mot_real", "stylize": True})
+    assert res.status_code == 400 and "not available" in res.json()["detail"]
 
 
 def test_source_frame_canvas_fits_without_stretching(tmp_path: Path):

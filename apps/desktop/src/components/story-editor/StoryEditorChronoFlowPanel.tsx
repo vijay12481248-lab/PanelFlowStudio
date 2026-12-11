@@ -1,88 +1,7 @@
 import React, { useState } from "react";
-import { Film, Sparkles, Image as ImageIcon, Play, Check, X, ExternalLink, RefreshCw, Layers, Lock } from "lucide-react";
+import { Film, Sparkles, Image as ImageIcon, Play, Check, X, ExternalLink, RefreshCw, Layers } from "lucide-react";
 import type { Project, VideoScene } from "@panelflow/shared-types";
 import { api } from "@panelflow/api-client";
-
-interface VaultCharacter {
-  id: string;
-  name: string;
-  role: string;
-  image: string;
-  description: string;
-}
-
-/** Character Lock picker: bind Character Vault reference sheets to image generation so faces follow the locked identity. */
-const CharacterLockPicker: React.FC<{
-  selected: string[];
-  onToggle: (id: string) => void;
-  max?: number;
-}> = ({ selected, onToggle, max = 4 }) => {
-  const [chars, setChars] = useState<VaultCharacter[]>([]);
-  React.useEffect(() => {
-    let cancelled = false;
-    fetch("http://127.0.0.1:8765/api/chronoflow/characters")
-      .then((r) => r.json())
-      .then((d) => {
-        if (!cancelled) setChars(d.characters || []);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  if (!chars.length) {
-    return (
-      <div>
-        <label className="flex items-center gap-1.5 text-xs font-semibold text-fg-dim mb-1.5">
-          <Lock className="w-3.5 h-3.5" />
-          Character Lock
-        </label>
-        <p className="text-[11px] text-fg-faint">Character Vault is empty — add reference sheets in the ChronoFlow Studio vault first.</p>
-      </div>
-    );
-  }
-
-  return (
-    <div>
-      <div className="flex items-center justify-between mb-1.5">
-        <label className="flex items-center gap-1.5 text-xs font-semibold text-fg-dim">
-          <Lock className="w-3.5 h-3.5" />
-          Character Lock
-        </label>
-        <span className="text-[10px] px-1.5 py-0.5 rounded bg-accent/20 text-info border border-accent/30 font-semibold">
-          {selected.length ? `${selected.length} locked` : "off"}
-        </span>
-      </div>
-      <div className="flex flex-wrap gap-2">
-        {chars.map((c) => {
-          const on = selected.includes(c.id);
-          return (
-            <button
-              key={c.id}
-              type="button"
-              title={`${c.name} — ${c.role}`}
-              onClick={() => onToggle(c.id)}
-              className={`relative w-12 h-12 rounded-lg overflow-hidden border-2 transition-all ${
-                on ? "border-accent scale-105" : "border-edge hover:border-edge"
-              }`}
-            >
-              <img src={`http://127.0.0.1:8765/inputs/${c.image}`} alt={c.name} className="w-full h-full object-cover" />
-              {on && (
-                <span className="absolute bottom-0 right-0 w-4 h-4 bg-accent rounded-tl flex items-center justify-center">
-                  <Check className="w-2.5 h-2.5 text-white" />
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-      <p className="text-[10px] text-fg-faint mt-1">
-        Generated faces follow the selected approved sheets (max {max}). Never generate a character's face unlocked.
-      </p>
-    </div>
-  );
-};
 
 interface StoryEditorChronoFlowPanelProps {
   project: Project;
@@ -115,7 +34,6 @@ export const StoryEditorChronoFlowPanel: React.FC<StoryEditorChronoFlowPanelProp
   const [generatedImageUrl, setGeneratedImageUrl] = useState<string | null>(null);
   const [refine, setRefine] = useState(false);
   const [refineNote, setRefineNote] = useState<string | null>(null);
-  const [lockedIds, setLockedIds] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   // Active frame image from scene layers
@@ -142,7 +60,7 @@ export const StoryEditorChronoFlowPanel: React.FC<StoryEditorChronoFlowPanelProp
         setGeneratedVideoUrl(`http://127.0.0.1:8765/chronoflow/outputs/preview_${Date.now()}.mp4`);
       }
     } catch (err: any) {
-      setError(err.message || "Failed to generate video chunk. Ensure ComfyUI/MiniMax is ready.");
+      setError(err.message || "Failed to generate video chunk. Ensure ComfyUI is ready.");
     } finally {
       setGenerating(false);
     }
@@ -153,7 +71,7 @@ export const StoryEditorChronoFlowPanel: React.FC<StoryEditorChronoFlowPanelProp
     setError(null);
     setRefineNote(null);
     try {
-      // Generate replacement image through the single PanelFlow art workflow (Qwen Image 2.1)
+      // Generate replacement image through the single PanelFlow art workflow (Z-Image)
       const res = await fetch("http://127.0.0.1:8765/api/chronoflow/generate_image", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -161,7 +79,6 @@ export const StoryEditorChronoFlowPanel: React.FC<StoryEditorChronoFlowPanelProp
           prompt,
           width: 1344,
           height: 768,
-          character_ids: lockedIds,
           ...(refine ? { refine: true } : {}),
         }),
       });
@@ -206,7 +123,7 @@ export const StoryEditorChronoFlowPanel: React.FC<StoryEditorChronoFlowPanelProp
                   Scene #{scene?.id?.slice(-4) || "1"}
                 </span>
               </div>
-              <p className="text-[11px] text-fg-dim">MiniMax Fast H3 Video Chaining & Qwen Image 2.1 Art</p>
+              <p className="text-[11px] text-fg-dim">Wan 2.2 video and Z-Image art</p>
             </div>
           </div>
 
@@ -239,7 +156,7 @@ export const StoryEditorChronoFlowPanel: React.FC<StoryEditorChronoFlowPanelProp
             }`}
           >
             <Film className="w-3.5 h-3.5" />
-            <span>MiniMax Video Generation</span>
+            <span>Wan 2.2 video</span>
           </button>
           <button
             onClick={() => setActiveTab("image")}
@@ -311,7 +228,7 @@ export const StoryEditorChronoFlowPanel: React.FC<StoryEditorChronoFlowPanelProp
                 <div>
                   <label className="font-medium text-fg-dim block mb-1">Duration & Engine:</label>
                   <div className="p-2 bg-ink border border-edge rounded-lg text-xs text-info font-mono">
-                    5.2s / MiniMax Fast H3 Turbo
+                    5 s / Wan 2.2
                   </div>
                 </div>
               </div>
@@ -338,7 +255,7 @@ export const StoryEditorChronoFlowPanel: React.FC<StoryEditorChronoFlowPanelProp
                 className="w-full bg-accent hover:bg-accent disabled:opacity-50 text-white text-xs font-semibold py-2.5 px-4 rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-accent/30 transition-all"
               >
                 {generating ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
-                <span>{generating ? "Synthesizing Video Chunk with MiniMax H3..." : "Generate 5.2s AI Video"}</span>
+                <span>{generating ? "Rendering the clip with Wan 2.2..." : "Generate 5 s AI video"}</span>
               </button>
             </div>
           )}
@@ -346,7 +263,7 @@ export const StoryEditorChronoFlowPanel: React.FC<StoryEditorChronoFlowPanelProp
           {activeTab === "image" && (
             <div className="space-y-4 pt-1">
               <p className="text-xs text-fg-dim">
-                Generate high-resolution replacement panel art using Qwen Image 2.1 Turbo, preserving the narrative tone and character consistency.
+                Generate high-resolution replacement panel art using Z-Image Turbo, from the prompt.
               </p>
 
               {generatedImageUrl && (
@@ -374,22 +291,13 @@ export const StoryEditorChronoFlowPanel: React.FC<StoryEditorChronoFlowPanelProp
               </label>
               {refineNote && <p className="text-xs text-warn" role="status">{refineNote}</p>}
 
-              <CharacterLockPicker
-                selected={lockedIds}
-                onToggle={(id) =>
-                  setLockedIds((prev) =>
-                    prev.includes(id) ? prev.filter((x) => x !== id) : prev.length >= 4 ? prev : [...prev, id]
-                  )
-                }
-              />
-
               <button
                 onClick={handleGenerateImage}
                 disabled={generating}
                 className="w-full bg-accent hover:bg-accent disabled:opacity-50 text-white text-xs font-semibold py-2.5 px-4 rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-accent/30 transition-all"
               >
                 {generating ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-                <span>{generating ? "Generating with Qwen Image 2.1..." : "Generate Panel Image"}</span>
+                <span>{generating ? "Generating with Z-Image..." : "Generate Panel Image"}</span>
               </button>
             </div>
           )}

@@ -450,7 +450,7 @@ async def test_acquire_gpu_slot_rejects_when_concurrency_saturated():
 def test_single_art_workflow_invariant_strict():
     """Strict verification of Single Art Workflow invariant:
 
-    Exactly ONE text_to_image workflow (qwen_image_21).
+    Exactly ONE text_to_image workflow (zimage_turbo).
     All other workflows must be auxiliary (inpaint, matting, sdxl_conditioning).
     """
     registry_path = Path("engine/comfyui/workflow_registry.json")
@@ -469,12 +469,12 @@ def test_single_art_workflow_invariant_strict():
         f"Single Art Workflow violation: expected only ['zimage_turbo'], got {text_to_image_workflows}"
     )
 
-    # Inpaint workflow must be qwen_image_21_inpaint with purpose 'inpaint'
+    # Inpaint workflow must be zimage_inpaint with purpose 'inpaint'
     inpaint_workflows = [
         w for w in entries
-        if isinstance(w, dict) and w.get("id") == "qwen_image_21_inpaint"
+        if isinstance(w, dict) and w.get("id") == "zimage_inpaint"
     ]
-    assert len(inpaint_workflows) == 1, "qwen_image_21_inpaint must be registered"
+    assert len(inpaint_workflows) == 1, "zimage_inpaint must be registered"
     assert inpaint_workflows[0].get("purpose") == "inpaint", (
-        f"qwen_image_21_inpaint must have purpose 'inpaint', got {inpaint_workflows[0].get('purpose')}"
+        f"zimage_inpaint must have purpose 'inpaint', got {inpaint_workflows[0].get('purpose')}"
     )

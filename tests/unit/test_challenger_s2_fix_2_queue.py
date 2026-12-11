@@ -297,7 +297,7 @@ def test_single_art_workflow_invariant_preservation():
 
     inpaint_workflows = [w for w in registry if w.get("purpose") == "inpaint"]
     inpaint_ids = [w["id"] for w in inpaint_workflows]
-    assert "qwen_image_21_inpaint" in inpaint_ids
+    assert "zimage_inpaint" in inpaint_ids
 
 
 def test_run_episode_cancel_in_preview_mode(tmp_path, monkeypatch):

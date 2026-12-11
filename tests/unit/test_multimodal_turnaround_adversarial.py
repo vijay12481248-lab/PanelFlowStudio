@@ -611,32 +611,6 @@ def test_single_art_workflow_invariant_strict():
     assert t2i_entries[0]["id"] == "zimage_turbo"
 
 
-def test_qwen_image_21_schema_and_checksum_integrity():
-    """Verify qwen_image_21.api.json SHA-256 matches registry, defines null slot, and has LoadImage."""
-    registry = ComfyWorkflowRegistry()
-    meta = registry.metadata('qwen_image_21')
-    wf, actual_sha = registry.load('qwen_image_21')
-
-    # Checksum matches
-    assert actual_sha == meta["sha256"]
-
-    # Required nodes include LoadImage
-    assert "LoadImage" in meta["required_nodes"]
-
-    # Patch slot reference_image targeting node 4 images.image_1
-    assert "reference_image" in meta["patch_slots"]
-    slot = meta["patch_slots"]["reference_image"]
-    assert slot["node_id"] == "4"
-    assert slot["input"] == "images.image_1"
-    assert slot["class_type"] == "TextEncodeQwenImage21"
-
-    # Node 4 in raw JSON defines images.image_1: null
-    assert "4" in wf
-    assert wf["4"]["class_type"] == "TextEncodeQwenImage21"
-    assert "images.image_1" in wf["4"]["inputs"]
-    assert wf["4"]["inputs"]["images.image_1"] is None
-
-
 # ==============================================================================
 # Group 7: Adversarial Edge Cases & Stress Scenarios
 # ==============================================================================
@@ -727,4 +701,3 @@ def test_patch_workflow_unsupported_slot_rejection():
             prefix="pf",
             reference_image="mira.png",
         )
-

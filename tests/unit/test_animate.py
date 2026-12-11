@@ -1,4 +1,5 @@
-"""The fast H3 animate stage: registry entry, patching, motion prompt, beat choice and the stage itself (fake ComfyUI, no GPU)."""
+"""The animate stage: registry entry, patching, motion prompt, beat choice and the stage itself (fake ComfyUI, no GPU)."""
+import functools
 import hashlib
 import json
 import os
@@ -14,12 +15,12 @@ from engine.original.models import Bible, Character, Location, OriginalStory, Pa
 from engine.original.shotspec import CharPose, ShotSpec
 
 COMFY = Path(comfy_art.__file__).parent
-ENTRY = next(e for e in json.loads((COMFY / "workflow_registry.json").read_text(encoding="utf-8")) if e["id"] == animate.FAST_H3_ID)
-GRAPH = json.loads((COMFY / "workflows" / ENTRY["filename"]).read_text(encoding="utf-8"))
-
 ENTRY_WAN = next(e for e in json.loads((COMFY / "workflow_registry.json").read_text(encoding="utf-8")) if e["id"] == animate.WAN21_I2V_ID)
 GRAPH_WAN = json.loads((COMFY / "workflows" / ENTRY_WAN["filename"]).read_text(encoding="utf-8"))
 
+
+
+beats21 = functools.partial(animate.animate_beats, workflow_id=animate.WAN21_I2V_ID)  # these tests drive the Wan 2.1 graph
 
 
 def story(n_scenes=3, per_scene=2):
@@ -41,24 +42,6 @@ def story(n_scenes=3, per_scene=2):
     return OriginalStory(bible=bible, scenes=scenes, panels=panels)
 
 
-def test_registry_entry_is_the_approved_graph_with_no_negative_prompt_and_the_models_it_needs():
-    assert hashlib.sha256((COMFY / "workflows" / ENTRY["filename"]).read_bytes()).hexdigest() == ENTRY["sha256"]
-    assert ENTRY["purpose"] == "image_to_video" and "negative_prompt" not in ENTRY["patch_slots"]
-    assert {n["class_type"] for n in GRAPH.values()} == set(ENTRY["required_nodes"])
-    assert GRAPH["105:6"]["inputs"]["unet_name"] in ENTRY["model_files"] and GRAPH["105:13"]["inputs"]["clip_name"] in ENTRY["model_files"]
-    ComfyWorkflowRegistry._validate_patch_slots(animate.FAST_H3_ID, GRAPH, ENTRY)  # every slot points at a real node and input
-
-
-def test_patching_sets_prompt_seed_picture_prefix_and_duration_and_never_touches_the_approved_graph():
-    before = json.dumps(GRAPH, sort_keys=True)
-    out = comfy_art._patch_workflow(GRAPH, ENTRY["patch_slots"], "a prompt", None, 0, 0, 42, "video/x", reference_image="pic.png", duration=3.6)
-    assert out["105:104"]["inputs"]["prompt"] == "a prompt" and out["105:15"]["inputs"]["noise_seed"] == 42
-    assert out["136"]["inputs"]["image"] == "pic.png" and out["105:111"]["inputs"]["value"] == 3.6 and out["92"]["inputs"]["filename_prefix"] == "video/x"
-    assert json.dumps(GRAPH, sort_keys=True) == before
-    keep = comfy_art._patch_workflow(GRAPH, ENTRY["patch_slots"], "p", None, 0, 0, 1, "v", reference_image="pic.png")  # duration not given: the graph's own value stays
-    assert keep["105:111"]["inputs"]["value"] == GRAPH["105:111"]["inputs"]["value"]
-
-
 def test_the_negative_prompt_slot_is_still_required_to_be_honoured_where_a_graph_declares_one():
     slots = {"prompt": {"node_id": "4", "input": "text", "class_type": "T"}, "negative_prompt": {"node_id": "5", "input": "text", "class_type": "T"},
              "seed": {"node_id": "6", "input": "seed", "class_type": "S"}, "filename_prefix": {"node_id": "7", "input": "p", "class_type": "V"}}
@@ -68,16 +51,14 @@ def test_the_negative_prompt_slot_is_still_required_to_be_honoured_where_a_graph
     assert out["4"]["inputs"]["text"] == "pos" and out["5"]["inputs"]["text"] == "neg"
 
 
-def test_motion_prompt_comes_from_the_shot_spec_and_the_narration_and_asks_for_everything_else_to_stay():
-    s = story()
-    text = animate.motion_prompt(s, s.panels[0])
-    assert "Biscuit (chubby orange tabby, white paws, green eyes) crouching" in text and "Biscuit does thing number 1." in text
-    assert "a dark living room" in text and "everything else stays exactly as drawn" in text
-    assert "Static Shot" in text and "push-in" not in text  # the default camera is static (a push-in in every shot zoomed 38% on average)
-    moved = s.panels[1].model_copy(update={"camera": "a slow, steady push-in"})
-    assert "The camera does a slow, steady push-in." in animate.motion_prompt(s, moved) and "Static Shot" not in animate.motion_prompt(s, moved)  # opt-in per panel
-    plain = s.panels[0].model_copy(update={"director": {}, "action": "a cat sits"})
-    assert "a cat sits" in animate.motion_prompt(s, plain)  # an undirected panel still gets a prompt
+def test_the_default_is_wan22_which_gets_the_picture_the_prompt_and_the_asked_length(rig):
+    s, ws, client, engines, released = rig
+    out = animate.animate_beats(s, ws, ["p01_1"], client=client)
+    assert out["workflow"] == animate.WAN22_14B_I2V_FAST_ID and out["animated"] == ["p01_1"]
+    g = engines[0].graphs[0]
+    assert g["5"]["inputs"]["image"] == "up_p01_1.png" and "Biscuit does thing number 1." in g["6"]["inputs"]["text"]
+    assert g["8"]["inputs"]["length"] == 57  # 3.6 s on the 4k+1 grid at 16 fps
+    assert g["15"]["inputs"]["filename_prefix"] == "video/panelflow_p01_1"
 
 
 def test_pick_beats_takes_the_most_active_beat_of_each_scene_and_respects_the_cap():
@@ -106,7 +87,7 @@ class FakeEngine:
 
     def run(self, wf, **kw):
         self.graphs.append(wf)
-        img = wf.get("6", {}).get("inputs", {}).get("image") or wf.get("136", {}).get("inputs", {}).get("image")
+        img = wf.get("6", {}).get("inputs", {}).get("image") or wf.get("5", {}).get("inputs", {}).get("image")
         if img in self.fail_on:
             raise RuntimeError("ComfyUI did not produce a video")
         assert kw["collect"] is not None  # the video collector, not the image one
@@ -134,14 +115,10 @@ def rig(tmp_path, monkeypatch):
             return {"ready": True, "missing_nodes": [], "missing_models": []}
 
         def load(self, wid):
-            if wid == animate.WAN21_I2V_ID:
-                return GRAPH_WAN, "wan_sha"
-            return GRAPH, "sha"
+            return ComfyWorkflowRegistry().load(wid)[0], "wan_sha" if wid == animate.WAN21_I2V_ID else "sha"
 
         def metadata(self, wid):
-            if wid == animate.WAN21_I2V_ID:
-                return ENTRY_WAN
-            return ENTRY
+            return ComfyWorkflowRegistry().metadata(wid)
 
     def make_engine(c, r):
         e = FakeEngine(c, r, fail_on=tuple(FAIL))
@@ -156,30 +133,30 @@ def rig(tmp_path, monkeypatch):
 
 def test_the_stage_writes_a_clip_per_beat_logs_how_it_was_made_and_frees_the_llm_first(rig):
     s, ws, client, engines, released = rig
-    out = animate.animate_beats(s, ws, ["p01_1", "p03_1"], client=client, workflow_id=animate.FAST_H3_ID)
+    out = beats21(s, ws, ["p01_1", "p03_1"], client=client)
     assert out["animated"] == ["p01_1", "p03_1"] and out["failed"] == [] and released == [1]
     assert (ws / "clips" / "p01_1.mp4").read_bytes() == b"MP4"
     g = engines[0].graphs[0]
-    assert g["136"]["inputs"]["image"] == "up_p01_1.png" and g["105:111"]["inputs"]["value"] == animate.DEFAULT_SECONDS
-    assert "Biscuit does thing number 1." in g["105:104"]["inputs"]["prompt"] and g["92"]["inputs"]["filename_prefix"] == "video/panelflow_p01_1"
+    assert g["6"]["inputs"]["image"] == "up_p01_1.png"
+    assert "Biscuit does thing number 1." in g["8"]["inputs"]["text"] and g["14"]["inputs"]["filename_prefix"] == "video/panelflow_p01_1"
     log = json.loads((ws / "clips" / "animate.json").read_text())
-    assert log["p01_1"]["workflow"] == animate.FAST_H3_ID and log["p01_1"]["workflow_sha256"] == "sha" and log["p01_1"]["seed"] != log["p03_1"]["seed"]
+    assert log["p01_1"]["workflow"] == animate.WAN21_I2V_ID and log["p01_1"]["workflow_sha256"] == "wan_sha" and log["p01_1"]["seed"] != log["p03_1"]["seed"]
 
 
 def test_a_fresh_clip_is_reused_and_a_clip_older_than_its_picture_is_made_again(rig):
     s, ws, client, engines, released = rig
-    animate.animate_beats(s, ws, ["p01_1"], client=client, workflow_id=animate.FAST_H3_ID)
-    again = animate.animate_beats(s, ws, ["p01_1"], client=client, workflow_id=animate.FAST_H3_ID)
+    beats21(s, ws, ["p01_1"], client=client)
+    again = beats21(s, ws, ["p01_1"], client=client)
     assert again["reused"] == ["p01_1"] and again["animated"] == []
     old = time.time() - 100
     os.utime(ws / "clips" / "p01_1.mp4", (old, old))  # the picture was redrawn after the clip was made
-    assert animate.animate_beats(s, ws, ["p01_1"], client=client, workflow_id=animate.FAST_H3_ID)["animated"] == ["p01_1"]
+    assert beats21(s, ws, ["p01_1"], client=client)["animated"] == ["p01_1"]
 
 
 def test_one_failed_beat_does_not_stop_the_others(rig):
     s, ws, client, engines, released = rig
     FAIL.add("up_p01_1.png")
-    out = animate.animate_beats(s, ws, ["p01_1", "p02_1"], client=client, workflow_id=animate.FAST_H3_ID)
+    out = beats21(s, ws, ["p01_1", "p02_1"], client=client)
     assert out["animated"] == ["p02_1"] and out["failed"][0]["beat"] == "p01_1" and "did not produce a video" in out["failed"][0]["error"]
     assert not (ws / "clips" / "p01_1.mp4").exists()  # that beat simply stays a still
 
@@ -187,17 +164,17 @@ def test_one_failed_beat_does_not_stop_the_others(rig):
 def test_unknown_beats_and_missing_pictures_are_refused_before_any_gpu_time(rig):
     s, ws, client, engines, released = rig
     with pytest.raises(ValueError, match="unknown beats"):
-        animate.animate_beats(s, ws, ["nope"], client=client)
+        beats21(s, ws, ["nope"], client=client)
     (ws / "panels" / "p02_1.png").unlink()
     with pytest.raises(ValueError, match="no picture yet"):
-        animate.animate_beats(s, ws, ["p02_1"], client=client)
+        beats21(s, ws, ["p02_1"], client=client)
     assert released == [] and engines == []
 
 
 def test_cancel_stops_between_beats(rig):
     s, ws, client, engines, released = rig
     with pytest.raises(RuntimeError, match="cancelled"):
-        animate.animate_beats(s, ws, ["p01_1"], client=client, is_cancelled=lambda: True)
+        beats21(s, ws, ["p01_1"], client=client, is_cancelled=lambda: True)
 
 
 def test_the_episode_animate_stage_reports_clip_failures_and_never_stops_the_episode(monkeypatch):
@@ -226,7 +203,7 @@ def test_the_episode_animate_stage_reports_clip_failures_and_never_stops_the_epi
 def test_wan21_animate_beats_generates_clips(rig):
     """Verifies animate_beats with Wan2.1 workflow generates clips and records metadata."""
     s, ws, client, engines, released = rig
-    out = animate.animate_beats(s, ws, ["p01_1", "p03_1"], client=client)  # default is WAN21_I2V_ID
+    out = beats21(s, ws, ["p01_1", "p03_1"], client=client)  
     assert out["workflow"] == animate.WAN21_I2V_ID
     assert out["animated"] == ["p01_1", "p03_1"]
     assert out["failed"] == []
@@ -288,10 +265,6 @@ def test_wan21_motion_prompt_natural_prose():
     assert "a cat sits on a rug" in plain_text
     assert "<Picture 1>" not in plain_text
 
-    # motion_prompt dispatch matches wan_motion_prompt
-    dispatched = animate.motion_prompt(s, s.panels[0], workflow_id=animate.WAN21_I2V_ID)
-    assert dispatched == text
-
 
 def test_wan21_patch_slots_and_negative_prompt():
     """Verifies _patch_workflow injects negative_prompt, width, height, and reference_image."""
@@ -323,19 +296,19 @@ def test_wan21_patch_slots_and_negative_prompt():
 def test_wan21_animate_beats_mtime_caching(rig):
     """Verifies existing newer clips are not regenerated."""
     s, ws, client, engines, released = rig
-    first = animate.animate_beats(s, ws, ["p01_1"], client=client)
+    first = beats21(s, ws, ["p01_1"], client=client)
     assert first["animated"] == ["p01_1"]
     assert first["reused"] == []
 
     # Second run without touching picture: clip is reused
-    again = animate.animate_beats(s, ws, ["p01_1"], client=client)
+    again = beats21(s, ws, ["p01_1"], client=client)
     assert again["reused"] == ["p01_1"]
     assert again["animated"] == []
 
     # Picture touched after clip: clip is regenerated
     old = time.time() - 100
     os.utime(ws / "clips" / "p01_1.mp4", (old, old))
-    regenerated = animate.animate_beats(s, ws, ["p01_1"], client=client)
+    regenerated = beats21(s, ws, ["p01_1"], client=client)
     assert regenerated["animated"] == ["p01_1"]
     assert regenerated["reused"] == []
 
@@ -344,7 +317,7 @@ def test_wan21_error_resilience(rig):
     """Verifies individual beat failures log to failed list and don't stop other beats."""
     s, ws, client, engines, released = rig
     FAIL.add("up_p01_1.png")
-    out = animate.animate_beats(s, ws, ["p01_1", "p02_1"], client=client)
+    out = beats21(s, ws, ["p01_1", "p02_1"], client=client)
     assert out["workflow"] == animate.WAN21_I2V_ID
     assert out["animated"] == ["p02_1"]
     assert len(out["failed"]) == 1
@@ -358,7 +331,7 @@ def test_wan21_custom_parameters(rig):
     """Verifies custom dimensions and negative prompt override."""
     s, ws, client, engines, released = rig
     custom_neg = "ugly, oversaturated, deformed"
-    out = animate.animate_beats(
+    out = beats21(
         s,
         ws,
         ["p01_1"],

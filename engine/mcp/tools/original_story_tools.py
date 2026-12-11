@@ -102,7 +102,7 @@ async def panelflow_original_generate_art(
 @registry.tool(
     name="panelflow_original_animate",
     description=(
-        "Animate key beats of a story with the fast MiniMax H3 image-to-video workflow (about a minute per ~5 s clip). Run after generate_art and before render_video; "
+        "Animate key beats of a story with Wan 2.2 image-to-video (silent clips, about 5 s each). Run after generate_art and before render_video; "
         "the video step shows each clip in place of its still. Without 'beats' the most active beat of each scene is chosen (about one in five)."
     ),
     input_schema={
@@ -181,14 +181,13 @@ async def panelflow_original_film_frames(slug: str, ids: str | None = None, rero
 
 @registry.tool(
     name="panelflow_original_film_clips",
-    description="Film step 2: make one MiniMax H3 clip per shot from its frame. A speaking shot gets its character's own voice anchored into H3, so the mouth is generated to the words (lip sync); "
-                "silent shots get H3's own sound effects. Nothing is looped. Minutes per clip; background job. 'seeds' = e.g. p004:7 to retry a shot.",
-    input_schema={"type": "object", "properties": {"slug": {"type": "string"}, "ids": {"type": "string"}, "seeds": {"type": "string"}, "quiet": {"type": "string", "description": "comma list of shots whose sound is anchored to silence (use when H3 invented speech in a silent shot and a new seed did not fix it)"},
-                                                  "native_voice": {"type": "boolean", "description": "true = H3 speaks each line itself in a voice described from the character (no TTS, no anchored audio)"}}, "required": ["slug"]},
+    description="Film step 2: make one silent Wan 2.2 clip per shot from its frame; each spoken line is voiced separately and mixed over the clip by the master (no lip sync). "
+                "A line longer than about 5 s must be split into more shots. Minutes per clip; background job. 'seeds' = e.g. p004:7 to retry a shot.",
+    input_schema={"type": "object", "properties": {"slug": {"type": "string"}, "ids": {"type": "string"}, "seeds": {"type": "string"}}, "required": ["slug"]},
     domain="original",
 )
-async def panelflow_original_film_clips(slug: str, ids: str | None = None, seeds: str | None = None, quiet: str | None = None, native_voice: bool = False) -> dict[str, Any]:
-    return await bridge.post(f"/api/original/story/{slug}/film/clips{_query(ids=ids, seeds=seeds, quiet=quiet, native_voice=str(native_voice).lower())}")
+async def panelflow_original_film_clips(slug: str, ids: str | None = None, seeds: str | None = None) -> dict[str, Any]:
+    return await bridge.post(f"/api/original/story/{slug}/film/clips{_query(ids=ids, seeds=seeds)}")
 
 
 @registry.tool(

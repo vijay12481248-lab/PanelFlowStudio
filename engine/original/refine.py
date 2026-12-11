@@ -321,7 +321,7 @@ def refiner_pass(
     timeout: float = 300.0,
     is_cancelled: Callable[[], bool] = lambda: False,
 ) -> bytes:
-    """Stage 2: Partial-denoise refiner pass executing qwen_image_21_inpaint with full mask and custom sigmas."""
+    """Stage 2: Partial-denoise refiner pass executing zimage_inpaint with a full mask at denoise=`sigma`."""
     from engine.comfyui.art import _patch_workflow
 
     base_bytes = base_image if isinstance(base_image, bytes) else Path(base_image).read_bytes()
@@ -330,7 +330,6 @@ def refiner_pass(
     if w % 16 or h % 16:
         raise ValueError(f"Image sides must be multiples of 16, got {w}x{h}")
 
-    sigmas_str = calculate_refiner_sigmas(start_sigma=sigma, steps=steps)
     full_mask = Image.new("L", (w, h), 255)
     mask_buf = io.BytesIO()
     full_mask.save(mask_buf, format="PNG")
@@ -340,7 +339,7 @@ def refiner_pass(
     mask_name = runner._upload_bytes(mask_bytes)
 
     if getattr(runner, "qwen_inpaint_wf", None) is None:
-        raise RuntimeError("qwen_image_21_inpaint workflow is not available on runner")
+        raise RuntimeError("zimage_inpaint workflow is not available on runner")
 
     wf, meta = runner.qwen_inpaint_wf
     patched = _patch_workflow(
@@ -355,8 +354,8 @@ def refiner_pass(
         reference_image=ref_name,
         mask_image=mask_name,
     )
-    if "7" in patched and patched["7"].get("class_type") == "ManualSigmas":
-        patched["7"]["inputs"]["sigmas"] = sigmas_str
+    sampler = patched[meta["patch_slots"]["denoise"]["node_id"]]["inputs"]
+    sampler["denoise"], sampler["steps"] = min(0.40, max(0.05, float(sigma))), steps
 
     res_run = runner.art.run(patched, timeout=timeout, is_cancelled=is_cancelled)
     raw_out = res_run[0] if isinstance(res_run, (tuple, list)) else res_run

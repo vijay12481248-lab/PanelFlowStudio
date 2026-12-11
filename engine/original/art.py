@@ -54,7 +54,7 @@ from engine.original.rigging import (
 
 W, H = 1344, 768  # SDXL-friendly 16:9, the video frame shape
 THRESHOLD = 0.6
-QWEN_INPAINT_ID = "qwen_image_21_inpaint"  # masked redraw on the art model's own weights (see ComfyRunner.inpaint_qwen)
+QWEN_INPAINT_ID = "zimage_inpaint"  # masked redraw on the art model's own weights ("qwen" in these names is historic)
 SHOT_TAGS = {"wide": "wide shot, scenery, from a distance", "full": "full body shot, head to toe, visible feet",
              "full_body": "full body shot, head to toe, visible feet", "medium": "cowboy shot",
              "close": "close-up, portrait", "extreme_close": "extreme close-up, detail focus",
@@ -149,61 +149,31 @@ def seed_for(story: OriginalStory, key: str, attempt: int = 0) -> int:
 
 
 class ComfyRunner:
-    """Text to image through the central ArtEngine (zimage_turbo); the SDXL tools (ControlNet, inpaint, matting, IP-Adapter) run on the same poll loop. Returns PNG bytes."""
+    """Text to image and masked redraw through the central ArtEngine (Z-Image). Returns PNG bytes.
 
-    def __init__(self, client: ComfyUIClient | None = None, workflow_id: str = "anime_sdxl", ipa_id: str = "anime_sdxl_ipa",
-                 ipa2_id: str = "anime_sdxl_ipa2", engine: str | None = None, inpaint_id: str = "anime_sdxl_inpaint",
-                 controlnet_id: str = "anime_sdxl_controlnet"):
+    `engine == "qwen"` is a historic label for "prompt-following model, natural-language prompts"; it is kept so existing
+    panel hashes stay valid.
+    """
+
+    def __init__(self, client: ComfyUIClient | None = None, engine: str | None = None, inpaint_id: str = QWEN_INPAINT_ID):
         self.client = client or ComfyUIClient()
         reg = ComfyWorkflowRegistry(self.client)
         self.art = ArtEngine(self.client, reg)  # the one text-to-image engine; every submit/poll/download below goes through it
-        engine = engine or os.environ.get("PANELFLOW_IMAGE_ENGINE", "qwen")  # qwen (default) | sdxl (the legacy base the ControlNet/IP-Adapter tools were built on)
-        if engine in ("auto", "qwen", "qwen21", ART_WORKFLOW_ID):
-            try:
-                self.art.require_ready()
-            except Exception as exc:
-                raise RuntimeError(f"The art model ({ART_WORKFLOW_ID}) is not ready: {exc}") from exc
-            self.engine, self.style = "qwen", "natural"  # a prompt-following model: it reads sentences, so objects and actions in the narration survive
-            self.workflow = self.meta = None
-        elif engine == "sdxl":
-            pre = reg.preflight(workflow_id)
-            if not pre["ready"]:
-                raise RuntimeError(f"ComfyUI workflow not ready: missing nodes {pre['missing_nodes']}, models {pre['missing_models']}")
-            self.engine, self.style = "sdxl", "tags"
-            self.workflow, self.meta = reg.load(workflow_id)[0], reg.metadata(workflow_id)
-        else:
-            raise ValueError(f"Unknown image engine {engine!r}: the art workflow is {ART_WORKFLOW_ID!r} (FLUX and the other text-to-image workflows were removed)")
-        self.ipa = None  # optional: without its nodes/models panels fall back to prompt-only consistency
+        engine = engine or os.environ.get("PANELFLOW_IMAGE_ENGINE", "zimage")
+        if engine not in ("auto", "zimage", "qwen", "qwen21", ART_WORKFLOW_ID):
+            raise ValueError(f"Unknown image engine {engine!r}: the art workflow is {ART_WORKFLOW_ID!r} (SDXL, FLUX and Qwen were removed)")
         try:
-            if reg.preflight(ipa_id)["ready"]:
-                self.ipa = (reg.load(ipa_id)[0], reg.metadata(ipa_id))
-        except Exception:
-            self.ipa = None
-        self.ipa2 = None  # two-character panels: left/right masked references; falls back to the single-reference workflow
-        try:
-            if reg.preflight(ipa2_id)["ready"]:
-                self.ipa2 = (reg.load(ipa2_id)[0], reg.metadata(ipa2_id))
-        except Exception:
-            self.ipa2 = None
+            self.art.require_ready()
+        except Exception as exc:
+            raise RuntimeError(f"The art model ({ART_WORKFLOW_ID}) is not ready: {exc}") from exc
+        self.engine, self.style = "qwen", "natural"  # reads sentences, so objects and actions in the narration survive
         self.inpaint_wf = None
         try:
             if reg.preflight(inpaint_id)["ready"]:
                 self.inpaint_wf = (reg.load(inpaint_id)[0], reg.metadata(inpaint_id))
         except Exception:
             self.inpaint_wf = None
-        self.qwen_inpaint_wf = None  # same weights as the art workflow, so a repaired area matches the picture's style (the SDXL inpaint does not)
-        try:
-            if reg.preflight(QWEN_INPAINT_ID)["ready"]:
-                self.qwen_inpaint_wf = (reg.load(QWEN_INPAINT_ID)[0], reg.metadata(QWEN_INPAINT_ID))
-        except Exception:
-            self.qwen_inpaint_wf = None
-        self.sdxl_controlnet = None
-        try:
-            if reg.preflight(controlnet_id)["ready"]:
-                self.sdxl_controlnet = (reg.load(controlnet_id)[0], reg.metadata(controlnet_id))
-        except Exception:
-            self.sdxl_controlnet = None
-        self.controlnet_ready = self.sdxl_controlnet is not None
+        self.qwen_inpaint_wf = self.inpaint_wf
         matting_id = "anime_alpha_matting"
         self.matting_wf = None
         try:
@@ -261,7 +231,7 @@ class ComfyRunner:
                 denoise: float = 0.75, timeout: float = 300.0,
                 is_cancelled: Callable[[], bool] = lambda: False, **kw) -> bytes:
         if self.inpaint_wf is None:
-            raise RuntimeError("ComfyUI inpainting workflow anime_sdxl_inpaint is not available")
+            raise RuntimeError(f"ComfyUI inpainting workflow {QWEN_INPAINT_ID} is not available")
         if isinstance(base_image, Path):
             ref_name = self._upload(base_image)
         elif isinstance(base_image, bytes):
@@ -294,9 +264,9 @@ class ComfyRunner:
     def inpaint_qwen(self, base_image: Path | bytes, mask_image: Path | bytes, prompt: str, neg: str, seed: int, timeout: float = 300.0,
                      is_cancelled: Callable[[], bool] = lambda: False) -> bytes:
         """Redraw the white area of `mask_image` with the art model itself. `prompt` must describe the WHOLE picture with the corrected area as it
-        should look: this is a masked redraw, not an instruction edit (measured on the real engine: "make the collar red" given with the picture as
-        a reference is ignored). Outside the mask the result is the picture after a VAE round trip (mean difference ~0.9 on a 0-255 scale), so
-        splice the original back with `review.splice_repaired_image`. Not used by `generate_art` yet; `inpaint` (SDXL) is unchanged."""
+        should look: this is a masked redraw, not an instruction edit (the model does not follow instructions).
+        Outside the mask the result is the picture after a VAE round trip (mean difference ~0.9 on a 0-255 scale), so
+        splice the original back with `review.splice_repaired_image`."""
         if self.qwen_inpaint_wf is None:
             raise RuntimeError(f"ComfyUI inpainting workflow {QWEN_INPAINT_ID} is not available")
         base = base_image if isinstance(base_image, bytes) else Path(base_image).read_bytes()
@@ -309,7 +279,7 @@ class ComfyRunner:
         if size[0] % 16 or size[1] % 16:
             raise ValueError(f"the art model needs a picture whose sides are multiples of 16, got {size[0]}x{size[1]}")
         wf = _patch_workflow(self.qwen_inpaint_wf[0], self.qwen_inpaint_wf[1]["patch_slots"], prompt=prompt, negative_prompt=neg, width=size[0],
-                             height=size[1], seed=seed, prefix="panelflow_qwen_inpaint", reference_image=self._upload_bytes(base),
+                             height=size[1], seed=seed, prefix="panelflow_masked_redraw", reference_image=self._upload_bytes(base),
                              mask_image=self._upload_bytes(mask))
         out = self.art.run(wf, timeout=timeout, is_cancelled=is_cancelled)[0]
         with Image.open(io.BytesIO(out)) as res:
@@ -322,41 +292,8 @@ class ComfyRunner:
                  reference_b: Path | None = None, reference_weight: float | None = None,
                  pose_image: Path | str | bytes | None = None, depth_image: Path | str | bytes | None = None,
                  pose_weight: float | None = None, depth_weight: float | None = None) -> bytes:
-        has_controlnet = (pose_image is not None or depth_image is not None)
-        if has_controlnet and getattr(self, "sdxl_controlnet", None) is not None:
-            pose_name = self._resolve_upload(pose_image)
-            depth_name = self._resolve_upload(depth_image)
-            p_weight = pose_weight if pose_weight is not None else 0.75
-            d_weight = depth_weight if depth_weight is not None else 0.6
-            if depth_name is None and pose_name is not None:
-                depth_name = pose_name
-                d_weight = 0.0
-            elif pose_name is None and depth_name is not None:
-                pose_name = depth_name
-                p_weight = 0.0
-            wf = _patch_workflow(
-                self.sdxl_controlnet[0],
-                self.sdxl_controlnet[1]["patch_slots"],
-                pos, neg, width, height, seed, prefix,
-                pose_image=pose_name,
-                depth_image=depth_name,
-                pose_weight=p_weight,
-                depth_weight=d_weight,
-            )
-        elif self.engine == "qwen":
-            kwargs: dict[str, Any] = {"timeout": timeout, "is_cancelled": is_cancelled}
-            if reference is not None:
-                kwargs["reference_image"] = str(reference)
-            return self.art.generate(pos, neg, width, height, seed, prefix, **kwargs).png
-        elif reference is not None and reference_b is not None and self.ipa2 is not None and (width, height) == (W, H):
-            wf = _patch_workflow(self.ipa2[0], self.ipa2[1]["patch_slots"], pos, neg, width, height, seed, prefix,
-                                 reference_image=self._upload(reference), reference_image_b=self._upload(reference_b))
-        elif reference is not None and self.ipa is not None:
-            wf = _patch_workflow(self.ipa[0], self.ipa[1]["patch_slots"], pos, neg, width, height, seed, prefix,
-                                 reference_image=self._upload(reference), reference_weight=reference_weight)
-        else:
-            wf = _patch_workflow(self.workflow, self.meta["patch_slots"], pos, neg, width, height, seed, prefix)
-        return self.art.run(wf, timeout=timeout, is_cancelled=is_cancelled)[0]
+        # Z-Image takes no reference or control pictures, so those arguments only keep the callers' shape (and their cache hashes).
+        return self.art.generate(pos, neg, width, height, seed, prefix, timeout=timeout, is_cancelled=is_cancelled).png
 
     def generate_turnaround(self, char: Character, story: OriginalStory, ws: Path,
                             spec: RiggingSpec | None = None) -> TurnaroundSheet:

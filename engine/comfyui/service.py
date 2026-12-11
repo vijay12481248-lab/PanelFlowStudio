@@ -25,7 +25,8 @@ from engine.comfyui.art import (  # noqa: F401  (re-exported: callers and tests 
     _patch_workflow,
     _validate_output_dimensions,
 )
-from engine.comfyui.edit_prompt import compose_edit_prompt, compose_transfer_prompt, release_local_model
+from engine.comfyui import wan_video
+from engine.comfyui.edit_prompt import compose_edit_prompt, release_local_model
 from engine.database.models import AssetRecord, ProjectRecord
 from engine.jobs.workflow import register_operation_factory
 from engine.security.paths import open_contained_output, resolve_contained_path
@@ -130,11 +131,6 @@ def generate_image_operation(
                                             key=f"{project_id}_{uuid.uuid4().hex[:8]}", client=client, timeout=timeout_s, is_cancelled=is_cancelled)
         else:
             draw_width, draw_height = width, height
-            if workflow_id == EDIT_WORKFLOW_ID:
-                # H3-Image draws soft below its working area, so it draws there in the same shape and the
-                # picture is resized back to what was asked for (what MiniMax's own API does).
-                draw_width, draw_height = h3_edit_size(width, height)
-                release_local_model()  # the local model and the H3 checkpoint do not fit in the VRAM together
             art = ArtEngine(client, ComfyWorkflowRegistry(client)).generate(
                 prompt, negative_prompt, draw_width, draw_height, seed, f"panelflow/{project_id}/{workflow_id}",
                 reference_images=references or None,
@@ -210,43 +206,22 @@ def generate_image_operation(
     }
 
 
-INPAINT_WORKFLOW_ID = "qwen_image_21_inpaint"
+INPAINT_WORKFLOW_ID = "zimage_inpaint"
 
-# MiniMax-H3-Image needs a picture of about 4 megapixels or more: below that the edit comes
-# out soft. Comfy-Org's own edit template scales the input picture to 4 MP before it starts,
-# and keeps the picture's shape; the result is the size the edit is made at.
-H3_EDIT_AREA_PIXELS = 4 * 1024 * 1024
-H3_EDIT_GRID = 32
-H3_EDIT_MAX_SIDE = 4096
-H3_EDIT_MIN_SIDE = 256
+EDIT_GRID, EDIT_MIN_SIDE, EDIT_MAX_SIDE = 16, 256, 2048  # Z-Image's range
 
 
-def h3_edit_size(width: int, height: int) -> tuple[int, int]:
-    """The size a MiniMax-H3-Image edit runs at: the picture's shape at the model's working area.
-
-    The picture's aspect is kept, the area is the working area of the model, and both sides
-    land on the 32-pixel grid the canvas uses. A picture larger than the working area is
-    scaled down rather than kept: the edit is made at one size, and the model's own range
-    ends at 20 megapixels.
-    """
+def edit_size(width: int, height: int) -> tuple[int, int]:
+    """The size an edit runs at: the picture's own size, scaled down to the model's range and snapped to its 16-pixel grid."""
     if width <= 0 or height <= 0:
         raise ComfyImageGenerationError("The picture to edit has no readable size")
-    scale = (H3_EDIT_AREA_PIXELS / float(width * height)) ** 0.5
-    target_w = max(H3_EDIT_GRID, int(round(width * scale / H3_EDIT_GRID)) * H3_EDIT_GRID)
-    target_h = max(H3_EDIT_GRID, int(round(height * scale / H3_EDIT_GRID)) * H3_EDIT_GRID)
-    if target_w > H3_EDIT_MAX_SIDE or target_h > H3_EDIT_MAX_SIDE:
-        shrink = H3_EDIT_MAX_SIDE / float(max(target_w, target_h))
-        target_w = int(target_w * shrink / H3_EDIT_GRID) * H3_EDIT_GRID
-        target_h = int(target_h * shrink / H3_EDIT_GRID) * H3_EDIT_GRID
-    target_w = max(target_w, H3_EDIT_GRID)
-    target_h = max(target_h, H3_EDIT_GRID)
-    if min(target_w, target_h) < H3_EDIT_MIN_SIDE:
+    scale = min(1.0, EDIT_MAX_SIDE / float(max(width, height)))
+    scale = max(scale, EDIT_MIN_SIDE / float(min(width, height)))
+    target = tuple(round(side * scale / EDIT_GRID) * EDIT_GRID for side in (width, height))
+    if max(target) > EDIT_MAX_SIDE:
         raise ComfyImageGenerationError(
-            f"The picture is too wide or too tall to edit: the model works between {H3_EDIT_MIN_SIDE} "
-            f"and {H3_EDIT_MAX_SIDE} pixels on each side, and this shape needs "
-            f"{target_w}x{target_h}"
-        )
-    return target_w, target_h
+            f"The picture is too wide or too tall to edit: each side must fit between {EDIT_MIN_SIDE} and {EDIT_MAX_SIDE} pixels")
+    return target
 
 
 POSE_REFERENCE_MAX_BYTES = 20 * 1024 * 1024
@@ -268,7 +243,7 @@ def save_project_image(
             picture = picture.convert("RGB")
             width, height = picture.size
             if check_edit_size:
-                h3_edit_size(width, height)  # refuses a shape the model cannot work at, before any GPU time is spent
+                edit_size(width, height)  # refuses a shape the model cannot work at, before any GPU time is spent
             out = io.BytesIO()
             picture.save(out, format="PNG")
     except ComfyImageGenerationError:
@@ -291,14 +266,6 @@ def save_project_image(
     return asset
 
 
-def save_pose_reference(db: Session, project_id: str, image_data: str) -> str:
-    """Store an uploaded pose picture as a project asset and return its id."""
-    return save_project_image(
-        db, project_id, image_data, asset_type="POSE_REFERENCE", prefix="pose", provenance={"role": "pose_camera_reference"},
-        what="pose picture", check_edit_size=True,
-    ).id
-
-
 def edit_image_operation(
     db: Session,
     progress,
@@ -308,20 +275,16 @@ def edit_image_operation(
     base_asset_id: str,
     prompt: str,
     reference_asset_ids: list[str] | None = None,
-    pose_asset_id: str | None = None,
     seed: int = 20261019,
     timeout_s: float = 1800.0,
 ) -> dict[str, Any]:
-    """Edit an existing picture from a written instruction, with the approved MiniMax-H3-Image workflow.
+    """Redraw an existing picture towards a written instruction (Z-Image image-to-image).
 
-    The picture being edited is `base_asset_id`; any extra assets are references the
-    instruction may refer to. The result is persisted as a new project asset.
-
-    With `pose_asset_id` it is a pose and camera transfer: `base_asset_id` is the artwork whose
-    characters, scene and style are kept (<Picture 1>), the pose picture (often a photograph) gives
-    the poses, camera angle and framing (<Picture 2>), and `prompt` is an optional note on who plays whom.
-    The result has the pose picture's shape.
+    The local model turns the instruction into a description of the finished picture, which is what Z-Image reads.
+    Extra reference pictures and pose transfer are not supported. The result is persisted as a new project asset.
     """
+    if reference_asset_ids:
+        raise ComfyImageGenerationError("Z-Image edits one picture; extra reference pictures are not supported")
     project = db.query(ProjectRecord).filter(ProjectRecord.id == project_id).first()
     if not project:
         raise ComfyImageGenerationError("Project not found")
@@ -333,30 +296,14 @@ def edit_image_operation(
         raise ComfyImageGenerationError(f"Base asset {base_asset_id} not found in project")
     base_bytes = resolve_contained_path(workspace, base.relative_path).read_bytes()
 
-    # The picture that sets the canvas: the one being edited, or in a transfer the pose picture.
-    canvas_bytes = base_bytes
-    if pose_asset_id:
-        pose = db.query(AssetRecord).filter(
-            AssetRecord.id == pose_asset_id, AssetRecord.project_id == project_id).first()
-        if not pose:
-            raise ComfyImageGenerationError(f"Pose asset {pose_asset_id} not found in project")
-        canvas_bytes = resolve_contained_path(workspace, pose.relative_path).read_bytes()
+    references = [base_bytes]
 
-    references = [canvas_bytes]
-    for ref_id in reference_asset_ids or []:
-        asset = db.query(AssetRecord).filter(
-            AssetRecord.id == ref_id, AssetRecord.project_id == project_id).first()
-        if not asset:
-            raise ComfyImageGenerationError(f"Reference asset {ref_id} not found in project")
-        references.append(resolve_contained_path(workspace, asset.relative_path).read_bytes())
-
-    # The edit is made at the model's working size, so the picture that sets the canvas is scaled to it
-    # first: the reference the model sees then carries the same detail as the result.
+    # The picture is scaled to the size the edit is made at, so the model sees the same detail it returns.
     try:
-        with Image.open(io.BytesIO(canvas_bytes)) as picture:
+        with Image.open(io.BytesIO(base_bytes)) as picture:
             picture = picture.convert("RGB")
             source_width, source_height = picture.size
-            width, height = h3_edit_size(source_width, source_height)
+            width, height = edit_size(source_width, source_height)
             if (width, height) != (source_width, source_height):
                 picture = picture.resize((width, height), Image.Resampling.LANCZOS)
             scaled = io.BytesIO()
@@ -366,16 +313,6 @@ def edit_image_operation(
         raise
     except Exception as exc:
         raise ComfyImageGenerationError(f"Base asset is not a readable image: {exc}") from exc
-
-    if pose_asset_id:
-        # <Picture 1> is the artwork (kept at its own size: ComfyUI scales it), <Picture 2> the scaled pose picture.
-        try:
-            with Image.open(io.BytesIO(base_bytes)) as artwork:
-                flat = io.BytesIO()
-                artwork.convert("RGB").save(flat, format="PNG")
-        except Exception as exc:
-            raise ComfyImageGenerationError(f"Base asset is not a readable image: {exc}") from exc
-        references.insert(0, flat.getvalue())
 
     client = ComfyUIClient()
     reg = ComfyWorkflowRegistry(client)
@@ -392,13 +329,10 @@ def edit_image_operation(
 
     # The checkpoint wants a caption of the finished picture, not a one-line instruction.
     # The local model writes it; the instruction is used as it is when the model is away.
-    if pose_asset_id:
-        caption = compose_transfer_prompt(references[0], references[1], prompt)
-    else:
-        caption = compose_edit_prompt(prompt, references[0])
+    caption = compose_edit_prompt(prompt, references[0])
     if caption != prompt.strip():
         progress(0.1, "Writing the caption for the edited picture")
-    # The local model and the H3 checkpoint do not fit in the VRAM together.
+    # The local model and the image model do not fit in the VRAM together.
     release_local_model()
 
     try:
@@ -436,9 +370,6 @@ def edit_image_operation(
     }
     if reference_asset_ids:
         provenance["reference_asset_ids"] = list(reference_asset_ids)
-    if pose_asset_id:
-        provenance["mode"] = "pose_camera_transfer"
-        provenance["pose_asset_id"] = pose_asset_id
     asset = AssetRecord(
         id=asset_id,
         project_id=project_id,
@@ -622,7 +553,6 @@ def build_comfy_image_operation(project_id: str, payload: dict[str, Any]):
             base_asset_id=payload["asset_id"],
             prompt=payload.get("prompt", ""),
             reference_asset_ids=payload.get("reference_asset_ids") or None,
-            pose_asset_id=payload.get("pose_asset_id"),
             seed=payload.get("seed", 20261019),
             timeout_s=payload.get("timeout_s", 1800.0),
         )
@@ -646,7 +576,7 @@ def build_comfy_image_operation(project_id: str, payload: dict[str, Any]):
 register_operation_factory("COMFYUI_IMAGE_GENERATION", build_comfy_image_operation)
 
 
-H3_CLIP_JOB_TYPE = "COMFYUI_H3_CLIP_GENERATION"  # also listed in engine.jobs.manager.COMFYUI_JOB_TYPES (the GPU gate)
+H3_CLIP_JOB_TYPE = "COMFYUI_H3_CLIP_GENERATION"  # historic name (persisted jobs use it); also listed in engine.jobs.manager.COMFYUI_JOB_TYPES (the GPU gate)
 
 
 class H3ClipGenerationError(RuntimeError):
@@ -664,7 +594,7 @@ def _probe_video(path: Path) -> tuple[int, int, int, float]:
     finally:
         cap.release()
     if width <= 0 or height <= 0 or frames <= 0:
-        raise H3ClipGenerationError("H3 returned a video that cannot be decoded")
+        raise H3ClipGenerationError("Wan returned a video that cannot be decoded")
     return width, height, frames, fps
 
 
@@ -681,13 +611,12 @@ def generate_clip_operation(
     last_asset_id: str | None = None,
     timeout_s: float = 1500.0,
 ) -> dict[str, Any]:
-    """Render one MiniMax H3 clip from project pictures and persist it as a project video asset.
+    """Render one Wan 2.2 clip from project pictures and persist it as a project video asset.
 
-    One picture is image-to-video; a first and a last picture is FL2VA (give the same asset twice for a clip that loops).
-    The H3 prompt skeleton is built here (engine.original.h3_modes), so the caller sends only the change, in plain words.
-    shortcut: the render itself cannot be cancelled once ComfyUI has it (h3_modes.make_clip has no cancel hook); cancel is honoured before it starts.
+    One picture is image-to-video; a first and a last picture moves from one to the other (give the same asset twice for a clip that loops).
+    The caller sends only the change, in plain words. (The "H3" in the job type and class names is historic.)
     """
-    from engine.original import animate, h3_modes  # lazy: they import this package
+    from engine.original import animate  # lazy: it imports this package
 
     project = db.query(ProjectRecord).filter(ProjectRecord.id == project_id).first()
     if not project:
@@ -695,9 +624,10 @@ def generate_clip_operation(
     workspace = Path(str(project.workspace_path))
     first = _project_asset_file(db, project_id, workspace, first_asset_id, "First-frame asset", H3ClipGenerationError)
     last = _project_asset_file(db, project_id, workspace, last_asset_id, "Last-frame asset", H3ClipGenerationError) if last_asset_id else None
-    mode = "fl2va" if last else "i2va"
-    workflow_id = h3_modes.WORKFLOWS[mode]
-    prompt = h3_modes.fl2va_prompt(action, seconds) if last else h3_modes.i2va_prompt(action)
+    mode = "flf2v" if last else "i2v"
+    workflow_id = wan_video.FLF_ID if last else wan_video.I2V_ID
+    ending = "The last frame is reached by the end of the shot" if last else "Everything else stays exactly as in the picture"
+    prompt = f"{action.rstrip('.')}. {wan_video.STATIC_CAMERA}. {ending}."
     output_dir = resolve_contained_path(workspace, Path("generated") / "comfyui")
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -707,10 +637,10 @@ def generate_clip_operation(
     try:
         _workflow, workflow_sha256 = ComfyWorkflowRegistry(client).load(workflow_id)
         progress(0.05, f"Verified workflow {workflow_id}")
-        animate.release_ollama()  # the film pipeline frees the local LLM before every H3 clip
-        progress(0.1, f"Rendering {mode} clip with MiniMax H3")
-        raw = h3_modes.make_clip(mode, prompt, seed=seed, seconds=seconds, first=first, last=last, client=client, timeout=timeout_s,
-                                 prefix=f"panelflow/{project_id}/h3")
+        animate.release_ollama()  # free the local LLM before every clip
+        progress(0.1, f"Rendering {mode} clip with Wan 2.2")
+        raw = wan_video.make_clip(prompt, seed=seed, seconds=seconds, first=first, last=last, client=client, timeout=timeout_s,
+                                  prefix=f"panelflow/{project_id}/clip", is_cancelled=is_cancelled)
     except (ComfyUIError, WorkflowRegistryError, ValueError, RuntimeError) as exc:
         raise H3ClipGenerationError(str(exc)) from exc
 
@@ -732,7 +662,7 @@ def generate_clip_operation(
                     "first_asset_id": first_asset_id, "last_asset_id": last_asset_id},
     ))
     db.commit()
-    progress(1.0, "H3 clip verified and persisted")
+    progress(1.0, "Clip verified and persisted")
     return {"asset_id": asset_id, "relative_path": relative_path, "filename": filename, "content_type": "video/mp4", "width": width,
             "height": height, "byte_size": len(raw), "sha256": sha256, "workflow_id": workflow_id, "mode": mode, "frames": frames, "fps": fps}
 
@@ -757,7 +687,7 @@ def generate_video_operation(
     is_cancelled,
     *,
     project_id: str,
-    workflow_id: str = "minimax_h3_turbo_i2v",
+    workflow_id: str = "wan22_14b_i2v_fast",
     prompt: str,
     negative_prompt: str | None = None,
     reference_image_path: str | Path | None = None,
@@ -900,7 +830,7 @@ def build_comfy_video_operation(project_id: str, payload: dict[str, Any]):
         progress,
         is_cancelled,
         project_id=project_id,
-        workflow_id=payload.get("workflow_id", "minimax_h3_turbo_i2v"),
+        workflow_id=payload.get("workflow_id", "wan22_14b_i2v_fast"),
         prompt=payload["prompt"],
         negative_prompt=payload.get("negative_prompt"),
         reference_image_path=payload.get("reference_image_path"),

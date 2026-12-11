@@ -99,7 +99,7 @@ class TestComfyWorkflowRegistryRobustness:
     def base_inpaint_fixture(self, mock_workflow_root):
         """Loads genuine inpaint workflow and metadata as a clean baseline for tampering tests."""
         raw_reg = json.loads(_REGISTRY_FILE.read_text(encoding="utf-8"))
-        entry = next(e for e in raw_reg if e["id"] == "anime_sdxl_inpaint")
+        entry = next(e for e in raw_reg if e["id"] == "zimage_inpaint")
         real_wf_path = Path(__file__).resolve().parents[2] / "engine" / "comfyui" / "workflows" / entry["filename"]
         raw_bytes = real_wf_path.read_bytes()
 
@@ -111,14 +111,14 @@ class TestComfyWorkflowRegistryRobustness:
         mock_client.api_workflow_root.return_value = mock_workflow_root
         return entry, raw_bytes, mock_client
 
-    def test_production_anime_sdxl_inpaint_integrity(self):
-        """Verify the repository's anime_sdxl_inpaint workflow has exact SHA256 and valid structure."""
+    def test_production_zimage_inpaint_integrity(self):
+        """Verify the repository's zimage_inpaint workflow has exact SHA256 and valid structure."""
         reg = ComfyWorkflowRegistry(ComfyUIClient())
-        wf, checksum = reg.load("anime_sdxl_inpaint")
-        meta = reg.metadata("anime_sdxl_inpaint")
+        wf, checksum = reg.load("zimage_inpaint")
+        meta = reg.metadata("zimage_inpaint")
 
         assert checksum == meta["sha256"]
-        assert len(wf) == 11
+        assert len(wf) == 14
         assert "mask_image" in meta["patch_slots"]
         assert "denoise" in meta["patch_slots"]
         assert meta["patch_slots"]["mask_image"]["class_type"] == "LoadImageMask"
@@ -134,7 +134,7 @@ class TestComfyWorkflowRegistryRobustness:
 
         reg = ComfyWorkflowRegistry(mock_client)
         with pytest.raises(WorkflowRegistryError, match="Workflow checksum mismatch"):
-            reg.load("anime_sdxl_inpaint")
+            reg.load("zimage_inpaint")
 
     def test_corrupted_json_syntax(self, base_inpaint_fixture, mock_workflow_root):
         """Verify invalid JSON syntax triggers WorkflowRegistryError."""
@@ -144,10 +144,10 @@ class TestComfyWorkflowRegistryRobustness:
 
         # Update registry entry sha256 to match so we test JSON parsing resilience
         reg = ComfyWorkflowRegistry(mock_client)
-        reg._entries["anime_sdxl_inpaint"]["sha256"] = hashlib.sha256(corrupted_content).hexdigest()
+        reg._entries["zimage_inpaint"]["sha256"] = hashlib.sha256(corrupted_content).hexdigest()
 
         with pytest.raises(WorkflowRegistryError, match="Workflow JSON is invalid"):
-            reg.load("anime_sdxl_inpaint")
+            reg.load("zimage_inpaint")
 
     def test_non_mapping_json_types(self, base_inpaint_fixture, mock_workflow_root):
         """Verify non-dictionary JSON roots (array, string, empty dict) are rejected."""
@@ -156,100 +156,100 @@ class TestComfyWorkflowRegistryRobustness:
         for bad_payload in [b"[]", b'["node1", "node2"]', b'"just_a_string"', b"{}"]:
             (mock_workflow_root / entry["filename"]).write_bytes(bad_payload)
             reg = ComfyWorkflowRegistry(mock_client)
-            reg._entries["anime_sdxl_inpaint"]["sha256"] = hashlib.sha256(bad_payload).hexdigest()
+            reg._entries["zimage_inpaint"]["sha256"] = hashlib.sha256(bad_payload).hexdigest()
 
             with pytest.raises(WorkflowRegistryError, match="is empty or not an API-format mapping"):
-                reg.load("anime_sdxl_inpaint")
+                reg.load("zimage_inpaint")
 
     def test_missing_required_patch_slots(self, base_inpaint_fixture, mock_workflow_root):
         """Verify omission of any _REQUIRED_PATCH_SLOTS is rejected."""
         entry, raw_bytes, mock_client = base_inpaint_fixture
         reg = ComfyWorkflowRegistry(mock_client)
 
-        for required_slot in ["prompt", "negative_prompt", "seed", "filename_prefix"]:
-            entry_copy = copy.deepcopy(reg._entries["anime_sdxl_inpaint"])
+        for required_slot in ["prompt", "seed", "filename_prefix"]:
+            entry_copy = copy.deepcopy(reg._entries["zimage_inpaint"])
             del entry_copy["patch_slots"][required_slot]
-            reg._entries["anime_sdxl_inpaint"] = entry_copy
+            reg._entries["zimage_inpaint"] = entry_copy
 
             with pytest.raises(WorkflowRegistryError, match="must declare exact patch slots"):
-                reg.load("anime_sdxl_inpaint")
+                reg.load("zimage_inpaint")
 
     def test_unexpected_unauthorized_patch_slot(self, base_inpaint_fixture, mock_workflow_root):
         """Verify unauthorized/unknown patch slots outside _OPTIONAL_PATCH_SLOTS are rejected."""
         entry, raw_bytes, mock_client = base_inpaint_fixture
         reg = ComfyWorkflowRegistry(mock_client)
 
-        entry_copy = copy.deepcopy(reg._entries["anime_sdxl_inpaint"])
+        entry_copy = copy.deepcopy(reg._entries["zimage_inpaint"])
         entry_copy["patch_slots"]["malicious_script_hook"] = {
             "node_id": "8",
             "input": "seed",
             "class_type": "KSampler",
         }
-        reg._entries["anime_sdxl_inpaint"] = entry_copy
+        reg._entries["zimage_inpaint"] = entry_copy
 
         with pytest.raises(WorkflowRegistryError, match="must declare exact patch slots"):
-            reg.load("anime_sdxl_inpaint")
+            reg.load("zimage_inpaint")
 
     def test_patch_slot_missing_required_keys(self, base_inpaint_fixture, mock_workflow_root):
         """Verify patch slots missing 'class_type' or having unexpected fields are rejected."""
         entry, raw_bytes, mock_client = base_inpaint_fixture
         reg = ComfyWorkflowRegistry(mock_client)
 
-        entry_copy = copy.deepcopy(reg._entries["anime_sdxl_inpaint"])
+        entry_copy = copy.deepcopy(reg._entries["zimage_inpaint"])
         # Missing class_type
         entry_copy["patch_slots"]["denoise"] = {"node_id": "8", "input": "denoise"}
-        reg._entries["anime_sdxl_inpaint"] = entry_copy
+        reg._entries["zimage_inpaint"] = entry_copy
 
         with pytest.raises(WorkflowRegistryError, match="patch slot denoise is invalid"):
-            reg.load("anime_sdxl_inpaint")
+            reg.load("zimage_inpaint")
 
     def test_patch_slot_nonexistent_node_id(self, base_inpaint_fixture, mock_workflow_root):
         """Verify patch slot pointing to non-existent node ID in workflow raises error."""
         entry, raw_bytes, mock_client = base_inpaint_fixture
         reg = ComfyWorkflowRegistry(mock_client)
 
-        entry_copy = copy.deepcopy(reg._entries["anime_sdxl_inpaint"])
+        entry_copy = copy.deepcopy(reg._entries["zimage_inpaint"])
         entry_copy["patch_slots"]["denoise"] = {
             "node_id": "999",  # Does not exist in workflow
             "input": "denoise",
             "class_type": "KSampler",
         }
-        reg._entries["anime_sdxl_inpaint"] = entry_copy
+        reg._entries["zimage_inpaint"] = entry_copy
 
         with pytest.raises(WorkflowRegistryError, match="patch slot denoise node is missing"):
-            reg.load("anime_sdxl_inpaint")
+            reg.load("zimage_inpaint")
 
     def test_patch_slot_class_type_mismatch(self, base_inpaint_fixture, mock_workflow_root):
         """Verify patch slot claiming wrong class_type for the target node raises error."""
         entry, raw_bytes, mock_client = base_inpaint_fixture
         reg = ComfyWorkflowRegistry(mock_client)
 
-        entry_copy = copy.deepcopy(reg._entries["anime_sdxl_inpaint"])
+        entry_copy = copy.deepcopy(reg._entries["zimage_inpaint"])
         entry_copy["patch_slots"]["denoise"] = {
             "node_id": "8",
             "input": "denoise",
             "class_type": "VAEDecode",  # Actual node 8 is KSampler
         }
-        reg._entries["anime_sdxl_inpaint"] = entry_copy
+        reg._entries["zimage_inpaint"] = entry_copy
 
         with pytest.raises(WorkflowRegistryError, match="class_type does not match approved metadata"):
-            reg.load("anime_sdxl_inpaint")
+            reg.load("zimage_inpaint")
 
     def test_patch_slot_missing_input_in_node(self, base_inpaint_fixture, mock_workflow_root):
         """Verify patch slot specifying an input name absent from target node inputs raises error."""
         entry, raw_bytes, mock_client = base_inpaint_fixture
         reg = ComfyWorkflowRegistry(mock_client)
 
-        entry_copy = copy.deepcopy(reg._entries["anime_sdxl_inpaint"])
+        entry_copy = copy.deepcopy(reg._entries["zimage_inpaint"])
         entry_copy["patch_slots"]["denoise"] = {
             "node_id": "8",
             "input": "non_existent_hyperparameter",
             "class_type": "KSampler",
         }
-        reg._entries["anime_sdxl_inpaint"] = entry_copy
+        reg._entries["zimage_inpaint"] = entry_copy
 
         with pytest.raises(WorkflowRegistryError, match="input is missing"):
-            reg.load("anime_sdxl_inpaint")
+            reg.load("zimage_inpaint")
 
     def test_invalid_dimension_policy_boundary_cases(self, base_inpaint_fixture, mock_workflow_root):
         """Verify strict dimension policy validation (mode, min, max, multiple_of)."""
@@ -264,12 +264,12 @@ class TestComfyWorkflowRegistryRobustness:
             {"mode": "exact", "min": "512", "max": 1024, "multiple_of": 64},   # non-int
         ]
         for bad_policy in bad_policies:
-            entry_copy = copy.deepcopy(reg._entries["anime_sdxl_inpaint"])
+            entry_copy = copy.deepcopy(reg._entries["zimage_inpaint"])
             entry_copy["dimension_policy"] = bad_policy
-            reg._entries["anime_sdxl_inpaint"] = entry_copy
+            reg._entries["zimage_inpaint"] = entry_copy
 
             with pytest.raises(WorkflowRegistryError, match="requires an exact dimension policy"):
-                reg.load("anime_sdxl_inpaint")
+                reg.load("zimage_inpaint")
 
     def test_oversized_workflow_file(self, base_inpaint_fixture, mock_workflow_root):
         """Verify workflow file exceeding 4MB size limit is rejected."""
@@ -279,16 +279,16 @@ class TestComfyWorkflowRegistryRobustness:
 
         reg = ComfyWorkflowRegistry(mock_client)
         with pytest.raises(WorkflowRegistryError, match="exceeds size limit"):
-            reg.load("anime_sdxl_inpaint")
+            reg.load("zimage_inpaint")
 
     def test_path_traversal_rejection(self, base_inpaint_fixture):
         """Verify filenames attempting directory traversal are blocked."""
         _, _, mock_client = base_inpaint_fixture
         reg = ComfyWorkflowRegistry(mock_client)
-        reg._entries["anime_sdxl_inpaint"]["filename"] = "../outside.json"
+        reg._entries["zimage_inpaint"]["filename"] = "../outside.json"
 
         with pytest.raises(WorkflowRegistryError, match="missing or unsafe"):
-            reg.load("anime_sdxl_inpaint")
+            reg.load("zimage_inpaint")
 
 
 # ==============================================================================
@@ -409,7 +409,7 @@ class TestInpaintErrorHandlingInArt:
         runner.inpaint_wf = None
 
         # 1. Unloaded workflow
-        with pytest.raises(RuntimeError, match="workflow anime_sdxl_inpaint is not available"):
+        with pytest.raises(RuntimeError, match="workflow zimage_inpaint is not available"):
             runner.inpaint(b"base", b"mask", "p", "n", 1)
 
         # 2. Type validation

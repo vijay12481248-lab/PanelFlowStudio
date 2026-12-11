@@ -105,7 +105,7 @@ def inspector_health() -> Dict[str, Any]:
         "sface": (comfy_base / "models" / "opencv" / "face_recognition_sface_2021dec.onnx").is_file(),
         "dwpose": (comfy_base / "models" / "dwpose" / "dw-ll_ucoco_384.onnx").is_file(),
         "yolox": (comfy_base / "models" / "dwpose" / "yolox_l.onnx").is_file(),
-        "animagine_sdxl_inpaint": (comfy_base / "models" / "checkpoints" / "animagine-xl-4.0.safetensors").is_file(),
+        "zimage_inpaint": (comfy_base / "models" / "diffusion_models" / "z_image_turbo_int8_convrot.safetensors").is_file(),
     }
 
     # Probe Ollama readiness
@@ -125,7 +125,7 @@ def inspector_health() -> Dict[str, Any]:
         "ollama_ready": ollama_ready,
         "licensing": {
             "cv_models": "Apache 2.0 (YuNet, SFace, DWPose)",
-            "inpaint_checkpoint": "CreativeML Open RAIL++-M (Animagine XL 4.0)",
+            "inpaint_checkpoint": "Apache 2.0 (Z-Image Turbo)",
             "commercial_cleared": True,
         },
         "vram_usage": "0 MB (CV runs on CPU via ONNX Runtime & OpenCV)",

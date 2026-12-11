@@ -89,7 +89,7 @@ async def generate_anchor_art(req: AnchorGenRequest):
 
     logger.info(f"Generating anchor image via ArtEngine: {prompt[:80]}...")
     try:
-        # Invoke central ArtEngine (single approved workflow: qwen_image_21)
+        # Invoke central ArtEngine (single approved workflow: zimage_turbo)
         art_image = await asyncio.to_thread(
             ArtEngine().generate,
             prompt=prompt,

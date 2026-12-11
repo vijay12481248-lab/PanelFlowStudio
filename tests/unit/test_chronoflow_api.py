@@ -72,7 +72,8 @@ def test_api_ai_director_plan(client):
     assert data["success"] is True
     assert len(data["scenes"]) == 3
     assert data["scenes"][0]["shot_index"] == 1
-    assert "subject_definitions:" in data["scenes"][0]["prompt"] or "detailed_description:" in data["scenes"][0]["prompt"]
+    prompt = data["scenes"][0]["prompt"]
+    assert "Cyberpunk" in prompt and "subject_definitions:" not in prompt  # plain prose for Wan
 
 
 def test_api_jobs_and_sync(client):
@@ -406,18 +407,26 @@ def test_image_model_defaults_to_zimage_and_the_choice_reaches_the_engine(client
     _fake_art(tmp_path, monkeypatch, seen)
     r = client.post("/api/chronoflow/generate_image", json={"prompt": "a cat"}).json()
     assert r["workflow_id"] == "zimage_turbo" and r["model"] == "Z-Image Turbo" and seen[-1][-1] == "zimage_turbo"
-    r = client.post("/api/chronoflow/generate_image", json={"prompt": "a cat", "workflow_id": "minimax_h3_image_edit"}).json()
-    assert r["workflow_id"] == "minimax_h3_image_edit" and r["model"] == "MiniMax H3-Image" and seen[-1][-1] == "minimax_h3_image_edit"
 
 
-def test_unknown_image_model_and_refine_on_h3_are_refused_before_any_gpu_time(client, tmp_path, monkeypatch):
+def test_unknown_image_model_and_refine_are_refused_before_any_gpu_time(client, tmp_path, monkeypatch):
     seen: list = []
     _fake_art(tmp_path, monkeypatch, seen)
     bad = client.post("/api/chronoflow/generate_image", json={"prompt": "x", "workflow_id": "sdxl_whatever"})
     assert bad.status_code == 400 and "Unknown image model" in bad.json()["detail"]
-    refine = client.post("/api/chronoflow/generate_image", json={"prompt": "x", "workflow_id": "minimax_h3_image_edit", "refine": True})
-    assert refine.status_code == 400 and "Qwen" in refine.json()["detail"]
+    refine = client.post("/api/chronoflow/generate_image", json={"prompt": "x", "refine": True})
+    assert refine.status_code == 400 and "retired" in refine.json()["detail"]
+    edit = client.post("/api/chronoflow/generate_image", json={"prompt": "x", "workflow_id": "zimage_edit"})
+    assert edit.status_code == 400  # needs a picture, so it is not a text-to-image choice
     assert not seen, "a refused request must never reach the engine"
+
+
+@pytest.mark.parametrize("refs", [{"ref_images": ["a.png"]}, {"character_ids": ["char_x"]}])
+def test_reference_pictures_are_refused_before_any_gpu_time(client, tmp_path, monkeypatch, refs):
+    seen: list = []
+    _fake_art(tmp_path, monkeypatch, seen)
+    res = client.post("/api/chronoflow/generate_image", json={"prompt": "a cat", **refs})
+    assert res.status_code == 400 and "not available" in res.json()["detail"] and not seen
 
 
 def test_image_models_lists_all_with_zimage_default_even_when_comfyui_is_offline(client, monkeypatch):
@@ -428,5 +437,5 @@ def test_image_models_lists_all_with_zimage_default_even_when_comfyui_is_offline
                 return {"comfy_online": False}
     monkeypatch.setattr(chronoflow, "ArtEngine", Offline)
     body = client.get("/api/chronoflow/image_models").json()
-    assert [m["id"] for m in body["models"]] == ["zimage_turbo", "minimax_h3_image_edit"] and body["default"] == "zimage_turbo"
+    assert [m["id"] for m in body["models"]] == ["zimage_turbo"] and body["default"] == "zimage_turbo"
     assert all(m["missing_models"] is None for m in body["models"]), "offline: nothing is disabled, the picker still works"

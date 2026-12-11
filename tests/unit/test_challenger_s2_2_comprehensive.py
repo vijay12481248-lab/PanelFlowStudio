@@ -144,7 +144,7 @@ def test_upscale_2x_exact_multiples_and_rejections():
 
 
 def test_two_stage_scaling_single_art_workflow_invariant():
-    """Verify two-stage scaling uses approved qwen_image_21_inpaint and preserves
+    """Verify two-stage scaling uses approved zimage_inpaint and preserves
     the Single Art Workflow invariant."""
     wf_dir = Path(comfy_art.__file__).parent
     registry = json.loads((wf_dir / "workflow_registry.json").read_text(encoding="utf-8"))
@@ -154,8 +154,8 @@ def test_two_stage_scaling_single_art_workflow_invariant():
     assert len(t2i) == 1
     assert t2i[0]["id"] == "zimage_turbo"
 
-    # qwen_image_21_inpaint workflow invariant
-    inpaint = [w for w in registry if w["id"] == "qwen_image_21_inpaint"]
+    # zimage_inpaint workflow invariant
+    inpaint = [w for w in registry if w["id"] == "zimage_inpaint"]
     assert len(inpaint) == 1
     assert inpaint[0]["purpose"] == "inpaint"
 
@@ -166,7 +166,7 @@ def test_two_stage_scaling_single_art_workflow_invariant():
 
     dummy_png = io.BytesIO()
     Image.new("RGB", (672, 384)).save(dummy_png, format="PNG")
-    with pytest.raises(RuntimeError, match="qwen_image_21_inpaint workflow is not available"):
+    with pytest.raises(RuntimeError, match="zimage_inpaint workflow is not available"):
         refine.scale_and_refine_panel(
             DummyRunnerNoInpaint(),
             dummy_png.getvalue(),

@@ -4,8 +4,8 @@ These lived only in the old standalone ChronoFlow server (port 7860). They are h
 port 8765 serves the studio UI, this API and everything else.
 
 - `upload_ref`  : keep a reference picture in ComfyUI's input folder (data URL, or a file already in the media folders)
-- `frame/generate` : draw a new picture for the paused frame with the one PanelFlow art workflow (Qwen Image 2.1)
-- `range/auto_prompt`, `range/generate`, `range/apply` : look at a stretch of the timeline, write a Fast H3 prompt, render a
+- `frame/generate` : draw a new picture for the paused frame with the one PanelFlow art workflow (Z-Image)
+- `range/auto_prompt`, `range/generate`, `range/apply` : look at a stretch of the timeline, write a Wan 2.2 prompt, render a
   replacement clip from the frame at its start, and splice it into the master video.
 
 Changes from the standalone version, all deliberate: file names from the client are reduced to a bare name (they were joined to
@@ -42,7 +42,6 @@ router = APIRouter(prefix="/api/chronoflow/nle", tags=["chronoflow"])
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp")
 FRAME_SIZE = (1024, 576)
-LORA_NAME = "minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors"
 
 
 # ---------- small helpers (pure, tested) ----------
@@ -86,18 +85,7 @@ def strip_code_fence(text: str) -> str:
     return clean
 
 
-MAX_RANGE_SECONDS = 5.1  # the longest Fast H3 clip below (124 frames at 24 fps is 5.17 s); longer needs the chain in docs/H3_LONG_VIDEO.md
-
-
-def frame_length_for(duration: float) -> int:
-    """Fast H3 frame counts (the clip lengths it was tuned for) - the shortest one that covers the range: 0.9 / 2.3 / 3.0 / 5.1 s."""
-    if duration <= 0.9:
-        return 22
-    if duration <= 2.3:
-        return 56
-    if duration <= 3.0:
-        return 73
-    return 124
+MAX_RANGE_SECONDS = 5.1  # one Wan 2.2 clip; longer ranges need several shots
 
 
 def latest_master(job_id: str | None, job: dict[str, Any] | None = None) -> Path | None:
@@ -115,12 +103,12 @@ def latest_master(job_id: str | None, job: dict[str, Any] | None = None) -> Path
     return (media_tools.resolve_media(named) or None) if named else None
 
 
-FULL_PIXELS, DRAFT_PIXELS = 1344 * 768, 960 * 544   # draft = the size the repo's own FastH3 chains use
+FULL_PIXELS, DRAFT_PIXELS = 832 * 480, 640 * 384   # Wan 2.2 14B renders 480p on this GPU; a draft is a quicker, smaller try
 
 
 def render_size(job: dict[str, Any], job_id: str | None, anchor: Path | None = None, pixels: int = FULL_PIXELS) -> tuple[int, int]:
     """The size to render a replacement clip at: that of the master it will be spliced into, else the start frame, else the job's own
-    declared size (imported jobs declare 1344 x 768 whatever they hold), else 1344 x 768. About one megapixel, multiples of 32.
+    declared size (imported jobs declare 1344 x 768 whatever they hold), else 1344 x 768. About 480p, multiples of 32.
 
     A clip of another shape cannot be joined to the master (ffmpeg's concat needs equal sizes) and a start frame of another shape gets
     stretched, so the real pictures decide, not the job record.
@@ -190,7 +178,7 @@ class FrameGenerateRequest(BaseModel):
 
 
 class RangeRequest(BaseModel):
-    draft: bool = False  # quick try: the 4-step turbo LoRA at about half the pixels (measured ~35% faster; the look can drift a little)
+    draft: bool = False  # quick try at a smaller size (the look can drift a little)
     job_id: str | None = None
     t_start: float = 0.0
     t_end: float | None = None
@@ -232,7 +220,7 @@ async def upload_ref(req: UploadRefRequest) -> dict[str, Any]:
 
 @router.post("/frame/generate")
 async def frame_generate(req: FrameGenerateRequest) -> dict[str, Any]:
-    """Draw a new picture for the paused frame with the one PanelFlow art workflow (Qwen Image 2.1)."""
+    """Draw a new picture for the paused frame with the one PanelFlow art workflow (Z-Image)."""
     from engine.comfyui.art import ArtEngine, ComfyImageGenerationError
 
     references: list[bytes] = []
@@ -257,10 +245,10 @@ async def frame_generate(req: FrameGenerateRequest) -> dict[str, Any]:
 
 
 _AUTO_PROMPT_SYSTEM = (
-    "You are an elite cinematic film director and AI video prompt engineer for ChronoFlow Studio and MiniMax H3 / Qwen Image 2.1.\n"
+    "You are an elite cinematic film director and AI video prompt engineer for ChronoFlow Studio and Wan 2.2 / Z-Image.\n"
     "You are analyzing timeline video range [{t0:.1f}s -> {t1:.1f}s] ({dur:.1f}s duration).\n\n"
     "TASK: Inspect the anchor frame at this exact timestamp, diagnose what is missing or flawed in the current action, "
-    "and compose a refined, production-grade Fast H3 prompt executing the director's requested adjustments.\n\n"
+    "and compose a refined, production-grade Wan 2.2 prompt executing the director's requested adjustments.\n\n"
     "CONTINUITY & KINEMATIC RULES:\n"
     "1. CHARACTER & VISUAL RETENTION: Strictly preserve the character's face, hair, costume, and the scene environment from the anchor frame.\n"
     "2. CHRONOLOGICAL SEQUENCING: Execute steps in exact logical temporal sequence (e.g. turning on the light FIRST to illuminate the scene, then reaching out and picking up the cup).\n"
@@ -290,7 +278,7 @@ async def _write_prompt(system: str, user: str, anchor: Path | None) -> str:
 
 @router.post("/range/auto_prompt")
 async def range_auto_prompt(req: RangeRequest) -> dict[str, Any]:
-    """Look at the frame where a range starts and write a production-grade Fast H3 prompt for the director's adjustments."""
+    """Look at the frame where a range starts and write a production-grade Wan 2.2 prompt for the director's adjustments."""
     t0, t1 = req.t_start, req.end()
     duration = max(0.5, t1 - t0)
     job = _job(req.job_id)
@@ -319,7 +307,7 @@ async def range_auto_prompt(req: RangeRequest) -> dict[str, Any]:
 
 @router.post("/range/generate")
 async def range_generate(req: RangeRequest) -> dict[str, Any]:
-    """Render a replacement clip for [t_start, t_end] with Fast H3, starting from the frame at t_start."""
+    """Render a replacement clip for [t_start, t_end] with Wan 2.2, starting from the frame at t_start."""
     t0, t1 = req.t_start, req.end()
     duration = max(0.5, t1 - t0)
     job = _job(req.job_id)
@@ -327,7 +315,7 @@ async def range_generate(req: RangeRequest) -> dict[str, Any]:
     if not anchor_name:
         raise HTTPException(status_code=400, detail="There is no frame to start from: pick a reference picture, or open a job that has a master video")
     if duration > MAX_RANGE_SECONDS:
-        raise HTTPException(status_code=400, detail=f"Fast H3 renders up to {MAX_RANGE_SECONDS:.0f} s in one clip: pick a range of {MAX_RANGE_SECONDS:.0f} s or less (now {duration:.1f} s)")
+        raise HTTPException(status_code=400, detail=f"Wan 2.2 renders up to {MAX_RANGE_SECONDS:.0f} s in one clip: pick a range of {MAX_RANGE_SECONDS:.0f} s or less (now {duration:.1f} s)")
     prompt = req.prompt.strip()
     if "detailed_description:" not in prompt.lower():
         # nothing typed, or a short note: the director step writes the full 6-heading prompt from the frame, keeping the note if the model is away
@@ -346,11 +334,8 @@ async def range_generate(req: RangeRequest) -> dict[str, Any]:
     width, height = render_size(job, req.job_id, anchor, DRAFT_PIXELS if req.draft else FULL_PIXELS)
     from engine.original.animate import release_ollama
 
-    await asyncio.to_thread(release_ollama)  # the local LLM and H3 do not fit in VRAM together; H3 crawls if the LLM stays loaded
-    graph = cf.pipeline.build_h3_prompt(
-        prompt=prompt, width=width, height=height, length=frame_length_for(duration), steps=4,
-        lora_name=LORA_NAME, workflow_mode="sliding_window", first_frame_filename=fit_anchor(anchor, (width, height)), fast_h3=not req.draft,
-    )
+    await asyncio.to_thread(release_ollama)  # the local LLM and the video model do not fit in VRAM together
+    graph = await cf.pipeline.build_video_graph(prompt, width, height, duration, first_frame_filename=fit_anchor(anchor, (width, height)))
     try:
         chunk_output = await cf.pipeline.execute_prompt(graph)
     except Exception as exc:

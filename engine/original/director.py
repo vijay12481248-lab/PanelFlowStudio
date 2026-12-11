@@ -12,7 +12,7 @@ every decision, so nothing is left to chance inside H3:
 The local 9B model is a noisy writer, so every stage is validated and retried with the concrete problems (`story._ask`), and everything H3 needs to be told is composed by RULES from the
 plan, not by the model: the cast of each shot is closed ("exactly one woman (Mira) and exactly one cat (Pip), no other people or animals"), a moving subject must say which way it goes
 relative to the camera, and only characters that are in the first frame may appear in the take (the first frame carries the look; a character that first appears in a later shot has none).
-A take is as long as H3 allows (`MAX_TAKE`, measured on this GPU in docs/H3_CLIP_EVAL.md) so a minute needs few clips and few boundaries.
+A take is as long as one Wan 2.2 clip (`MAX_TAKE`) so a minute needs few clips and few boundaries.
 """
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ from engine.original import story as sm
 from engine.original.genres import GENRES, Genre
 from engine.original.models import Line, OriginalStory, Panel, Scene
 
-MAX_TAKE = 15.0  # seconds: the official H3 limit; the measured feasible length on this machine goes in docs/H3_CLIP_EVAL.md
+MAX_TAKE = 5.0  # seconds: one Wan 2.2 clip
 WORDS_PER_SECOND = 2.8  # narration pace budget: Kokoro af_heart measured 2.86 words/s (108 words in 37.8 s, storm video); at 2.4 with a 65% floor the voice filled only 59% of the video
 FRAMINGS = {"wide", "medium", "close"}
 FIXED_WORDS = {"static", "fixed", "locked", "none", "still", "tripod", "no movement", "no camera movement", "stationary", "locked off"}  # a model's many ways of saying "the camera does not move"
@@ -376,7 +376,7 @@ def planned_seconds(panels: list[Panel]) -> float:
     """Rough length of a storyboard video before any clip is made: each line at the measured pace plus the voice padding, on the H3 grid."""
     from engine.original import film
 
-    return sum(film.snap_frames(len(p.dialogue[0].text.split()) / WORDS_PER_SECOND + film.LEAD_SEC + film.TAIL_SEC) / film.FPS for p in panels if p.dialogue)
+    return sum(film.clip_seconds(len(p.dialogue[0].text.split()) / WORDS_PER_SECOND + film.LEAD_SEC + film.TAIL_SEC) for p in panels if p.dialogue)
 
 
 class _Extra(BaseModel):

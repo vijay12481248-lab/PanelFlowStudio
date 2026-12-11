@@ -1,11 +1,10 @@
-"""Animated anime film from a shot list: 16:9 first frames, character voices anchored to the speaking face, H3 clips, music, one master.
+"""Animated anime film from a shot list: 16:9 first frames, Wan 2.2 clips, character voices, music, one master.
 
-Why this exists (owner's brief, 2026-11-06): the earlier video showed stills, looped (ping-pong) a few clips and put a narrator over everything.
-A film needs a different contract:
-  * every shot is its own H3 clip made from its own first frame - nothing is looped, nothing is a still;
-  * a character speaks with a voice that belongs to that character (Kokoro, one fixed voice per character), and that exact audio is anchored
-    into H3 (`MiniMaxH3AddGuide`) so the mouth is generated to the words - measured: ASR of the clip returns the line, mouth motion follows it;
-  * no narrator; the score is local ACE-Step music (see `score.py` in the film step), ducked under speech.
+A film needs a different contract from a slideshow (owner's brief, 2026-11-06):
+  * every shot is its own clip made from its own first frame - nothing is looped, nothing is a still;
+  * a character speaks with a voice that belongs to that character (Kokoro, one fixed voice per character). Wan 2.2 makes no sound and
+    does not lip-sync, so each line's wav is mixed over its silent clip by the master (`film_master.py`);
+  * no narrator over everything; the score is local ACE-Step music (see `score.py`), ducked under speech.
 
 Stages are resumable: each leaves files under `<workspace>/film/` and skips what is already there.
 """
@@ -13,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import subprocess
 import time
 from pathlib import Path
@@ -20,8 +20,7 @@ from typing import Callable
 
 import numpy as np
 
-from engine.comfyui import ComfyUIClient, ComfyWorkflowRegistry
-from engine.comfyui.art import ArtEngine
+from engine.comfyui import ComfyUIClient, wan_video
 from engine.narration.runtime import audio as rt
 from engine.original import art as art_mod
 from engine.original.animate import STATIC_CAMERA, release_ollama
@@ -29,15 +28,14 @@ from engine.original.models import OriginalStory, Panel
 from engine.original.shotspec import CharPose, ShotSpec
 
 FRAME = (1344, 768)  # every first frame is 16:9, whatever the shot size (close-ups are framed tight inside it)
-FPS = 24
-FREE_ID, VOICE_ID = "fastvideo_h3_film_free", "fastvideo_h3_film_voice"
+FPS = 24  # of the finished film; the clips themselves are wan_video.FPS
 LEAD_SEC, TAIL_SEC = 0.15, 0.45  # silence before the first word and after the last, so the mouth closes before the cut
 PEAK = 0.7  # voice peak (linear) = about -3 dBFS
 DEFAULT_VOICES = {  # character id -> (Kokoro voice, speed). Overridable per story in film/voices.json.
     "mira": ("af_bella", 1.0), "rook": ("am_adam", 1.0), "oren": ("bm_fable", 0.9), "crystal": ("af_heart", 0.8), "narrator": ("af_heart", 1.0)}
-FACELESS = {"crystal", "narrator"}  # speakers with no face: anchoring their voice makes H3 draw a mouth on them, so the picture is made with silence and the voice is mixed in at the master
+FACELESS = {"crystal", "narrator"}  # speakers with no face: their prompt must not ask for a moving mouth
 VOICE_FX = {"crystal": "aecho=0.8:0.6:90|180:0.4|0.25,highpass=f=140"}  # a disembodied echo for the crystal's voice
-HOLD = {"extreme_close": 2.3, "close": 3.0, "medium": 3.75, "wide": 4.45}  # silent-shot length by shot size (seconds, before the H3 frame grid)
+HOLD = {"extreme_close": 2.3, "close": 3.0, "medium": 3.75, "wide": 4.45}  # silent-shot length by shot size (seconds, before the frame grid)
 
 
 def film_dir(ws: Path) -> Path:
@@ -47,10 +45,10 @@ def film_dir(ws: Path) -> Path:
     return d
 
 
-def snap_frames(seconds: float) -> int:
-    """H3 renders 17k+5 frames at 24 fps (the graph's own rule: x + (5 - x % 17) % 17)."""
-    x = max(5, round(seconds * FPS))
-    return x + (5 - x % 17) % 17
+def clip_seconds(seconds: float) -> float:
+    """The shortest Wan clip (4k+1 frames at 16 fps) that covers `seconds`, at most one full clip."""
+    frames = max(5, 4 * math.ceil((round(seconds * wan_video.FPS) - 1) / 4) + 1)
+    return min(frames, wan_video.MAX_FRAMES) / wan_video.FPS
 
 
 # ------------------------------------------------------------------ first frames
@@ -130,7 +128,7 @@ def _fx(wav: Path, filt: str) -> None:
 
 
 def voice_shot(story: OriginalStory, ws: Path, panel: Panel, tts=None, voices=None) -> tuple[Path, float] | None:
-    """The shot's spoken line as one wav, padded so its length is exactly the H3 frame grid. Returns (wav, clip_seconds) or None for a silent shot."""
+    """The shot's spoken line as one wav, padded so its length is exactly a clip length. Returns (wav, clip_seconds) or None for a silent shot."""
     if not panel.dialogue:
         return None
     ln = panel.dialogue[0]
@@ -142,44 +140,29 @@ def voice_shot(story: OriginalStory, ws: Path, panel: Panel, tts=None, voices=No
     if peak > 0:
         audio = audio * (PEAK / peak)
     lead, tail = int(LEAD_SEC * rt.SR), int(TAIL_SEC * rt.SR)
-    frames = snap_frames((lead + len(audio) + tail) / rt.SR)
-    total = int(round(frames / FPS * rt.SR))
+    needed = (lead + len(audio) + tail) / rt.SR
+    if needed > wan_video.MAX_SECONDS:
+        raise ValueError(f"the line of shot {panel.id} takes {needed:.1f} s, longer than one {wan_video.MAX_SECONDS:.1f} s clip: split it into more shots")
+    seconds = clip_seconds(needed)
+    total = int(round(seconds * rt.SR))
     full = np.zeros(total, dtype=np.float32)
     full[lead:lead + len(audio)] = audio.astype(np.float32)[: max(0, total - lead)]
     out = film_dir(ws) / "voice" / f"{panel.id}.wav"
     rt.write_wav_atomic(out, full)
     if ln.speaker_id in VOICE_FX:
         _fx(out, VOICE_FX[ln.speaker_id])
-    return out, frames / FPS
+    return out, seconds
 
 
 def silent_shot(ws: Path, panel: Panel, seconds: float | None = None) -> tuple[Path, float]:
-    """A silent wav on the H3 frame grid for a shot that must carry no voice at all."""
-    seconds = seconds or snap_frames(HOLD.get(panel.shot, 3.75)) / FPS
+    """A silent wav of one clip length for a shot that must carry no voice at all."""
+    seconds = seconds or clip_seconds(HOLD.get(panel.shot, 3.75))
     out = film_dir(ws) / "voice" / f"{panel.id}.silent.wav"
     rt.write_wav_atomic(out, np.zeros(int(round(seconds * rt.SR)), dtype=np.float32))
     return out, seconds
 
 
 # ------------------------------------------------------------------ motion prompt and clips
-AGE_VOICE = {"child": "a child's high, light", "teen": "a young", "adult": "an adult", "elder": "an old, slow, warm"}
-
-
-def voice_look(c) -> str:
-    """The voice H3 should give a character, derived from the story bible (same words every shot, so the voice stays the same)."""
-    who = {"female": "woman's" if c.age_group != "teen" else "girl's", "male": "man's" if c.age_group != "teen" else "boy's"}.get(c.gender, "")
-    return f"{AGE_VOICE.get(c.age_group, 'an adult')} {who} voice, {c.personality}".replace("  ", " ")
-
-
-def native_seconds(text: str) -> float:
-    """Clip length for a line H3 will speak itself: ~2.6 words a second plus a breath before and after, on the H3 frame grid."""
-    return snap_frames(0.35 + len(text.split()) / 2.6 + 0.5) / FPS
-
-
-def _mmss(t: float) -> str:
-    return f"{int(t // 60):02d}:{t % 60:06.3f}"
-
-
 def cast_kinds(story: OriginalStory, ids: list[str]) -> dict[str, list[str]]:
     """{"woman": ["Mira"], "cat": ["Pip"]}: who is in the picture, by what the viewer would call them (the count check asks for these words)."""
     chars = {c.id: c for c in story.bible.characters}
@@ -205,64 +188,20 @@ def count_clause(story: OriginalStory, ids: list[str]) -> str:
     return f"In the picture there are {' and '.join(parts)}, and no other people or animals appear at any time."
 
 
-def multishot_prompt(story: OriginalStory, panel: Panel, camera: str | None = None) -> str:
-    """One long take with several shots inside it, in the official skeleton: `[Shot 1]` without a time, later shots `[Shot N] At MM:SS.mmm, the camera cuts to ...`.
-    Every shot closes its cast (count_clause) and keeps the camera fixed unless the shot names a move; an action that moves a subject must say which way (the director checks)."""
-    parts = []
-    for k, sh in enumerate(panel.shots):
-        cam = camera or sh.get("camera") or panel.camera or STATIC_CAMERA
-        head = "[Shot 1]" if k == 0 else f"[Shot {k + 1}] At {_mmss(float(sh['at']))}, the camera cuts to a {sh.get('framing', 'medium').replace('_', ' ')} shot."
-        parts.append(f"{head} {sh['action'].rstrip('.')}. {count_clause(story, sh.get('characters') or panel.character_ids)} The camera does {cam}.")
-    body = " ".join(parts) + " Smooth natural motion; every character keeps the same face, hair and clothes in every frame."
-    return ("For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.\n"
-            f"integrated_multimodal_description: {body}\n\noverall_soundscape: ambient sound that matches the place and the action, no speech, no singing.\n\nnon_diegetic_music: none.")
-
-
-def motion_prompt(story: OriginalStory, panel: Panel, native: bool = False, camera: str | None = None) -> str:
-    """H3 text for one shot: only the motion (the picture already carries how everyone looks, and re-describing it makes faces melt).
-    `native`: H3 speaks the line itself (no anchored voice), so the prompt names the voice and the soundscape is that voice alone."""
-    if panel.shots:
-        return multishot_prompt(story, panel, camera)
+def motion_prompt(story: OriginalStory, panel: Panel, camera: str | None = None) -> str:
+    """The video model's text for one shot: only the motion (the picture already carries how everyone looks, and re-describing it makes faces melt)."""
     names = {c.id: c.name for c in story.bible.characters}
     cam = camera or panel.camera or STATIC_CAMERA  # `camera` overrides every shot; Panel.camera is an explicit per-shot move; the default is a Static Shot
-    motion = panel.motion.rstrip(".")
-    vehicle = "flying machine" in panel.motion + panel.action
-    if vehicle:  # H3 reads "flying machine" as a real aircraft and swaps in jets or propeller planes: name what it is
-        motion = motion.replace("flying machines", "cloth-winged gliders").replace("flying machine", "cloth-winged glider")
-    parts = [f"{motion}.", f"The camera does {cam}.",
-             "Single continuous take, anime film animation, smooth natural motion, consistent character appearance in every frame."]
-    if vehicle:
-        parts.append("The vehicles are hand-built wooden gliders with big patched canvas wings in a fantasy anime world: no jets, no airplanes, no propellers, no modern aircraft.")
-    chars = {c.id: c for c in story.bible.characters}
-    if native and panel.dialogue:
-        ln = panel.dialogue[0]
-        who = names.get(ln.speaker_id, ln.speaker_id)
-        look = voice_look(chars[ln.speaker_id]) if ln.speaker_id in chars else "a natural voice"
-        if ln.speaker_id in FACELESS:  # no face to sync: the voice comes out of the picture, not from a mouth
-            parts.insert(1, f"{who} has no mouth and no face; it glows and pulses softly as its echoing voice says: \"{ln.text}\"")
-        else:
-            parts.insert(1, f"{who}'s lips move in exact sync with the words, with natural blinks, expressive eyebrows and small head movements. "
-                            f"{who} says: \"{ln.text}\"")
-        sound = f"{who} speaks the line aloud in {look}. Only the spoken voice and quiet ambience, no other speech, no singing."
-    elif panel.dialogue and panel.dialogue[0].speaker_id not in FACELESS:
-        ln = panel.dialogue[0]
-        parts.insert(1, f"{names.get(ln.speaker_id, ln.speaker_id)}'s lips move in exact sync with the words, with natural blinks, expressive eyebrows and small head movements. "
-                        f"{names.get(ln.speaker_id, ln.speaker_id)} says: \"{ln.text}\"")
-        sound = "only the spoken voice, no other sound."
+    if panel.shots:  # a take with several beats: one continuous clip performs them in order (the model cannot cut inside a clip)
+        motion = ", then ".join(sh["action"].rstrip(".") for sh in panel.shots)
+        motion = f"{motion}. {count_clause(story, panel.character_ids)}"
     else:
-        sound = "realistic sound effects that match the action (wind, footsteps, rustle, impacts, creaks), no speech, no singing."
-    return ("For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.\n"
-            f"integrated_multimodal_description: [Shot 1] {' '.join(parts)}\n\noverall_soundscape: {sound}\n\nnon_diegetic_music: none.")
-
-
-def _apply(workflow: dict, slots: dict, values: dict) -> dict:
-    import copy
-
-    g = copy.deepcopy(workflow)
-    for name, value in values.items():
-        s = slots[name]
-        g[str(s["node_id"])]["inputs"][s["input"]] = value
-    return g
+        motion = panel.motion.rstrip(".") + "."
+    parts = [motion, f"The camera does {cam}.", "Single continuous take, anime film animation, smooth natural motion, consistent character appearance in every frame."]
+    if panel.dialogue and panel.dialogue[0].speaker_id not in FACELESS:
+        who = names.get(panel.dialogue[0].speaker_id, panel.dialogue[0].speaker_id)
+        parts.insert(1, f"{who} is talking, mouth moving naturally, with blinks, expressive eyebrows and small head movements.")
+    return " ".join(parts)
 
 
 def clip_stats(path: Path) -> dict:
@@ -282,7 +221,7 @@ def clip_stats(path: Path) -> dict:
         first = g if n == 1 else first
     cap.release()
     probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,duration", "-of", "csv=p=0", str(path)], capture_output=True, text=True).stdout
-    return {"frames": n, "seconds": round(n / FPS, 2), "has_audio": "audio" in probe,
+    return {"frames": n, "seconds": round(n / wan_video.FPS, 2), "has_audio": "audio" in probe,
             "motion": round(float(np.mean(diffs)), 3) if diffs else 0.0, "motion_min_window": round(float(np.min(np.convolve(diffs, np.ones(12) / 12, "valid"))), 3) if len(diffs) > 12 else 0.0,
             "drift": round(float(np.abs(g - first).mean()), 2) if n > 1 else 0.0}
 
@@ -291,25 +230,15 @@ MIN_MOTION = 0.9  # mean frame-to-frame difference below this reads as a still p
 
 
 def make_clips(story: OriginalStory, ws: Path, ids: list[str] | None = None, seeds: dict[str, int] | None = None, client: ComfyUIClient | None = None,
-               timeout: float = 1500.0, progress: Callable[[float, str], None] = lambda p, m: None, is_cancelled: Callable[[], bool] = lambda: False,
-               free_llm_memory: bool = True, quiet: list[str] | None = None, native_voice: bool = False, camera: str | None = None) -> dict:
-    """`film/clips/<shot>.mp4` (video + its own audio) for each shot with a frame. A clip newer than its frame, voice and prompt is reused; a clip
-    that fails or comes out still is reported and the others continue. `quiet` = shots whose sound is anchored to silence: H3 sometimes invents speech
-    (an unscripted voice) in a silent shot; a retry with a new seed usually fixes it, silence always does (at the cost of its sound effects)."""
-    from engine.comfyui.service import _history_videos
-
+               timeout: float = 1800.0, progress: Callable[[float, str], None] = lambda p, m: None, is_cancelled: Callable[[], bool] = lambda: False,
+               free_llm_memory: bool = True, camera: str | None = None) -> dict:
+    """`film/clips/<shot>.mp4` (a silent Wan 2.2 clip) for each shot with a frame, and `film/voice/<shot>.wav` for each spoken line. A clip newer than
+    its frame, length and prompt is reused; a clip that fails or comes out still is reported and the others continue."""
     fd = film_dir(ws)
     client = client or ComfyUIClient()
-    registry = ComfyWorkflowRegistry(client)
-    for wid in (FREE_ID, VOICE_ID):
-        pre = registry.preflight(wid)
-        if not pre["ready"]:
-            raise RuntimeError(f"ComfyUI workflow {wid} is not ready: nodes {pre['missing_nodes']}, models {pre['missing_models']}")
-    wf = {wid: (registry.load(wid), registry.metadata(wid)["patch_slots"]) for wid in (FREE_ID, VOICE_ID)}
-    engine = ArtEngine(client, registry)
     log_path = fd / "clips.json"
     log = json.loads(log_path.read_text(encoding="utf-8")) if log_path.exists() else {}
-    tts, voices = (None, {}) if native_voice else (rt.get_default_tts(), film_voices(story, ws))  # native: H3 speaks, tts is never loaded
+    tts, voices = rt.get_default_tts(), film_voices(story, ws)
     todo = [p for p in story.panels if (not ids or p.id in ids) and (fd / "frames" / f"{p.id}.png").exists()]
     if free_llm_memory:
         release_ollama()
@@ -318,27 +247,19 @@ def make_clips(story: OriginalStory, ws: Path, ids: list[str] | None = None, see
         if is_cancelled():
             raise RuntimeError("cancelled")
         frame, out = fd / "frames" / f"{p.id}.png", fd / "clips" / f"{p.id}.mp4"
-        talks = native_voice and bool(p.dialogue)  # H3 speaks the line itself: no TTS, no anchored audio
-        spoken = None if talks else voice_shot(story, ws, p, tts, voices)
-        if spoken is None and p.id in (quiet or []) and not talks:
-            spoken = silent_shot(ws, p)
-        elif spoken is not None and p.dialogue[0].speaker_id in FACELESS:  # the voice stays in voice/<id>.wav for the master; H3 gets silence
-            spoken = silent_shot(ws, p, max(spoken[1], snap_frames(p.seconds) / FPS if p.seconds else 0))  # a long take is as long as the take, not as the voice
-        seconds = native_seconds(p.dialogue[0].text) if talks else spoken[1] if spoken else (snap_frames(p.seconds) if p.seconds else snap_frames(HOLD.get(p.shot, 3.75))) / FPS
-        prompt = motion_prompt(story, p, native=talks, camera=camera)
-        seed = (seeds or {}).get(p.id, int(hashlib.sha256(f"{story.bible.premise.title}|{p.id}|clip".encode()).hexdigest()[:12], 16))
-        sig = hashlib.sha256(f"{prompt}|{seed}|{seconds}|{frame.stat().st_mtime_ns}|{spoken[0].stat().st_mtime_ns if spoken else 0}".encode()).hexdigest()[:16]
-        if out.exists() and log.get(p.id, {}).get("sig") == sig:
-            reused.append(p.id)
-            continue
         progress((n - 1) / len(todo), f"Clip {p.id} ({n}/{len(todo)})")
-        (workflow, _sha), slots = wf[VOICE_ID if spoken else FREE_ID]
-        values = {"prompt": prompt, "seed": seed, "filename_prefix": f"video/film_{p.id}", "reference_image": client.upload_image(frame), "duration": seconds}
-        if spoken:
-            values["voice_audio"] = client.upload_audio(spoken[0])
         started = time.monotonic()
         try:
-            raw, prompt_id, _ = engine.run(_apply(workflow, slots, values), timeout=timeout, is_cancelled=is_cancelled, collect=_history_videos)
+            spoken = voice_shot(story, ws, p, tts, voices)
+            seconds = spoken[1] if spoken else clip_seconds(p.seconds or HOLD.get(p.shot, 3.75))
+            prompt = motion_prompt(story, p, camera=camera)
+            seed = (seeds or {}).get(p.id, int(hashlib.sha256(f"{story.bible.premise.title}|{p.id}|clip".encode()).hexdigest()[:12], 16))
+            sig = hashlib.sha256(f"{prompt}|{seed}|{seconds}|{frame.stat().st_mtime_ns}".encode()).hexdigest()[:16]
+            if out.exists() and log.get(p.id, {}).get("sig") == sig:
+                reused.append(p.id)
+                continue
+            raw = wan_video.make_clip(prompt, seed=seed, seconds=seconds, first=frame, client=client, timeout=timeout,
+                                      prefix=f"video/film_{p.id}", is_cancelled=is_cancelled)
         except Exception as exc:
             if str(exc).startswith("Image generation cancelled"):
                 raise RuntimeError("cancelled")
@@ -346,7 +267,7 @@ def make_clips(story: OriginalStory, ws: Path, ids: list[str] | None = None, see
             continue
         out.write_bytes(raw)
         stats = clip_stats(out)
-        log[p.id] = {"sig": sig, "seed": seed, "seconds": seconds, "prompt": prompt, "workflow": VOICE_ID if spoken else FREE_ID, "prompt_id": prompt_id, "native_voice": talks,
+        log[p.id] = {"sig": sig, "seed": seed, "seconds": seconds, "prompt": prompt, "workflow": wan_video.I2V_ID,
                      "elapsed_s": round(time.monotonic() - started, 1), "stats": stats}
         log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
         done.append(p.id)

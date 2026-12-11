@@ -1,8 +1,8 @@
 /* ChronoFlow "New Video": start-mode wizard + the per-shot approval gate.
  * The tables mirror engine/chronoflow/start_modes.py (keep them in step). Pure functions first (unit-tested in tests/js), DOM wiring in mount(). */
 (function (root) {
-  const SEG_SECONDS = 5.17, MAX_SECONDS = 600;
-  const SLOTS = { text: [], first: ['first'], from_video: ['first'], first_last: ['first', 'last'], last: ['last'], reference: ['ref1', 'ref2'] };
+  const SEG_SECONDS = 5.06, MAX_SECONDS = 600;
+  const SLOTS = { text: [], first: ['first'], from_video: ['first'], first_last: ['first', 'last'], last: ['last'] };
 
   function slotsFor(mode) {
     if (!(mode in SLOTS)) throw new Error(`unknown start mode '${mode}'`);
@@ -52,7 +52,7 @@
   function newCard(scenes) {
     const last = scenes[scenes.length - 1] || {}, n = scenes.length, mode = last.start_mode || 'text';
     return { shot_index: n + 1, title: `Shot ${n + 1}`, shot_type: 'Medium Tracking', duration: SEG_SECONDS, start_mode: mode,
-      workflow: { reference: 'reference', first_last: 'flf2v' }[mode] || 'sliding_window', prompt: '', first_frame: '', last_frame: '', ref_images: [], first_prompt: '', last_prompt: '',
+      workflow: { first_last: 'flf2v' }[mode] || 'sliding_window', prompt: '', first_frame: '', last_frame: '', ref_images: [], first_prompt: '', last_prompt: '',
       state: 'empty', approved: false, inherits_tail: n >= 1 && ['text', 'first', 'from_video'].includes(mode), width: last.width || 1344, height: last.height || 768, lora_choice: last.lora_choice || '4step', folder_id: null };
   }
   function chainKeyframe(scenes, i) {  // the end picture of a first+last card is offered as the start of the next one (never over a picture the user chose)
@@ -109,40 +109,28 @@
 
   // ---- card helpers (mirror engine/chronoflow/start_modes.py so a card can say what it still needs before the server is asked)
   const CHAINED_MODES = ['text', 'first', 'from_video'];
-  const MODE_LABEL = { text: 'Text only', first: 'First frame', first_last: 'First + last', last: 'Last frame only', reference: 'Reference', from_video: 'From a video' };
-  const SLOT_LABEL = { first: 'First frame', last: 'Last frame', ref1: 'Reference 1', ref2: 'Reference 2' };
+  const MODE_LABEL = { text: 'Text only', first: 'First frame', first_last: 'First + last', last: 'Last frame only', from_video: 'From a video' };
+  const SLOT_LABEL = { first: 'First frame', last: 'Last frame' };
 
-  function getSlot(s, slot) {
-    if (slot === 'first') return s.first_frame || '';
-    if (slot === 'last') return s.last_frame || '';
-    return (s.ref_images || [])[slot === 'ref1' ? 0 : 1] || '';
-  }
+  const getSlot = (s, slot) => (slot === 'first' ? s.first_frame : s.last_frame) || '';
   function setSlot(s, slot, name) {
     if (slot === 'first') s.first_frame = name;
-    else if (slot === 'last') s.last_frame = name;
-    else {
-      const refs = (s.ref_images || []).slice();
-      if (slot === 'ref2' && !refs[0]) throw new Error('Add reference 1 before reference 2');
-      refs[slot === 'ref1' ? 0 : 1] = name;
-      s.ref_images = refs.filter(Boolean); // never leave a hole: the server reads the list in order
-    }
+    else s.last_frame = name;
   }
   function effectiveMode(s, i) {
     if (s.start_mode === 'from_video' || (s.start_mode === 'text' && i >= 1 && s.inherits_tail)) return 'first';
     return s.start_mode;
   }
   function missingInputs(s, i) {
-    const need = { text: [], first: ['first'], first_last: ['first', 'last'], last: ['last'], reference: ['ref1'] }[effectiveMode(s, i)];
+    const need = { text: [], first: ['first'], first_last: ['first', 'last'], last: ['last'] }[effectiveMode(s, i)];
     const out = need.filter((k) => !getSlot(s, k));
     if (out.includes('first') && s.inherits_tail) out.splice(out.indexOf('first'), 1); // the tail frame is supplied at render time
     if (!(s.prompt || '').trim()) out.push('prompt');
     return out;
   }
-  function sizeWarning(s, i) {
-    const m = effectiveMode(s, i);
-    if (m !== 'text' && m !== 'reference') return '';
-    const portrait = (s.height || 768) > (s.width || 1344), size = portrait ? '544×960' : '960×544', want = portrait ? '768×1344' : '1344×768';
-    return (s.width || 1344) * (s.height || 768) > 960 * 544 ? `Renders at ${size}, smaller than this video's ${want}` : '';
+  function sizeWarning(s) {
+    const w = s.width || 1344, h = s.height || 768, size = h > w ? '480×832' : '832×480';
+    return w * h > 832 * 480 ? `Renders at ${size}, smaller than this video's ${w}×${h}` : '';
   }
   function setMode(scenes, i, mode) {
     const s = scenes[i];
@@ -209,7 +197,7 @@
           plan.scenes.forEach((s, i) => { s.prompt = d.prompts[i]; s.state = 'ready'; });
         }
         const portrait = document.querySelector('input[name="nvFormat"]:checked').value === 'portrait';
-        plan.scenes.forEach((s) => Object.assign(s, { width: portrait ? 768 : 1344, height: portrait ? 1344 : 768, lora_choice: $('nvSpeed').value }));
+        plan.scenes.forEach((s) => Object.assign(s, { width: portrait ? 768 : 1344, height: portrait ? 1344 : 768, lora_choice: '4step' }));
         await cfg.onPlanReady(plan);
       } catch (e) {
         err(e.message || String(e));
@@ -378,7 +366,7 @@
       : '<div class="nv-note">No harvested motions yet. Harvest one in Library → Motions (real footage you have the rights to).</div>';
     const pics = L.pics.length ? `<div class="nv-grid">${L.pics.map((p) => `<button type="button" class="nv-thumb" style="${sel.character === p.name ? 'outline:2px solid #46d6a3' : ''}" onclick="NewVideo.motionSelect('character','${e(p.name)}')" title="${e(p.label || p.name)}"><img src="${e(ctx.media(p.name, 'input'))}" alt=""></button>`).join('')}</div>` : '<div class="nv-note">No pictures yet. Upload one on the card first.</div>';
     const pv = pending.preview ? `<div class="nv-row" style="gap:8px;margin:6px 0"><img src="${e(ctx.media(pending.preview.ref_first || pending.preview.pose_first, 'input'))}" style="width:48%;background:#000;border-radius:4px" alt="start pose"><img src="${e(ctx.media(pending.preview.ref_last || pending.preview.pose_last, 'input'))}" style="width:48%;background:#000;border-radius:4px" alt="end pose"></div>` : '';
-    host.innerHTML = `<div class="nv-note" style="margin-bottom:6px">Takes the start and end frame of the harvested footage and draws your character in those two poses. The video model then invents the movement between the two pictures.</div>
+    host.innerHTML = `<div class="nv-note" style="margin-bottom:6px">Previews the start and end poses of the harvested footage. Drawing your character into those poses is not available.</div>
       <b style="font-size:.8rem">1. Motion</b>${motions}
       <b style="font-size:.8rem">2. Character picture</b>${pics}
       <div class="nv-row" style="gap:8px;margin:8px 0;align-items:center"><label style="font-size:.78rem">Start at <input type="number" min="0" max="99" value="${sel.start}" style="width:56px" onchange="NewVideo.motionField('start',this.value)"> %</label>
@@ -387,7 +375,7 @@
       ${pv}<div style="min-height:1.2em;font-size:.78rem;color:#9aa6d0;margin:6px 0">${e(pending.msg || '')}</div>
       <div class="nv-row" style="justify-content:space-between"><button type="button" class="btn-tool" onclick="NewVideo.closePanel()">Cancel</button>
         <span><button type="button" class="btn-tool" ${pending.busy ? 'disabled' : ''} onclick="NewVideo.motionRun(false)">Preview poses</button>
-        <button type="button" class="btn-primary" style="width:auto;padding:8px 18px" ${pending.busy ? 'disabled' : ''} onclick="NewVideo.motionRun(true)" title="Experimental: look at both pictures before rendering">Build first + last pictures (experimental)</button></span></div>`;
+        </span></div>`;
   }
 
   const cardApi = {

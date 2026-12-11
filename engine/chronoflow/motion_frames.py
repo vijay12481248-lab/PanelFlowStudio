@@ -1,13 +1,7 @@
 """Motion Bank -> ChronoFlow: turn a stored motion into the first and last picture of a "First + last" card.
 
-A motion is a skeleton sequence. H3 cannot read skeletons, and neither can the image model: drawn skeletons were tried as the pose picture
-(measured 2026-11-17) and the model either painted the skeleton lines onto the character or drew the skeleton next to it, with a pose that
-did not match. What works is the proven pose transfer with a real picture: the start and end frames of the harvested video are put on the
-card's canvas and the chosen character takes their poses (`<Picture 1>` the character, `<Picture 2>` the video frame, see docs/H3_IMAGE_EDIT.md).
-Skeleton pictures are only drawn as a quick preview for choosing the range. The card then renders first -> last like any other First + last card. This gives the two poses, not the
-path between them: the video model decides the in-between motion.
-
-Pure helpers (no GPU) come first; `stylize_pose` is the only function that talks to ComfyUI.
+A motion is a skeleton sequence. This module picks the two keyframes, draws skeleton previews for choosing the range and puts the
+real source frames on the card's canvas. Drawing a chosen character into those poses was pose transfer and has been removed.
 """
 from __future__ import annotations
 
@@ -104,54 +98,3 @@ def png_bytes(rgb: np.ndarray) -> bytes:
     buf = io.BytesIO()
     Image.fromarray(rgb).save(buf, format="PNG")
     return buf.getvalue()
-
-
-def stylize_pose(
-    character_png: bytes,
-    pose_png: bytes,
-    hint: str = "",
-    *,
-    seed: int = 20261117,
-    timeout_s: float = 1800.0,
-    prefix: str = "panelflow/chronoflow_motion",
-) -> Tuple[bytes, str]:
-    """Put the character of `character_png` into the pose of `pose_png` (H3-Image edit). Returns (png, caption used)."""
-    from engine.comfyui import ComfyUIClient, ComfyUIError, ComfyWorkflowRegistry, WorkflowRegistryError
-    from engine.comfyui.art import ArtEngine, EDIT_WORKFLOW_ID
-    from engine.comfyui.edit_prompt import compose_transfer_prompt, release_local_model
-    from engine.comfyui.service import ComfyImageGenerationError, h3_edit_size
-
-    with Image.open(io.BytesIO(pose_png)) as pose_img:
-        width, height = h3_edit_size(*pose_img.size)
-        pose_img = pose_img.convert("RGB")
-        if (width, height) != pose_img.size:
-            pose_img = pose_img.resize((width, height), Image.Resampling.LANCZOS)
-        scaled = io.BytesIO()
-        pose_img.save(scaled, format="PNG")
-        pose_scaled = scaled.getvalue()
-    with Image.open(io.BytesIO(character_png)) as art:
-        flat = io.BytesIO()
-        art.convert("RGB").save(flat, format="PNG")
-        character_flat = flat.getvalue()
-
-    client = ComfyUIClient()
-    registry = ComfyWorkflowRegistry(client)
-    try:
-        registry.load(EDIT_WORKFLOW_ID)
-        preflight = registry.preflight(EDIT_WORKFLOW_ID)
-    except (ComfyUIError, WorkflowRegistryError) as exc:
-        raise ComfyImageGenerationError(str(exc)) from exc
-    if not preflight["ready"]:
-        raise ComfyImageGenerationError(
-            f"ComfyUI workflow preflight failed: missing nodes={preflight['missing_nodes']}, missing models={preflight['missing_models']}"
-        )
-
-    caption = compose_transfer_prompt(character_flat, pose_scaled, hint)
-    release_local_model()  # the local model and the H3 checkpoint do not fit in VRAM together
-    try:
-        art_image = ArtEngine(client, registry).edit(
-            caption, [character_flat, pose_scaled], width=width, height=height, seed=seed, prefix=prefix, timeout=timeout_s,
-        )
-    except (ComfyUIError, WorkflowRegistryError, ValueError) as exc:
-        raise ComfyImageGenerationError(str(exc)) from exc
-    return art_image.png, caption

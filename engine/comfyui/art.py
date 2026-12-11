@@ -32,12 +32,10 @@ ZIMAGE_WORKFLOW_ID = "zimage_turbo"  # Z-Image Turbo: the text-to-image model.
 ART_WORKFLOW_ID = ZIMAGE_WORKFLOW_ID
 GAME_SPRITE_WORKFLOW_ID = "zimage_gamedev_sprites"  # Z-Image Turbo + trained game-dev sprite/platform LoRA
 GAME_CONTROLNET_WORKFLOW_ID = "zimage_gamedev_controlnet"  # Z-Image Turbo + game-dev LoRA + ControlNet Union 2.1
-# Qwen Image 2.1 Turbo is under the non-commercial Qwen Research Licence, so it stopped being the art model on 2026-11-16. Its id survives only so the
-# opt-in refine / inpaint code that was built on its weights can say clearly that it is gone; it is not an image workflow any more.
+# Retired 2026-11-16 (non-commercial licence). The id survives only so old requests get a clear answer.
 LEGACY_QWEN_WORKFLOW_ID = "qwen_image_21"
-EDIT_WORKFLOW_ID = "minimax_h3_image_edit"  # MiniMax-H3-Image: edit an existing picture from a written instruction
-# What an image job may run. Z-Image Turbo is the default everywhere; the H3-Image graph with no picture bound
-# (the same registered graph as the edit, not a second text_to_image entry) is chosen per job by its caller.
+EDIT_WORKFLOW_ID = "zimage_edit"  # Z-Image image-to-image: the prompt describes the finished picture
+# What an image job may run. Z-Image Turbo is the default everywhere.
 IMAGE_WORKFLOW_IDS = (ART_WORKFLOW_ID, EDIT_WORKFLOW_ID, GAME_SPRITE_WORKFLOW_ID, GAME_CONTROLNET_WORKFLOW_ID)
 REFINE_RETIRED = ("Auto-refine was built on Qwen Image 2.1, which is retired (non-commercial licence); turn it off. "
                   "It stays off until the review -> repair loop is rebuilt on the current art model.")
@@ -93,6 +91,12 @@ def _patch_workflow(
         values["negative_prompt"] = negative_prompt or ""
     if duration is not None and "duration" in patch_slots:
         values["duration"] = duration
+    if duration is not None and "length" in patch_slots:  # Wan graphs take a frame count, and a silent audio track of the same length
+        from engine.comfyui.wan_video import FPS, wan_frames
+
+        values["length"] = wan_frames(duration)
+        if "audio_seconds" in patch_slots:
+            values["audio_seconds"] = values["length"] / FPS
     if "width" in patch_slots:
         values["width"] = width
     if "height" in patch_slots:
@@ -142,6 +146,8 @@ def _patch_workflow(
             optional_unsupplied.add(extra_ref_slot)
     if duration is None and "duration" in patch_slots:
         optional_unsupplied.add("duration")
+    if duration is None:
+        optional_unsupplied.update(name for name in ("length", "audio_seconds") if name in patch_slots)
     if reference_weight is None and "reference_weight" in patch_slots:
         optional_unsupplied.add("reference_weight")
     if denoise is None and "denoise" in patch_slots:
@@ -329,8 +335,8 @@ class ArtEngine:
         self._ready: set[str] = set()
 
     def accepts_reference(self, workflow_id: str) -> bool:
-        """True when `generate` can bind a reference picture for this image workflow (only the H3 edit graph does)."""
-        return workflow_id == ART_WORKFLOW_ID or "reference_image" in self.registry.metadata(workflow_id)["patch_slots"]
+        """True when `generate` can bind a reference picture for this image workflow."""
+        return "reference_image" in self.registry.metadata(workflow_id)["patch_slots"]
 
     def require_ready(self, workflow_id: str = ART_WORKFLOW_ID) -> None:
         if workflow_id in self._ready:
@@ -513,14 +519,12 @@ class ArtEngine:
         progress: Callable[[float, str], None] | None = None,
         client_id: str | None = None,
     ) -> ArtImage:
-        """Edit a picture with a written instruction, through the approved MiniMax-H3-Image workflow.
+        """Image-to-image through Z-Image: redraw the one picture in `reference_images` towards `prompt`.
 
-        One checkpoint does both jobs: the picture in `reference_images` is the one being edited
-        (the first one), and any others are references the instruction may refer to. The prompt is
-        what the picture should become; the model does the rest.
+        The prompt describes the finished picture; Z-Image does not follow instructions and takes no extra reference pictures.
         """
-        if not reference_images:
-            raise ComfyImageGenerationError("Editing needs at least one picture to edit")
+        if len(reference_images) != 1:
+            raise ComfyImageGenerationError("Z-Image edits exactly one picture; extra reference or pose pictures are not supported")
         workflow, workflow_sha256 = self.registry.load(EDIT_WORKFLOW_ID)
         metadata = self.registry.metadata(EDIT_WORKFLOW_ID)
         policy = metadata["dimension_policy"]
@@ -538,7 +542,7 @@ class ArtEngine:
             height,
             seed,
             prefix,
-            reference_images=names,  # the first picture is the one being edited
+            reference_image=names[0],
         )
         if progress:
             progress(0.05, f"Verified workflow {EDIT_WORKFLOW_ID}")

@@ -399,7 +399,7 @@ def pictures(ctx: StageContext) -> dict:
     if img_provider == "meta_ai":
         img_provider = "zimage_turbo"
     _WEB_IMAGE_PORTALS = {"gemini", "chatgpt", "qwen", "grok", "google_flow"}
-    want_frontier_images = (use_frontier_images and img_provider not in ("zimage_turbo", "minimax_h3_image_edit", "local", "comfyui")) or (img_provider in _WEB_IMAGE_PORTALS)
+    want_frontier_images = (use_frontier_images and img_provider not in ("zimage_turbo", "local", "comfyui")) or (img_provider in _WEB_IMAGE_PORTALS)
 
     if want_frontier_images:
         mod = reel_module()

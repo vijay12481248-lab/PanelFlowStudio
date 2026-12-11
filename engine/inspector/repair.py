@@ -22,7 +22,7 @@ from engine.inspector.mask_gen import DefectMaskGenerator
 from engine.inspector.schema import DefectRecord, QualityDecision
 
 logger = logging.getLogger("panelflow.inspector.repair")
-INPAINT_WORKFLOW_ID = "anime_sdxl_inpaint"
+INPAINT_WORKFLOW_ID = "zimage_inpaint"
 SEED_STEP = 7919
 
 
@@ -364,7 +364,7 @@ class ImageRepairEngine:
         seed: int,
         denoise: float = 0.68,
     ) -> bytes:
-        """Patches and dispatches the anime_sdxl_inpaint ComfyUI workflow."""
+        """Patches and dispatches the zimage_inpaint ComfyUI workflow."""
         if self.art_engine is None:
             raise RuntimeError("ArtEngine is not configured.")
 

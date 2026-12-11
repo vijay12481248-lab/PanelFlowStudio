@@ -10,7 +10,6 @@ const noop = () => {};
 const inspector = (over: Partial<AiInspectorProps>): AiInspectorProps => ({
   mode: "edit", onMode: noop, isProject: true, busy: false, progress: 0, statusText: "", error: null,
   prompt: "", onPrompt: noop, seed: 1, onSeed: noop, onEdit: noop,
-  pose: { imageData: null, fileName: "", note: "", onNote: noop, onFile: noop, onSubmit: noop },
   inpaint: {
     tool: "brush", onTool: noop, brushSize: 40, onBrushSize: noop, brushOpacity: 0.85, onBrushOpacity: noop,
     maskColors: [{ id: "a", label: "Rose", hex: "#f2667a" }], maskColorIndex: 0, onMaskColor: noop,
@@ -26,21 +25,15 @@ test("the page rail shows every page and all of them can be opened", () => {
   assert.ok(html.includes('aria-current="page"'));
 });
 
-test("story panels can only be inpainted: Edit and Pose are locked", () => {
+test("story panels can only be inpainted: Edit is locked", () => {
   const html = renderToStaticMarkup(<AiInspector {...inspector({ isProject: false, mode: "inpaint" })} />);
-  assert.equal((html.match(/title="Needs a project picture"/g) || []).length, 2);
-  assert.ok(html.includes("qwen_image_21_inpaint"));
+  assert.equal((html.match(/title="Needs a project picture"/g) || []).length, 1);
+  assert.ok(html.includes("zimage_inpaint"));
 });
 
-test("the pose mode needs a picture before it can run, and names the workflow", () => {
-  const empty = renderToStaticMarkup(<AiInspector {...inspector({ mode: "pose" })} />);
-  assert.ok(empty.includes("Transfer pose &amp; camera") && empty.includes("minimax_h3_image_edit"));
-  assert.match(empty, /<button[^>]*disabled=""[^>]*>[^]*Transfer pose/);
-  const ready = renderToStaticMarkup(
-    <AiInspector {...inspector({ mode: "pose", pose: { imageData: "data:image/png;base64,AA", fileName: "p.png", note: "", onNote: noop, onFile: noop, onSubmit: noop } })} />,
-  );
-  assert.ok(ready.includes("p.png"));
-  assert.doesNotMatch(ready, /<button[^>]*disabled=""[^>]*><svg[^>]*><\/svg><span>Transfer pose/);
+test("the edit mode names the Z-Image workflow and offers no pose transfer", () => {
+  const html = renderToStaticMarkup(<AiInspector {...inspector({ mode: "edit", prompt: "a stormy sky" })} />);
+  assert.ok(html.includes("zimage_edit") && !html.includes("Pose &amp; camera"));
 });
 
 test("the inpaint button asks for a mask first", () => {

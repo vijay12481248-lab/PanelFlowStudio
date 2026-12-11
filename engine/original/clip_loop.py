@@ -125,7 +125,7 @@ def apply_lever(lever: str, settings: dict, n: int, axis: str = "") -> dict:
 
 
 def baseline_settings(story: OriginalStory, ws: Path, sid: str) -> dict:
-    """What the shot was made with: seed and voice mode (clips.json, else the default seed film.make_clips would use), motion text, first-frame attempt."""
+    """What the shot was made with: seed (clips.json, else the default seed film.make_clips would use), motion text, first-frame attempt."""
     log = ws / "film" / "clips.json"
     entry = json.loads(log.read_text(encoding="utf-8")).get(sid, {}) if log.exists() else {}
     seed = entry.get("seed") or int(hashlib.sha256(f"{story.bible.premise.title}|{sid}|clip".encode()).hexdigest()[:12], 16)
@@ -134,7 +134,7 @@ def baseline_settings(story: OriginalStory, ws: Path, sid: str) -> dict:
     frame = json.loads(flog.read_text(encoding="utf-8")).get(sid, {}).get("attempt", 0) if flog.exists() else 0
     m = re.search(r"The camera does (.+?)\. Single continuous take", entry.get("prompt", ""))  # the sentence the clip was really made with (older clips used a push-in)
     camera = m.group(1) if m else ((panel.camera if panel else "") or STATIC_CAMERA)
-    return {"seed": seed, "camera": camera, "native_voice": bool(entry.get("native_voice")), "motion": panel.motion if panel else "", "shots": [dict(x) for x in panel.shots] if panel else [], "frame_attempt": frame,
+    return {"seed": seed, "camera": camera, "motion": panel.motion if panel else "", "shots": [dict(x) for x in panel.shots] if panel else [], "frame_attempt": frame,
             "frame_shot": panel.shot if panel else None}
 
 
@@ -166,7 +166,7 @@ def film_generate(story: OriginalStory, ws: Path, sid: str, runner=None, baselin
             shutil.copy2(ws / "film" / "frames" / f"{sid}.png", work / "film" / "frames" / f"{sid}.png")
         if (ws / "film" / "voices.json").exists():
             shutil.copy2(ws / "film" / "voices.json", work / "film" / "voices.json")
-        res = film.make_clips(story2, work, ids=[sid], seeds={sid: settings["seed"]}, native_voice=settings["native_voice"], camera=settings.get("camera"))
+        res = film.make_clips(story2, work, ids=[sid], seeds={sid: settings["seed"]}, camera=settings.get("camera"))
         if res["failed"]:
             raise RuntimeError(f"generation failed: {res['failed']}")
         return work / "film" / "clips" / f"{sid}.mp4"
@@ -178,7 +178,7 @@ def _brief(report: dict) -> dict:
 
 
 def improve_clip(sid: str, ws: Path, generate: Generate, settings: dict, *, attempts: int = 3, expect_camera: str = "static", act_on_suspected: bool = False,
-                 apply: bool = False, expect_audio: bool = True, levers: frozenset = DEFAULT_LEVERS, planned_cuts: list[float] | None = None, now: Callable[[], float] = time.monotonic) -> dict:
+                 apply: bool = False, expect_audio: bool = False, levers: frozenset = DEFAULT_LEVERS, planned_cuts: list[float] | None = None, now: Callable[[], float] = time.monotonic) -> dict:
     """Run the loop for shot `sid`. `generate(work_dir, settings)` returns the new clip; `settings` are the shot's current settings (`baseline_settings`).
     Returns {"best": path, "report": best report, "history": [...], "stopped": reason}."""
     fd = ws / "film"

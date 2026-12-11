@@ -400,7 +400,7 @@ def test_reference_assets_reach_the_art_engine_and_are_recorded(tmp_path, monkey
     monkeypatch.setattr(service, "ComfyWorkflowRegistry", lambda *a, **k: None)
     engine, db = _reference_fixture(tmp_path)
     try:
-        service.generate_image_operation(db, lambda *_: None, lambda: False, project_id="project", workflow_id=service.ART_WORKFLOW_ID,
+        service.generate_image_operation(db, lambda *_: None, lambda: False, project_id="project", workflow_id=service.EDIT_WORKFLOW_ID,
                                          prompt="same hero, running", negative_prompt="", width=64, height=64, seed=1,
                                          reference_asset_ids=["hero"])
         assert seen["reference_images"] == [tmp_path / "generated" / "comfyui" / "hero.png"]
@@ -416,44 +416,13 @@ def test_reference_assets_reach_the_art_engine_and_are_recorded(tmp_path, monkey
         engine.dispose()
 
 
-def test_an_h3_image_job_draws_at_the_working_size_and_stores_the_size_that_was_asked_for(tmp_path, monkeypatch):
-    import types
-
-    from engine.comfyui.art import ArtImage
-
-    seen, released = {}, []
-
-    class FakeArt:
-        def __init__(self, *a, **k):
-            pass
-
-        def generate(self, prompt, negative, width, height, *a, **k):
-            seen.update(k, size=(width, height))
-            buf = io.BytesIO()
-            Image.new("RGB", (width, height), "red").save(buf, "PNG")
-            return ArtImage(png=buf.getvalue(), width=width, height=height, prompt_id="p1", workflow_id=k["workflow_id"],
-                            workflow_sha256="a" * 64, model_files=["m"],
-                            source_output={"filename": "k.png", "subfolder": "", "type": "output"}, seed=1)
-
-    monkeypatch.setattr(service, "ArtEngine", FakeArt)
-    monkeypatch.setattr(service, "release_local_model", lambda: released.append(True))
-    monkeypatch.setattr(service, "ComfyUIClient", lambda: types.SimpleNamespace(base_url="http://x/"))
-    monkeypatch.setattr(service, "ComfyWorkflowRegistry", lambda *a, **k: None)
+def test_a_removed_workflow_id_is_refused(tmp_path):
     engine, db = _reference_fixture(tmp_path)
-    kw = dict(project_id="project", workflow_id=service.EDIT_WORKFLOW_ID, prompt="a lamp on a table", negative_prompt="", seed=1)
     try:
-        out = service.generate_image_operation(db, lambda *_: None, lambda: False, width=1344, height=768, **kw)
-        assert seen["size"] == service.h3_edit_size(1344, 768) == (2720, 1536) and seen["workflow_id"] == service.EDIT_WORKFLOW_ID
-        assert released == [True]  # the local model leaves the VRAM first
-        new = db.query(AssetRecord).filter(AssetRecord.id == out["asset_id"]).one()
-        with Image.open(tmp_path / new.relative_path) as stored:
-            assert stored.size == (new.width, new.height) == (out["width"], out["height"]) == (1344, 768)
-        assert (new.provenance["drawn_width"], new.provenance["drawn_height"]) == (2720, 1536)
-        assert new.provenance["workflow_id"] == service.EDIT_WORKFLOW_ID
-        with pytest.raises(service.ComfyImageGenerationError, match="retired"):
-            service.generate_image_operation(db, lambda *_: None, lambda: False, width=1344, height=768, refine=True, **kw)
-        with pytest.raises(service.ComfyImageGenerationError, match="Image workflows"):
-            service.generate_image_operation(db, lambda *_: None, lambda: False, width=1344, height=768, **{**kw, "workflow_id": "anime_sdxl"})
+        for gone in ("anime_sdxl", "minimax_h3_image_edit", "qwen_image_21"):
+            with pytest.raises(service.ComfyImageGenerationError, match="Image workflows"):
+                service.generate_image_operation(db, lambda *_: None, lambda: False, project_id="project", workflow_id=gone,
+                                                 prompt="a lamp", negative_prompt="", width=64, height=64, seed=1)
     finally:
         db.close()
         engine.dispose()
@@ -524,15 +493,16 @@ def _clip_fixture(tmp_path, monkeypatch, video=None):
     """A project with a stored picture, the GPU render faked (it records how it was called), everything else real."""
     import types
 
-    from engine.original import animate, h3_modes
+    from engine.comfyui import wan_video
+    from engine.original import animate
 
     calls = {}
 
-    def fake_make_clip(mode, prompt, **kw):
-        calls.update(mode=mode, prompt=prompt, **kw)
+    def fake_make_clip(prompt, **kw):
+        calls.update(prompt=prompt, **kw)
         return video if video is not None else _mp4(tmp_path)
 
-    monkeypatch.setattr(h3_modes, "make_clip", fake_make_clip)
+    monkeypatch.setattr(wan_video, "make_clip", fake_make_clip)
     monkeypatch.setattr(animate, "release_ollama", lambda: calls.update(ollama_released=True))
     monkeypatch.setattr(service, "ComfyUIClient", lambda: types.SimpleNamespace(base_url="http://x/"))
     monkeypatch.setattr(service, "ComfyWorkflowRegistry", lambda *a, **k: types.SimpleNamespace(load=lambda wid: ({}, "b" * 64)))
@@ -549,13 +519,13 @@ def test_one_picture_makes_an_image_to_video_clip_that_is_stored_as_an_asset(tmp
     calls, engine, db = _clip_fixture(tmp_path, monkeypatch)
     try:
         out = _run_clip(db)
-        assert calls["mode"] == "i2va" and calls["first"] == tmp_path / "generated" / "comfyui" / "hero.png" and calls["last"] is None
-        assert "<Picture 1>" in calls["prompt"] and "The hero runs in place" in calls["prompt"] and calls["ollama_released"]
+        assert calls["first"] == tmp_path / "generated" / "comfyui" / "hero.png" and calls["last"] is None
+        assert "<Picture 1>" not in calls["prompt"] and "The hero runs in place" in calls["prompt"] and calls["ollama_released"]
         asset = db.query(AssetRecord).filter(AssetRecord.id == out["asset_id"]).one()
         assert asset.asset_type == "COMFYUI_GENERATED_VIDEO" and asset.content_type == "video/mp4"
         assert (asset.width, asset.height, out["frames"]) == (64, 48, 6)
         assert (tmp_path / asset.relative_path).stat().st_size == asset.byte_size == out["byte_size"]
-        assert asset.provenance["workflow_id"] == "fastvideo_h3_film_free" and asset.provenance["workflow_sha256"] == "b" * 64
+        assert asset.provenance["workflow_id"] == "wan22_14b_i2v_fast" and asset.provenance["workflow_sha256"] == "b" * 64
         assert asset.provenance["seed"] == 7 and asset.provenance["first_asset_id"] == "hero"
     finally:
         db.close()
@@ -567,8 +537,7 @@ def test_the_same_picture_as_first_and_last_frame_makes_a_loop(tmp_path, monkeyp
     try:
         out = _run_clip(db, last_asset_id="hero")
         hero = tmp_path / "generated" / "comfyui" / "hero.png"
-        assert calls["mode"] == "fl2va" and calls["first"] == hero and calls["last"] == hero and out["mode"] == "fl2va"
-        assert "2.33-second mark" in calls["prompt"]  # the alignment line uses the length H3 really renders, not the 2.3 asked for
+        assert calls["first"] == hero and calls["last"] == hero and out["mode"] == "flf2v"
     finally:
         db.close()
         engine.dispose()
@@ -588,7 +557,7 @@ def test_clip_failures_leave_no_asset_and_no_file(tmp_path, monkeypatch):
             _run_clip(db, last_asset_id="nope")
         with pytest.raises(service.H3ClipGenerationError, match="cancelled"):
             _run_clip(db, is_cancelled=lambda: True)
-        assert "mode" not in calls  # none of those reached the GPU
+        assert "prompt" not in calls  # none of those reached the GPU
     finally:
         db.close()
         engine.dispose()

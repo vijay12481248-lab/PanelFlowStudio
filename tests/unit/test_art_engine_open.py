@@ -20,7 +20,8 @@ def test_zimage_is_the_art_model_and_hidream_klein_and_qwen_are_not_selectable()
     assert not (COMFY / "workflows" / "hidream_i1_fast.api.json").exists()
     for wid in TEXT_TO_IMAGE:
         assert wid in art_mod.IMAGE_WORKFLOW_IDS
-    for retired in (LEGACY_QWEN_WORKFLOW_ID, "flux2_klein_4b", "flux2_klein_4b_ref"):
+    assert LEGACY_QWEN_WORKFLOW_ID not in REGISTRY  # Qwen Image weights deleted (licence)
+    for retired in ("flux2_klein_4b", "flux2_klein_4b_ref"):
         assert retired not in art_mod.IMAGE_WORKFLOW_IDS and REGISTRY[retired]["purpose"].startswith("retired")
 
 

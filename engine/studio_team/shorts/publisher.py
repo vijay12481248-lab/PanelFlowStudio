@@ -20,10 +20,8 @@ from ..approvals import gates_ready
 LICENCES: Dict[str, dict] = {
     "zimage_turbo": {"name": "Z-Image Turbo (pictures)", "status": "unchecked", "source": "AGENTS.md",
                      "note": "licence not checked for monetised use"},
-    "minimax_h3_image_edit": {"name": "MiniMax H3-Image (pictures)", "status": "restricted", "source": "AGENTS.md",
-                              "note": "licence excludes the US, EU, UK and South Korea"},
-    "h3_video": {"name": "MiniMax H3 video (clips)", "status": "not_recorded", "source": "shorts-reels-production skill",
-                 "note": "not checked for commercial use"},
+    "wan22_video": {"name": "Wan 2.2 video (clips)", "status": "unchecked", "source": "model card",
+                    "note": "Apache-2.0 on the model card; not confirmed by the owner"},
     "qwen3_tts": {"name": "Qwen3-TTS voice clone (narration)", "status": "not_recorded", "source": "shorts-reels-production skill",
                   "note": "model licence and the voice-reference recordings were not checked for commercial use"},
     "ace_step": {"name": "ACE-Step 1.5 (music)", "status": "read_not_confirmed", "source": "docs/superpowers/specs/2026-11-15-audio-studio-design.md",
@@ -31,7 +29,7 @@ LICENCES: Dict[str, dict] = {
     "ollama_qwen": {"name": "qwen3.5:9b (script, local)", "status": "not_recorded", "source": "AGENTS.md",
                     "note": "model licence not recorded"},
 }
-IMAGE_WORKFLOWS = {"zimage_turbo", "minimax_h3_image_edit"}
+IMAGE_WORKFLOWS = {"zimage_turbo"}
 
 
 class PublishRefused(Exception):
@@ -57,7 +55,7 @@ def licences_for(upstream: dict, *, default_image_workflow: str = "zimage_turbo"
     """Every model that made this Short, with its licence status. The picture model comes from the pictures stage result."""
     pic = (upstream or {}).get("pictures") or {}
     wf = pic.get("workflow") if isinstance(pic, dict) else None
-    ids = [wf if wf in LICENCES else default_image_workflow, "h3_video", "qwen3_tts", "ace_step", "ollama_qwen"]
+    ids = [wf if wf in LICENCES else default_image_workflow, "wan22_video", "qwen3_tts", "ace_step", "ollama_qwen"]
     out = []
     for mid in dict.fromkeys(ids):
         e = LICENCES[mid]

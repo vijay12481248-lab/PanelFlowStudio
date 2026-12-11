@@ -1,16 +1,8 @@
-"""The prompt MiniMax-H3-Image is given for an edit.
+"""The description Z-Image is given for an edit.
 
-The checkpoint was trained on long captions: a description of the finished picture
-that names the pictures it refers to (`<Picture 1>`, `<Picture 2>`). A one-line
-instruction leaves the model guessing what to keep and what to change.
-
-Comfy-Org's own template expands the instruction inside the graph, with a second
-text encoder (Qwen3.5 9B, 6.8 GB). PanelFlow does not carry a second text encoder
-inside the graph - the graph has to stay one text encoder, so the expansion is done
-here, with the local model that is already installed and already reads pictures.
-
-If the local model cannot be reached the instruction is sent as it is: a plain edit
-is better than no edit. The expansion is a convenience, never a gate.
+Z-Image image-to-image redraws a picture from a description of the finished result; it does not follow instructions.
+The local model (already installed, reads pictures) expands the instruction into that description. If it cannot be
+reached the instruction is sent as it is: the expansion is a convenience, never a gate.
 """
 
 from __future__ import annotations
@@ -31,23 +23,20 @@ OLLAMA_MODEL = "qwen3.5:9b"
 _VISION_LONG_EDGE = 1024
 
 _SYSTEM_PROMPT = """You turn a short image-editing instruction into one vivid paragraph \
-that describes the finished picture.
+that describes the finished picture. An image model redraws the picture from your paragraph alone.
 
 Rules:
 - Describe the finished picture, not the change: say what the picture shows after the \
 edit, never "the user wants to change" or "replace X with Y".
-- Name the picture you were given as <Picture 1>. Any other picture is <Picture 2>, \
-<Picture 3> and so on.
-- Keep everything the instruction does not touch exactly as it is in <Picture 1>: the \
-same person, same face, same clothes, same colours, same framing, same style.
+- Describe everything the instruction does not touch as it is now: the same person, face, \
+clothes, colours, framing and style.
 - Make the change concrete: what the new thing looks like, where it sits, the light on \
 it, the materials, the shadows.
 - One paragraph of plain text. No headings, no bullet points, no preamble, no notes.
 
 Example of the shape of the answer:
-"The narrow street of <Picture 1> is now lit by a low orange sunset instead of daylight, \
-with long shadows running across the wet asphalt between the parked vans, while the \
-red-brick corner shop and its blue awning stay exactly where they were." """
+"A narrow city street lit by a low orange sunset, long shadows running across the wet \
+asphalt between parked vans, a red-brick corner shop with a blue awning on the left." """
 
 
 def _vision_bytes(picture: bytes) -> bytes:
@@ -81,7 +70,7 @@ def compose_edit_prompt(instruction: str, reference_picture: bytes, *, timeout_s
         payload = {
             "model": OLLAMA_MODEL,
             "system": _SYSTEM_PROMPT,
-            "prompt": f"The picture to edit is <Picture 1>.\nThe editing instruction: {instruction}",
+            "prompt": f"The editing instruction for this picture: {instruction}",
             "images": [base64.b64encode(_vision_bytes(reference_picture)).decode("ascii")],
             "stream": False,
             "think": False,
@@ -106,71 +95,6 @@ def compose_edit_prompt(instruction: str, reference_picture: bytes, *, timeout_s
             lines = lines[:-1]
         text = "\n".join(lines).strip()
     return text or instruction
-
-
-_TRANSFER_SYSTEM_PROMPT = """You write the instruction for an image model that redraws <Picture 1> \
-so its characters take the pose and camera of <Picture 2>.
-
-<Picture 1> is the artwork to keep: its characters, its scene, its lighting and its rendering style.
-<Picture 2> is only a pose and camera reference (often a photograph). Its people, faces, beards, \
-hair, clothes and background must NOT appear in the result.
-
-Write ONE paragraph of plain text, no headings, no bullet points, no notes. It must:
-1. Start with: "Redraw <Picture 1> in exactly its own rendering, line work, shading, textures and colour \
-palette, but change the composition so it follows <Picture 2>: the same camera angle, framing and \
-placement of the figures, the same body poses."
-2. Count the people in <Picture 2> and pair each with one character of <Picture 1>, by role and position \
-(for example "On the left, in mid-air, <character from Picture 1> leaps ... exactly like the leaping man of \
-<Picture 2>"). Describe each character's face, hair, outfit and weapon as they look in <Picture 1>, and \
-describe the body pose as it is in <Picture 2>.
-3. For every character, name in a few words the traits of its <Picture 2> partner that must not carry over \
-(for example "clean-shaven, nothing of the bearded man's face").
-4. End by saying there are exactly that many characters, nothing photographic remains, and the scene, \
-lighting, glow and style of <Picture 1> are kept."""
-
-
-def compose_transfer_prompt(
-    character_picture: bytes, pose_picture: bytes, hint: str = "", *, timeout_s: float = 300.0,
-) -> str:
-    """The caption for a pose and camera transfer: `character_picture` is <Picture 1>, `pose_picture` is <Picture 2>.
-
-    The local model looks at both pictures. When it is not reachable a plain instruction
-    is returned (no character descriptions), which still follows the same wording.
-    """
-    hint = (hint or "").strip()
-    plain = (
-        "Redraw <Picture 1> in exactly its own rendering, line work, shading, textures and colour palette, but change the "
-        "composition so it follows <Picture 2>: the same camera angle, framing and placement of the figures, the same body "
-        "poses, each figure of <Picture 2> played by one character of <Picture 1>. Nothing photographic remains: no faces, "
-        "beards, clothes or background of <Picture 2>. The scene, lighting, glow and style of <Picture 1> are kept."
-    )
-    if hint:
-        plain += f" {hint}"
-    try:
-        import httpx
-
-        payload = {
-            "model": OLLAMA_MODEL,
-            "system": _TRANSFER_SYSTEM_PROMPT,
-            "prompt": "The first picture is <Picture 1>, the second is <Picture 2>."
-                      + (f"\nWho plays whom, from the user: {hint}" if hint else ""),
-            "images": [base64.b64encode(_vision_bytes(p)).decode("ascii") for p in (character_picture, pose_picture)],
-            "stream": False,
-            "think": False,
-            "thinking": False,
-            "options": {"temperature": 0.2, "num_predict": 900, "num_ctx": 8192},
-        }
-        with httpx.Client(timeout=timeout_s) as client:
-            response = client.post(f"{OLLAMA_ENDPOINT}/api/generate", json=payload)
-            response.raise_for_status()
-            text = str(response.json().get("response") or "").strip()
-    except Exception as exc:
-        logger.info("Transfer prompt expansion skipped (%s); the plain instruction is sent", exc)
-        return plain
-    # The model must name both pictures; otherwise its paragraph cannot steer the edit.
-    if len(text) < 80 or "<Picture 1>" not in text or "<Picture 2>" not in text:
-        return plain
-    return text.strip("`\n ")
 
 
 def release_local_model() -> None:

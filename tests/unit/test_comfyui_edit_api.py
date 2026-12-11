@@ -1,4 +1,4 @@
-"""The MiniMax-H3-Image edit endpoint: edit a project picture from a written instruction."""
+"""The Z-Image edit endpoint: edit a project picture from a written instruction."""
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -55,17 +55,17 @@ def test_the_edit_endpoint_queues_an_edit_job(edit_client):
     assert res.status_code == 200
     body = res.json()
     assert body["job_id"] == "job-1"
-    assert body["workflow_id"] == "minimax_h3_image_edit"
+    assert body["workflow_id"] == "zimage_edit"
     assert queued["job_input"]["asset_id"] == "a1"
     assert queued["job_input"]["prompt"] == "make the sky stormy"
 
 
-def test_the_edit_endpoint_passes_the_reference_pictures(edit_client):
-    c, queued = edit_client
-    res = c.post("/api/projects/p1/comfyui/edit",
-                 json={"asset_id": "a1", "prompt": "put the hero in the forest", "reference_asset_ids": ["a2"]})
-    assert res.status_code == 200
-    assert queued["job_input"]["reference_asset_ids"] == ["a2"]
+def test_the_edit_endpoint_refuses_extra_pictures_and_pose_transfer(edit_client):
+    client, queued = edit_client
+    for extra in ({"reference_asset_ids": ["a2"]}, {"pose_asset_id": "a2"}):
+        response = client.post("/api/projects/p1/comfyui/edit", json={"asset_id": "a1", "prompt": "put the hero in the forest", **extra})
+        assert response.status_code == 422 and "not supported" in response.text
+    assert not queued
 
 
 def test_the_edit_endpoint_refuses_an_asset_from_another_project(edit_client):

@@ -52,21 +52,16 @@ REQUIRED_MODELS: Dict[str, Dict[str, Any]] = {
         "commercial_cleared": True,
         "purpose": "Person Localization & Counting",
     },
-    "animagine_inpaint": {
-        "rel_path": "models/checkpoints/animagine-xl-4.0.safetensors",
-        "description": "Animagine XL 4.0 SDXL Checkpoint",
-        "license": "CreativeML Open RAIL++-M",
+    "zimage": {
+        "rel_path": "models/diffusion_models/z_image_turbo_int8_convrot.safetensors",
+        "description": "Z-Image Turbo",
+        "license": "Apache 2.0",
         "commercial_cleared": True,
-        "purpose": "Localized Masked Inpainting Repair",
+        "purpose": "Image generation and localized masked inpainting repair",
     },
 }
 
-REQUIRED_CUSTOM_NODES = [
-    "ComfyUI-H3-FaceRefine",
-    "ComfyUI_IPAdapter_plus",
-    "ComfyUI-PuLID-Flux",
-    "Herrgotts-H3-Infinite-Continuation-Suite",
-]
+REQUIRED_CUSTOM_NODES: list[str] = []  # Z-Image and Wan 2.2 run on ComfyUI's own nodes
 
 
 def audit_hardware() -> Dict[str, Any]:
@@ -209,13 +204,12 @@ def run_full_audit(output_json_path: str = "docs/quality_inspector/audit_environ
             "all_models_commercial_cleared": all_commercial_cleared,
             "non_commercial_replacements": [
                 "InsightFace Antelopev2 (Non-commercial research only) -> REPLACED by OpenCV YuNet + SFace (Apache 2.0)",
-                "Qwen Image 2.1 (Non-commercial research license) -> RETIRED, replaced by Animagine XL 4.0 SDXL (Open RAIL++-M)",
+                "Qwen Image 2.1, MiniMax H3 and the SDXL anime checkpoint -> REMOVED; images are Z-Image, video is Wan 2.2 (both Apache 2.0)",
             ],
             "commercial_models": [
                 {"name": "OpenCV YuNet", "license": "Apache 2.0", "status": "Active & Verified"},
                 {"name": "OpenCV SFace", "license": "Apache 2.0", "status": "Active & Verified"},
                 {"name": "DWPose (ONNX)", "license": "Apache 2.0", "status": "Active & Verified"},
-                {"name": "Animagine XL 4.0", "license": "CreativeML Open RAIL++-M", "status": "Active & Verified"},
                 {"name": "Z-Image Turbo", "license": "Apache 2.0", "status": "Active & Verified"},
             ],
         },

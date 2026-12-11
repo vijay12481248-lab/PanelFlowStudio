@@ -8,10 +8,11 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.orm import Session
 
 from engine.comfyui import ComfyUIClient, ComfyUIError, ComfyWorkflowRegistry, WorkflowRegistryError
+from engine.comfyui import wan_video
 from engine.comfyui.art import ART_WORKFLOW_ID, EDIT_WORKFLOW_ID, IMAGE_WORKFLOW_IDS, REFINE_RETIRED, ComfyImageGenerationError
 from engine.comfyui.service import (
     H3_CLIP_JOB_TYPE, INPAINT_WORKFLOW_ID, edit_image_operation, generate_clip_operation, generate_image_operation,
-    inpaint_image_operation, save_pose_reference, save_project_image,
+    inpaint_image_operation, save_project_image,
 )
 from engine.database.models import AssetRecord, ProjectRecord
 from engine.database.session import get_db
@@ -35,10 +36,10 @@ class ComfyImageRequest(BaseModel):
 
 
 class ComfyClipRequest(BaseModel):
-    action: str = Field(..., min_length=10, max_length=2000, description="What changes, in plain words; the H3 prompt skeleton and the static-camera sentence are added by the engine")
+    action: str = Field(..., min_length=10, max_length=2000, description="What changes, in plain words; the static-camera sentence is added by the engine")
     first_asset_id: str = Field(..., min_length=1, description="Project asset used as the first frame")
-    last_asset_id: str | None = Field(default=None, description="Project asset used as the last frame (FL2VA); the same asset as the first frame makes a clip that loops")
-    seconds: float = Field(default=2.3, ge=1.0, le=8.0, description="Snapped by H3 to its frame grid (17k+5 frames at 24 fps)")
+    last_asset_id: str | None = Field(default=None, description="Project asset used as the last frame (first + last); the same asset as the first frame makes a clip that loops")
+    seconds: float = Field(default=2.3, ge=1.0, le=5.0, description="Snapped to Wan's frame grid (4k+1 frames at 16 fps)")
     seed: int = Field(default=2026, ge=0, le=2**63 - 1)
     timeout_s: float = Field(default=1500.0, ge=60.0, le=3600.0)
 
@@ -54,19 +55,19 @@ class ComfyInpaintRequest(BaseModel):
 
 
 class ComfyEditRequest(BaseModel):
-    asset_id: str = Field(..., min_length=1, description="The picture to edit (in a pose transfer: the artwork whose characters and style are kept)")
-    prompt: str = Field(default="", max_length=12000, description="What the picture should become, in plain words (in a pose transfer: an optional note on who plays whom)")
-    reference_asset_ids: list[str] = Field(default_factory=list, max_length=3, description="Other project assets the instruction may refer to")
-    pose_asset_id: str | None = Field(default=None, description="Pose and camera transfer: a project picture whose poses, camera angle and framing the artwork should take")
-    pose_image_data: str | None = Field(default=None, max_length=30_000_000, description="Pose and camera transfer: the pose picture uploaded as base64 or a data URL (stored as a project asset)")
+    asset_id: str = Field(..., min_length=1, description="The picture to edit")
+    prompt: str = Field(default="", max_length=12000, description="What the picture should become, in plain words")
+    reference_asset_ids: list[str] = Field(default_factory=list, max_length=3, description="Not supported: Z-Image edits one picture")
+    pose_asset_id: str | None = Field(default=None, description="Not supported: pose transfer was removed")
+    pose_image_data: str | None = Field(default=None, max_length=30_000_000, description="Not supported: pose transfer was removed")
     seed: int = Field(default=20261019, ge=0, le=2**63 - 1)
     timeout_s: float = Field(default=1800.0, ge=30.0, le=3600.0)
 
     @model_validator(mode="after")
-    def _needs_an_instruction_or_a_pose(self):
-        if self.pose_asset_id and self.pose_image_data:
-            raise ValueError("Give the pose picture as pose_asset_id or pose_image_data, not both")
-        if not (self.pose_asset_id or self.pose_image_data) and len(self.prompt.strip()) < 3:
+    def _one_picture_and_an_instruction(self):
+        if self.reference_asset_ids or self.pose_asset_id or self.pose_image_data:
+            raise ValueError("Z-Image edits one picture: extra reference pictures and pose transfer are not supported")
+        if len(self.prompt.strip()) < 3:
             raise ValueError("prompt must say what the picture should become (at least 3 characters)")
         return self
 
@@ -185,9 +186,7 @@ def submit_comfyui_image_job(project_id: str, request: ComfyImageRequest, db: Se
 
 @project_router.post("/{project_id}/comfyui/clip")
 def submit_comfyui_clip_job(project_id: str, request: ComfyClipRequest, db: Session = Depends(get_db)) -> dict:
-    """Queue one MiniMax H3 clip made from project pictures (image-to-video, or first + last frame)."""
-    from engine.original.h3_modes import WORKFLOWS
-
+    """Queue one Wan 2.2 clip made from project pictures (image-to-video, or first + last frame)."""
     project = db.query(ProjectRecord).filter(ProjectRecord.id == project_id).first()
     if not project:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
@@ -196,7 +195,7 @@ def submit_comfyui_clip_job(project_id: str, request: ComfyClipRequest, db: Sess
     missing = [i for i in wanted if i not in found]
     if missing:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Assets not found in this project: {', '.join(missing)}")
-    workflow_id = WORKFLOWS["fl2va" if request.last_asset_id else "i2va"]
+    workflow_id = wan_video.FLF_ID if request.last_asset_id else wan_video.I2V_ID
     try:
         registry = ComfyWorkflowRegistry()
         metadata = registry.metadata(workflow_id)
@@ -229,22 +228,12 @@ def submit_comfyui_clip_job(project_id: str, request: ComfyClipRequest, db: Sess
 
 @project_router.post("/{project_id}/comfyui/edit")
 def submit_comfyui_edit_job(project_id: str, request: ComfyEditRequest, db: Session = Depends(get_db)):
-    """Queue one picture edited from a written instruction, with the MiniMax-H3-Image workflow."""
+    """Queue one picture redrawn towards a written instruction (Z-Image image-to-image)."""
     project = db.query(ProjectRecord).filter(ProjectRecord.id == project_id).first()
     if not project:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
-    wanted = [request.asset_id, *request.reference_asset_ids, *([request.pose_asset_id] if request.pose_asset_id else [])]
-    found = {a.id for a in db.query(AssetRecord.id).filter(AssetRecord.project_id == project_id, AssetRecord.id.in_(wanted))}
-    missing = [i for i in wanted if i not in found]
-    if missing:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Assets not found in this project: {', '.join(missing)}")
-
-    pose_asset_id = request.pose_asset_id
-    if request.pose_image_data:  # an uploaded picture becomes a project asset, so the job input stays small
-        try:
-            pose_asset_id = save_pose_reference(db, project_id, request.pose_image_data)
-        except ComfyImageGenerationError as exc:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    if not db.query(AssetRecord.id).filter(AssetRecord.project_id == project_id, AssetRecord.id == request.asset_id).first():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Assets not found in this project: {request.asset_id}")
 
     try:
         registry = ComfyWorkflowRegistry()
@@ -278,8 +267,6 @@ def submit_comfyui_edit_job(project_id: str, request: ComfyEditRequest, db: Sess
             project_id=project_id,
             base_asset_id=request.asset_id,
             prompt=request.prompt,
-            reference_asset_ids=request.reference_asset_ids,
-            pose_asset_id=pose_asset_id,
             seed=request.seed,
             timeout_s=request.timeout_s,
         )
@@ -292,9 +279,9 @@ def submit_comfyui_edit_job(project_id: str, request: ComfyEditRequest, db: Sess
         requires_gpu=bool(metadata.get("requires_gpu", True)),
         gpu_vram_mb=int(metadata.get("gpu_vram_mb", 0) or 0),
         max_retries=1,
-        job_input={**request.model_dump(exclude={"pose_image_data"}), "pose_asset_id": pose_asset_id},
+        job_input=request.model_dump(include={"asset_id", "prompt", "seed", "timeout_s"}),
     )
-    return {"job_id": job_id, "status": "QUEUED", "workflow_id": EDIT_WORKFLOW_ID, "pose_asset_id": pose_asset_id}
+    return {"job_id": job_id, "status": "QUEUED", "workflow_id": EDIT_WORKFLOW_ID}
 
 
 @project_router.post("/{project_id}/comfyui/inpaint")

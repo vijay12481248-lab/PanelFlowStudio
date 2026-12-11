@@ -302,91 +302,45 @@ def test_splice_repaired_image_preserves_unmasked_pixels():
 # 4. ComfyUI Inpaint Workflow & Registry Tests
 # ==============================================================================
 
+def _inpaint():
+    reg = ComfyWorkflowRegistry(ComfyUIClient())
+    wf, checksum = reg.load("zimage_inpaint")
+    return wf, checksum, reg.metadata("zimage_inpaint")
+
+
+def _patched(wf, entry, **overrides):
+    kw = dict(prompt="detailed hand, 5 fingers", negative_prompt="", width=1024, height=1024, seed=12345, prefix="inpaint_unit",
+              reference_image="base.png", mask_image="mask.png", denoise=0.75)
+    kw.update(overrides)
+    return _patch_workflow(wf, entry["patch_slots"], **{k: v for k, v in kw.items() if v is not _DROP})
+
+
+_DROP = object()
+
+
+def _slot(graph, entry, name):
+    s = entry["patch_slots"][name]
+    return graph[s["node_id"]]["inputs"][s["input"]]
+
+
 def test_inpaint_workflow_registered_and_patchable():
-    reg = ComfyWorkflowRegistry(ComfyUIClient())
-    wf, checksum = reg.load("anime_sdxl_inpaint")
-    entry = reg.metadata("anime_sdxl_inpaint")
-
-    assert entry["id"] == "anime_sdxl_inpaint"
-    assert entry["purpose"] == "inpaint"
-    assert checksum == entry["sha256"]
-
-    # Test patching with all slots
-    patched = _patch_workflow(
-        wf,
-        entry["patch_slots"],
-        prompt="detailed hand, 5 fingers",
-        negative_prompt="bad hands",
-        width=1024,
-        height=1024,
-        seed=12345,
-        prefix="inpaint_unit",
-        reference_image="base.png",
-        mask_image="mask.png",
-        denoise=0.75,
-    )
-    assert patched["2"]["inputs"]["text"] == "detailed hand, 5 fingers"
-    assert patched["3"]["inputs"]["text"] == "bad hands"
-    assert patched["4"]["inputs"]["image"] == "base.png"
-    assert patched["5"]["inputs"]["image"] == "mask.png"
-    assert patched["8"]["inputs"]["seed"] == 12345
-    assert patched["8"]["inputs"]["denoise"] == 0.75
-    assert patched["11"]["inputs"]["filename_prefix"] == "inpaint_unit"
+    wf, checksum, entry = _inpaint()
+    assert entry["purpose"] == "inpaint" and checksum == entry["sha256"]
+    out = _patched(wf, entry)
+    assert [_slot(out, entry, n) for n in ("prompt", "reference_image", "mask_image", "seed", "denoise", "filename_prefix")] == [
+        "detailed hand, 5 fingers", "base.png", "mask.png", 12345, 0.75, "inpaint_unit"]
 
 
-def test_inpaint_workflow_fails_without_required_slots():
-    reg = ComfyWorkflowRegistry(ComfyUIClient())
-    wf, _ = reg.load("anime_sdxl_inpaint")
-    entry = reg.metadata("anime_sdxl_inpaint")
-
-    # Missing mask_image must raise ComfyImageGenerationError
+@pytest.mark.parametrize("missing", ["mask_image", "reference_image"])
+def test_inpaint_workflow_fails_without_required_slots(missing):
+    wf, _, entry = _inpaint()
     with pytest.raises(ComfyImageGenerationError):
-        _patch_workflow(
-            wf,
-            entry["patch_slots"],
-            prompt="p",
-            negative_prompt="n",
-            width=1024,
-            height=1024,
-            seed=1,
-            prefix="test",
-            reference_image="base.png",
-        )
-
-    # Missing reference_image must raise ComfyImageGenerationError
-    with pytest.raises(ComfyImageGenerationError):
-        _patch_workflow(
-            wf,
-            entry["patch_slots"],
-            prompt="p",
-            negative_prompt="n",
-            width=1024,
-            height=1024,
-            seed=1,
-            prefix="test",
-            mask_image="mask.png",
-        )
+        _patched(wf, entry, **{missing: _DROP})
 
 
 def test_inpaint_workflow_optional_denoise_defaults():
-    reg = ComfyWorkflowRegistry(ComfyUIClient())
-    wf, _ = reg.load("anime_sdxl_inpaint")
-    entry = reg.metadata("anime_sdxl_inpaint")
-
-    patched = _patch_workflow(
-        wf,
-        entry["patch_slots"],
-        prompt="p",
-        negative_prompt="n",
-        width=1024,
-        height=1024,
-        seed=1,
-        prefix="test",
-        reference_image="base.png",
-        mask_image="mask.png",
-        denoise=None,  # workflow default applies
-    )
-    assert patched["8"]["inputs"]["denoise"] == 0.75
+    wf, _, entry = _inpaint()
+    assert _slot(_patched(wf, entry, denoise=None), entry, "denoise") == _slot(wf, entry, "denoise")
 
 
 # ==============================================================================
@@ -400,7 +354,7 @@ def test_comfy_runner_inpaint_submits_and_downloads():
     mock_client.history.return_value = {
         "prompt_inpaint_1": {
             "outputs": {
-                "11": {
+                "10": {
                     "images": [{"filename": "repaired.png", "subfolder": "", "type": "output"}]
                 }
             }
@@ -411,7 +365,7 @@ def test_comfy_runner_inpaint_submits_and_downloads():
     runner = art.ComfyRunner.__new__(art.ComfyRunner)
     runner.client = mock_client
     reg = ComfyWorkflowRegistry(ComfyUIClient())
-    runner.inpaint_wf = (reg.load("anime_sdxl_inpaint")[0], reg.metadata("anime_sdxl_inpaint"))
+    runner.inpaint_wf = (reg.load("zimage_inpaint")[0], reg.metadata("zimage_inpaint"))
     runner._upload_bytes = MagicMock(side_effect=["uploaded_base.png", "uploaded_mask.png"])
 
     res = runner.inpaint(

@@ -89,14 +89,14 @@ def test_direct_builds_long_takes_with_a_faceless_narrator(monkeypatch):
                 return _bible()
             return _take()
 
-    story = asyncio.run(d.direct("a one minute video on storms, a young woman and her cat", Fake(), 60))
+    story = asyncio.run(d.direct("a one minute video on storms, a young woman and her cat", Fake(), 60, max_take=15.0))  # long takes exercise the rules; the default is one 5 s clip
     assert len(story.panels) == 4 and all(p.seconds == 15.0 for p in story.panels)
     assert all(p.dialogue[0].speaker_id == "narrator" and 2 <= len(p.shots) <= 3 for p in story.panels)
     assert story.panels[0].shots[0]["at"] == 0 and story.panels[0].shots[1]["at"] > 0 and [s.id for s in story.scenes] == ["s1", "s2", "s3", "s4"]
     from engine.original import film
 
     text = film.motion_prompt(story, story.panels[0])
-    assert "[Shot 1]" in text and "[Shot 2] At 00:" in text and "exactly one woman (Mira) and exactly one cat (Pip)" in text and "Static Shot" in text
+    assert ", then " in text and "exactly one woman (Mira) and exactly one cat (Pip)" in text and "Single continuous take" in text and "[Shot" not in text
 
 
 def test_requirements_of_the_brief_must_be_shown_somewhere():
@@ -123,7 +123,7 @@ def test_direct_rewrites_a_take_for_every_requirement_that_is_not_shown():
                 t.shots[0] = _shot(action="Mira skips rope toward the camera across the meadow while Pip sits beside her in the grass.")
             return t
 
-    story = asyncio.run(d.direct("a one minute video on storms where the guide skips rope across the meadow", Fake(), 60))
+    story = asyncio.run(d.direct("a one minute video on storms where the guide skips rope across the meadow", Fake(), 60, max_take=15.0))
     assert sum("requires this to be SEEN" in p for p in asked) == 1 and any("skips rope" in s["action"] for p in story.panels for s in p.shots)
 
 
@@ -179,18 +179,18 @@ def test_direct_storyboard_mode_asks_for_one_shot_with_an_end_state(monkeypatch)
             seen.append(model)
             if model is d._Writer:
                 return d._Writer(title="How a storm forms", logline="This video explains how a thunderstorm forms for curious teenagers. Mira and her cat Pip guide the viewer.", setting="open fields",
-                                 facts=[f"Fact number {i} is a short true sentence about storms and clouds." for i in range(8)],
-                                 atmosphere=[f"sky number {i} with {'dark' if i % 2 else 'bright'} clouds and {'dim' if i % 2 else 'warm'} light" for i in range(8)])
+                                 facts=[f"Fact number {i} is a short true sentence about storms and clouds." for i in range(12)],
+                                 atmosphere=[f"sky number {i} with {'dark' if i % 2 else 'bright'} clouds and {'dim' if i % 2 else 'warm'} light" for i in range(12)])
             if model is sm._Bible:
                 return _bible()
-            return d._BoardTake(location_id="open_field", narration="The meadow clouds " + " ".join(f"q{chr(97 + len(seen) % 26)}{chr(97 + k)}ab" for k in range(13)), visual="tall clouds above the meadow", shot=_shot(action="Mira walks to the right across the meadow under tall clouds while Pip trots beside her."),
+            return d._BoardTake(location_id="open_field", narration="The meadow clouds " + " ".join(f"q{chr(97 + len(seen) % 26)}{chr(97 + k)}ab" for k in range(8)), visual="tall clouds above the meadow", shot=_shot(action="Mira walks to the right across the meadow under tall clouds while Pip trots beside her."),
                                 end_state="Mira and Pip are at the right side of the frame and both look up at the clouds.")
 
-    story = asyncio.run(d.direct("a one minute video on storms", Fake(), 60, 7.5, storyboard=True))
-    assert len(story.panels) == 8 and d._BoardTake in seen
+    story = asyncio.run(d.direct("a one minute video on storms", Fake(), 60, storyboard=True))
+    assert len(story.panels) == 12 and d._BoardTake in seen
     p = story.panels[0]
     assert p.atmosphere.startswith("sky number 0") and story.panels[1].atmosphere != p.atmosphere
-    assert len(p.shots) == 1 and p.end_state.startswith("Mira and Pip are at the right") and p.seconds == 7.5 and p.dialogue[0].speaker_id == "narrator"
+    assert len(p.shots) == 1 and p.end_state.startswith("Mira and Pip are at the right") and p.seconds == 5.0 and p.dialogue[0].speaker_id == "narrator"
 
 
 def test_characters_are_never_carried_by_or_perched_on_each_other():
@@ -264,7 +264,7 @@ def test_a_short_line_is_lengthened_by_one_focused_rewrite_and_kept_when_no_rewr
 
 def test_planned_length_follows_the_words():
     p = lambda words: d.Panel(id="t", scene_id="s", shot="wide", angle="eye_level", location_id="l", character_ids=[], action="x", dialogue=[d.Line(speaker_id="narrator", text=" ".join(["w"] * words))])  # noqa: E731
-    assert 5.0 < d.planned_seconds([p(13)]) < 5.9 and 6.5 < d.planned_seconds([p(18)]) < 7.4
+    assert d.planned_seconds([p(5)]) < d.planned_seconds([p(11)]) <= 5.0625 == d.planned_seconds([p(18)])  # never longer than one Wan clip
 
 
 def test_an_extra_take_is_inserted_before_the_takeaway_and_ids_are_renumbered():

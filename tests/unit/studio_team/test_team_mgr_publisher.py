@@ -99,11 +99,11 @@ def test_licence_card_filed_once_with_unchecked_models(env):
 
 
 def test_picture_model_is_named_when_used(env):
-    entries = publisher.licences_for({"pictures": {"workflow": "minimax_h3_image_edit"}})
-    assert entries[0]["model_id"] == "minimax_h3_image_edit" and "excludes the US" in entries[0]["note"]
+    entries = publisher.licences_for({"pictures": {"workflow": "zimage_turbo"}})
+    assert [e["model_id"] for e in entries][:2] == ["zimage_turbo", "wan22_video"]
     # A removed picture model falls back to the only text-to-image model, never to itself.
-    gone = publisher.licences_for({"pictures": {"workflow": "hidream_i1_fast"}})
-    assert gone[0]["model_id"] == "zimage_turbo"
+    for removed in ("hidream_i1_fast", "minimax_h3_image_edit"):
+        assert publisher.licences_for({"pictures": {"workflow": removed}})[0]["model_id"] == "zimage_turbo"
 
 
 def test_finished_video_cannot_be_approved_while_licence_open(env):
@@ -224,7 +224,8 @@ def test_new_picture_model_after_a_redo_asks_the_licence_question_again(env):
     _package(env)
     first = ApprovalStore().list(kind="licence_question")[0]
     ApprovalStore().decide(first["id"], "approved", source="desktop", owner_statement="I read the licences and accept them.")
-    entries = publisher.licences_for({"pictures": {"workflow": "minimax_h3_image_edit"}})  # a restricted model the first card never named
+    new_model = {**publisher.licences_for({})[0], "model_id": "another_picture_model", "status": "restricted"}  # one the first card never named
+    entries = [new_model, *publisher.licences_for({})[1:]]
     again = publisher.ensure_licence_card(ApprovalStore(), work_order_id="wo1", channel_id="ch1", entries=entries)
     assert again is not None and again != first["id"]
     assert publisher.ensure_licence_card(ApprovalStore(), work_order_id="wo1", channel_id="ch1", entries=entries) is None

@@ -28,7 +28,7 @@ def test_workflow_entries_cover_every_registry_row():
 
 def test_retired_workflow_is_marked_retired():
     by_id = {e.id: e for e in gen.workflow_entries(ROOT, Sources())}
-    for wid in ("qwen_image_21", "flux2_klein_4b"):
+    for wid in ("flux2_klein_4b", "flux2_klein_4b_ref"):
         e = by_id[f"workflow:{wid}"]
         assert "retired" in e.tags and "Do not choose it" in e.text
     assert "workflow:hidream_i1_fast" not in by_id  # removed 2026-12-04: no registry row, so no entry
@@ -87,6 +87,6 @@ def test_paths_cannot_escape_the_repository(tmp_path):
         gen.read_text(tmp_path, "../outside.txt")
 
 
-def test_inpaint_workflow_of_a_retired_model_is_retired():
-    e = {x.id: x for x in gen.workflow_entries(ROOT, Sources())}["workflow:qwen_image_21_inpaint"]
-    assert "retired" in e.tags and "RETIRED" in e.summary
+def test_removed_workflows_have_no_entry():
+    ids = {x.id for x in gen.workflow_entries(ROOT, Sources())}
+    assert not [i for i in ids if "minimax" in i or "qwen_image" in i or "_h3" in i or "anime_sdxl" in i]

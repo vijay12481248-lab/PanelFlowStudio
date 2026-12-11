@@ -87,7 +87,7 @@ def test_draw_uses_one_seed_per_shot_chains_and_redraws_a_wrong_count(story, tmp
 def test_clip_prompt_pins_the_cast_the_camera_and_the_ending(story):
     p = _panel(story, 0, character_ids=["mira", "pip"], action="Mira walks to the right across the meadow")
     text = sb.clip_prompt(story, p, 7.5)
-    assert text.startswith("How the reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the 0.00-second mark")
+    assert text.startswith("The scene changes gradually and smoothly from the first picture into the last picture.")
     assert "exactly one girl (Mira)" in text and "no other people or animals appear" in text and "Static Shot" in text and "The last picture shows: Mira stands at the far right" in text
 
 
@@ -112,8 +112,8 @@ def test_make_clips_anchors_silence_and_lands_between_the_two_pictures(story, tm
         w.write_bytes(b"s")
         return w, seconds
 
-    def fake_clip(mode, prompt, **kw):
-        seen.update(mode=mode, **kw)
+    def fake_clip(prompt, **kw):
+        seen.update(kw)
         return b"mp4"
 
     from engine.narration.runtime import audio as rt
@@ -121,13 +121,13 @@ def test_make_clips_anchors_silence_and_lands_between_the_two_pictures(story, tm
     monkeypatch.setattr(rt, "KokoroTts", lambda: object())
     monkeypatch.setattr(film, "voice_shot", fake_voice)
     monkeypatch.setattr(film, "silent_shot", fake_silent)
-    monkeypatch.setattr(sb.h3_modes, "make_clip", fake_clip)
+    monkeypatch.setattr(sb.wan_video, "make_clip", fake_clip)
     monkeypatch.setattr(film, "clip_stats", lambda path: {"frames": 1})
     import engine.original.animate as an
 
     monkeypatch.setattr(an, "release_ollama", lambda: None)
     res = sb.make_clips(st, tmp_path, progress=lambda m: None)
-    assert res["made"] == ["m1"] and seen["mode"] == "fl2va" and seen["first"].name == "m1.png" and seen["last"].name == "m1_end.png" and seen["voice"].name == "m1.silent.wav"
+    assert res["made"] == ["m1"] and seen["first"].name == "m1.png" and seen["last"].name == "m1_end.png"
     assert seen["seconds"] == pytest.approx(3.0)  # the clip lasts as long as its (padded, grid-snapped) narration, not the planned 7.5 s
     assert sb.make_clips(st, tmp_path, progress=lambda m: None)["reused"] == ["m1"]  # unchanged inputs: reused
 

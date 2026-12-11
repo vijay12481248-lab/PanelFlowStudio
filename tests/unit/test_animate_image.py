@@ -67,7 +67,7 @@ def test_animate_image_writes_clip_with_fake_client(tmp_path, fake_comfy):
     client = FakeClient()
     res = animate.animate_image(pic, out, "the frog breathes slowly", seed=7, client=client)
     assert out.read_bytes() == b"MP4"
-    assert res["workflow"] == "wan21_14b_i2v" and res["seed"] == 7 and res["clip"] == str(out)
+    assert res["workflow"] == "wan22_14b_i2v_fast" and res["seed"] == 7 and res["clip"] == str(out)
     assert res["workflow_sha256"] == "wan_sha" and res["prompt_id"] == "pid1"
     assert client.uploads == ["frog.png"]
     assert fake_comfy and fake_comfy[0].graphs  # one graph was run

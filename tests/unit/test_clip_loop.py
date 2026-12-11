@@ -201,7 +201,7 @@ def test_film_generate_applies_motion_and_redraws_only_when_asked(tmp_path, monk
     (ws / "film" / "frames" / f"{sid}.png").write_bytes(b"orig")
     seen = {}
 
-    def fake_clips(st, work, ids, seeds, native_voice, camera):
+    def fake_clips(st, work, ids, seeds, camera):
         seen["motion"] = next(p.motion for p in st.panels if p.id == sid)
         seen["camera"] = camera
         out = work / "film" / "clips" / f"{sid}.mp4"
@@ -244,7 +244,7 @@ def test_widen_frame_changes_only_the_first_frame_shot_size(tmp_path, monkeypatc
     (ws / "film" / "frames" / f"{sid}.png").write_bytes(b"orig")
     seen = {}
 
-    def fake_clips(st, work, ids, seeds, native_voice, camera):
+    def fake_clips(st, work, ids, seeds, camera):
         seen["clip_shot"] = next(p.shot for p in st.panels if p.id == sid)
         out = work / "film" / "clips" / f"{sid}.mp4"
         out.parent.mkdir(parents=True, exist_ok=True)

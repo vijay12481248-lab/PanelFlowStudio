@@ -28,13 +28,13 @@ _gpu_lock = asyncio.Lock()  # one picture job at a time: ComfyUI and the local m
 
 class MotionFramesRequest(BaseModel):
     motion_id: str
-    character_picture: str = Field(description="A picture in the ComfyUI input folder whose character should perform the motion")
+    character_picture: str = Field(default="", description="Unused: drawing a character into a pose was removed")
     width: int = Field(default=1344, ge=256, le=4096)
     height: int = Field(default=768, ge=256, le=4096)
     start_pct: float = Field(default=0.0, ge=0.0, le=1.0)
     end_pct: float = Field(default=1.0, ge=0.0, le=1.0)
     hint: str = ""
-    stylize: bool = Field(default=True, description="false: only draw the skeleton previews and the two source frames (instant, for choosing the range)")
+    stylize: bool = Field(default=False, description="Not available: true is refused")
     seed: int = 20261117
 
 
@@ -60,7 +60,9 @@ def _save(name: str, data: bytes) -> str:
 
 @router.post("/storyboard/motion_frames")
 async def storyboard_motion_frames(req: MotionFramesRequest) -> dict[str, Any]:
-    """Start and end pictures for a card from a motion: pose pictures always, the character in those poses when `stylize`."""
+    """Start and end pictures for a card from a motion: pose pictures and, when the source video is still there, its real frames."""
+    if req.stylize:
+        raise HTTPException(status_code=400, detail="Drawing the character into a pose is not available: it was pose transfer, which Z-Image cannot do")
     rec = bank.get_storage().get_motion(req.motion_id)
     if rec is None:
         raise HTTPException(status_code=404, detail=f"Motion {req.motion_id} not found")
@@ -68,7 +70,6 @@ async def storyboard_motion_frames(req: MotionFramesRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="This motion is a fake test skeleton; harvest a real one")
     if not rec.metadata.get("rights"):
         raise HTTPException(status_code=400, detail="This motion has no rights record, so it cannot be used in a video")
-    character = _frame(COMFY_INPUT_DIR, req.character_picture, "character picture")
     try:
         keypoints = bank.get_storage().load_keypoints_tensor(Path(rec.keypoints_path)).numpy()
         first_i, last_i = motion_frames.pick_keyframes(keypoints, req.start_pct, req.end_pct)
@@ -93,11 +94,6 @@ async def storyboard_motion_frames(req: MotionFramesRequest) -> dict[str, Any]:
                     await asyncio.to_thread(motion_frames.source_frame_canvas, source, frame_no, req.width, req.height))
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
-    elif req.stylize:
-        raise HTTPException(
-            status_code=400,
-            detail=f"The source video of this motion is gone ({rec.source_uri}). The character takes its pose from a real frame of it; "
-                   "re-harvest the footage first.")
     result: dict[str, Any] = {
         "motion_id": rec.id, "first_index": first_i, "last_index": last_i, "rights": rec.metadata["rights"].get("status"),
         "pose_first": _save(f"motion_{rec.id}_pose_first_{run}.png", poses["first"]),
@@ -105,20 +101,4 @@ async def storyboard_motion_frames(req: MotionFramesRequest) -> dict[str, Any]:
     }
     for label in refs:
         result[f"ref_{label}"] = _save(f"motion_{rec.id}_ref_{label}_{run}.png", refs[label])
-    if not req.stylize:
-        return result
-
-    character_png = character.read_bytes()
-    async with _gpu_lock:
-        try:
-            for label in ("first", "last"):
-                png, caption = await asyncio.to_thread(
-                    motion_frames.stylize_pose, character_png, refs[label], req.hint,
-                    seed=req.seed, prefix=f"panelflow/chronoflow_motion/{rec.id}",
-                )
-                result[f"{label}_frame"] = _save(f"motion_{rec.id}_{label}_{run}.png", png)
-                result[f"{label}_caption"] = caption
-        except Exception as e:  # ComfyImageGenerationError and friends: report, never substitute the raw skeleton
-            logger.warning("Motion frame generation failed: %s", e)
-            raise HTTPException(status_code=502, detail=f"Could not draw the character in the pose: {e}")
     return result

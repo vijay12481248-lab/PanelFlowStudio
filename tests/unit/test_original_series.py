@@ -246,7 +246,7 @@ def test_animate_route_validates_and_passes_the_choice_through(client, monkeypat
     from engine.original import animate as animate_mod
     monkeypatch.setattr(animate_mod, "animate_beats", fake)
     ok = c.post("/api/original/story/tale/animate?beats=p01_1,%20p03_1&max_clips=2&seconds=4")
-    assert ok.status_code == 200 and ok.json()["animated"] == ["p01_1", "p03_1"] and calls[-1] == ("STORY", ["p01_1", "p03_1"], 2, 4.0, "wan21_14b_i2v", None)
+    assert ok.status_code == 200 and ok.json()["animated"] == ["p01_1", "p03_1"] and calls[-1] == ("STORY", ["p01_1", "p03_1"], 2, 4.0, "wan22_14b_i2v_fast", None)
     assert c.post("/api/original/story/tale/animate").json()["animated"] == ["auto"] and calls[-1][1] is None  # no list: the stage chooses
     assert c.post("/api/original/story/tale/animate?beats=bad").status_code == 422
     assert c.post("/api/original/story/tale/animate?beats=down").status_code == 503

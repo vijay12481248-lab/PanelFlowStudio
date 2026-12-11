@@ -84,12 +84,6 @@ _SDXL_NOTE: Note = (
     "AGENTS.md",
     "are the legacy",
 )
-_QWEN_RETIRED: Note = (
-    "status",
-    "Retired: Qwen Image 2.1 was retired (non-commercial licence). Do not choose it.",
-    "AGENTS.md",
-    "Qwen Image 2.1 was retired earlier (non-commercial licence)",
-)
 _KLEIN_RETIRED: Note = (
     "status",
     "Retired on 2026-11-16 at the owner's request (kept in the registry as retired_*). Do not choose it.",
@@ -102,15 +96,6 @@ _UNCHECKED: Note = (
     "AGENTS.md",
     "Licence of Z-Image was not checked: check before monetising",
 )
-_H3 = ".claude/skills/minimax-h3-video-production/SKILL.md"
-_H3_MODES = "`fastvideo_h3_i2v`, `fastvideo_h3_film_free`, `fastvideo_h3_film_voice`"
-_CHAIN_SIZE: Note = (
-    "failure",
-    "A change of shot size between neighbouring pictures produces a cut or morph inside the clip.",
-    "docs/H3_LONG_VIDEO.md",
-    "A change of shot size between neighbouring pictures produces a cut or morph inside the clip",
-)
-
 # workflow id -> notes. label: when | licence | measured | failure | status
 WORKFLOW_NOTES: Dict[str, List[Note]] = {
     "zimage_turbo": [
@@ -122,55 +107,21 @@ WORKFLOW_NOTES: Dict[str, List[Note]] = {
          "HiDream-I1 Fast was removed on 2026-12-04"),
         _UNCHECKED,
     ],
-    "minimax_h3_image_edit": [
-        ("when", "Image edit; an image job may also name it as its workflow_id (no picture bound = text to image).", "AGENTS.md",
-         "An image job may name"),
-        ("licence", "Licence excludes the US, EU, UK and South Korea.", "AGENTS.md", "licence excludes the US, EU, UK and South Korea"),
+    "zimage_edit": [
+        ("when", "Image edit: redraws one picture from a description of the finished picture (it does not follow instructions).", "engine/comfyui/art.py",
+         "Z-Image edits exactly one picture"),
     ],
-    "qwen_image_21": [_QWEN_RETIRED],
-    "qwen_image_21_inpaint": [_QWEN_RETIRED],
+    "wan22_14b_i2v_fast": [
+        ("when", "The default video clip: from one first picture, about 5 s, silent.", "engine/comfyui/wan_video.py",
+         "16 fps, 4k+1 frames, at most 81"),
+    ],
+    "wan22_14b_flf2v_fast": [
+        ("when", "A clip from a first picture to a last picture, or ending on a last picture.", "engine/comfyui/wan_video.py",
+         "first + last picture, or the last picture only"),
+    ],
     "flux2_klein_4b": [_KLEIN_RETIRED],
     "flux2_klein_4b_ref": [_KLEIN_RETIRED],
-    "anime_sdxl": [_SDXL_NOTE],
-    "anime_sdxl_ipa": [_SDXL_NOTE],
-    "anime_sdxl_ipa2": [_SDXL_NOTE],
-    "anime_sdxl_controlnet": [_SDXL_NOTE],
     "anime_alpha_matting": [_SDXL_NOTE],
-    "anime_sdxl_inpaint": [
-        _SDXL_NOTE,
-        ("measured", "The only inpaint measured on real pictures (Animagine XL inpaint, 2 pictures): the extra hands went but the result was not publishable.",
-         "docs/quality_inspector/AUDIT_2026-11-20.md", "Animagine XL inpaint only"),
-    ],
-    "fastvideo_h3_i2v": [("when", "Image to video, first frame plus text (I2VA): works locally.", _H3, _H3_MODES)],
-    "fastvideo_h3_film_free": [("when", "I2VA film clip without an anchored voice.", _H3, _H3_MODES)],
-    "fastvideo_h3_film_voice": [("when", "I2VA with an anchored voice (the default for spoken shots).", _H3, _H3_MODES)],
-    "fastvideo_h3_film_fl2va": [
-        ("when", "First picture to last picture (FL2VA): the last frame is landed (gray diff about 3 of 255).", _H3,
-         "the last frame is landed (gray diff ~3 of 255)"),
-    ],
-    "fastvideo_h3_film_l2va": [("when", "Last-frame mode (L2VA): works locally.", _H3, "`fastvideo_h3_film_fl2va` / `_l2va`")],
-    "fastvideo_h3_film_t2va": [
-        ("when", "Text to video: nothing is anchored, so the prompt must carry the look (canvas 960x544).", _H3,
-         "`fastvideo_h3_film_t2va` (canvas 960x544)"),
-    ],
-    "fastvideo_h3_omniref": [
-        ("when", "Reference-to-video (FastH3 OmniRef, 8 steps), registered; weights were downloaded with the owner's approval.", _H3,
-         "`fastvideo_h3_omniref` (FastH3 OmniRef, 8 steps) registered"),
-    ],
-    "herrgott_h3_chain_start": [
-        ("when", "Clip 1 of a chain (FL2VA); chains are for takes longer than one clip.", "docs/H3_LONG_VIDEO.md",
-         "A longer take is a chain of clips whose joins carry motion and sound"),
-        _CHAIN_SIZE,
-    ],
-    "herrgott_h3_chain_continue": [
-        ("when", "Every later clip of a chain: copies the previous clip's saved video+audio latent and lands on the next picture.", "docs/H3_LONG_VIDEO.md",
-         "copies the previous clip's saved"),
-        _CHAIN_SIZE,
-    ],
-    "herrgott_h3_chain_stitch": [
-        ("measured", "Driver check: 466 s for 2 clips + stitch (about 210 s per clip, stitch about 25 s).", "docs/H3_LONG_VIDEO.md",
-         "466 s for 2 clips + stitch"),
-    ],
 }
 
 

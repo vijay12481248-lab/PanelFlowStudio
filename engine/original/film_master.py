@@ -71,7 +71,7 @@ def normalize(cut: dict, ws: Path) -> Path:
     fade = f"afade=t=in:d=0.012,afade=t=out:st={max(0, d - 0.012):.3f}:d=0.012"
     vf = f"scale={W}:{H}:flags=lanczos,unsharp=5:5:0.45:5:5:0.0,fps={film.FPS},format=yuv420p,setsar=1"
     inputs, chains, labels = ["-i", str(cut["clip"])], [f"[0:a]aresample={SR},aformat=channel_layouts=stereo[a0]"], ["[a0]"]
-    if p.dialogue and p.dialogue[0].speaker_id in film.FACELESS and voice.exists() and p.id not in native_ids(ws):  # a faceless speaker's TTS voice is laid over the picture
+    if p.dialogue and voice.exists() and p.id not in native_ids(ws) | anchored_ids(ws):  # the line's TTS voice is laid over the silent clip
         inputs += ["-i", str(voice)]
         chains.append(f"[{len(labels)}:a]volume={voice_gain_db(voice):.1f}dB,alimiter=limit=0.9,aresample={SR},aformat=channel_layouts=stereo[a{len(labels)}]")
         labels.append(f"[a{len(labels)}]")
@@ -140,9 +140,16 @@ def spoken_span(wav: Path) -> tuple[float, float]:
 
 
 def native_ids(ws: Path) -> set[str]:
-    """Shots whose clip carries H3's own generated voice: clips.json `native_voice`, or (older log entries) the native prompt's soundscape sentence."""
+    """Shots whose clip carries the old video model's own generated voice: clips.json `native_voice`, or (older log entries) the native prompt's soundscape sentence."""
     f = ws / "film" / "clips.json"
     return {k for k, v in json.loads(f.read_text(encoding="utf-8")).items() if v.get("native_voice") or "speaks the line aloud" in v.get("prompt", "")} if f.exists() else set()
+
+
+def anchored_ids(ws: Path) -> set[str]:
+    """Shots made before Wan 2.2 whose clip already carries the character's voice (it was anchored into the old video model)."""
+    f = ws / "film" / "clips.json"
+    log = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    return {k for k, v in log.items() if v.get("workflow") == "fastvideo_h3_film_voice" and "says:" in v.get("prompt", "")}
 
 
 def clip_speech_span(clip: Path) -> tuple[float, float]:

@@ -74,7 +74,7 @@ def test_ai_director_plan_endpoint(client):
     assert data["success"] is True
     assert len(data["scenes"]) == 3
     assert data["scenes"][0]["shot_type"] == "Wide Establishing"
-    assert "camera_movement" in data["scenes"][0]["prompt"]
+    assert "forward tracking push" in data["scenes"][0]["prompt"] and "camera_movement" not in data["scenes"][0]["prompt"]  # the camera move, as plain prose for Wan
     assert "Ghost-9" in data["scenes"][0]["prompt"]
 
 
@@ -155,7 +155,7 @@ async def test_mcp_screenplay_tools():
 # ---- New Video wizard endpoints
 def test_storyboard_plan_builds_cards(client):
     r = client.post("/api/chronoflow/storyboard/plan", json={"mode": "first_last", "length_seconds": 300, "title": "T"})
-    assert r.status_code == 200 and len(r.json()["scenes"]) == 58 and r.json()["scenes"][0]["start_mode"] == "first_last"
+    assert r.status_code == 200 and len(r.json()["scenes"]) == 59 and r.json()["scenes"][0]["start_mode"] == "first_last"
 
 
 @pytest.mark.parametrize("body", [{"mode": "first", "length_seconds": 0}, {"mode": "sideways", "length_seconds": 15}, {"mode": "text", "length_seconds": 5000}])

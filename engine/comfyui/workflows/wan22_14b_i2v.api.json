@@ -73,7 +73,7 @@
       ],
       "width": 832,
       "height": 480,
-      "length": 49,
+      "length": 81,
       "batch_size": 1
     }
   },
@@ -181,7 +181,11 @@
         "13",
         0
       ],
-      "fps": 16.0
+      "fps": 16.0,
+      "audio": [
+        "17",
+        0
+      ]
     }
   },
   "15": {
@@ -193,6 +197,14 @@
       ],
       "filename_prefix": "video/panelflow_wan22_14b",
       "format": "auto"
+    }
+  },
+  "17": {
+    "class_type": "EmptyAudio",
+    "inputs": {
+      "duration": 5.0625,
+      "sample_rate": 44100,
+      "channels": 2
     }
   }
 }

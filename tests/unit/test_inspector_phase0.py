@@ -22,7 +22,7 @@ def test_phase_0_environment_audit(tmp_path):
 
     # Check model presence
     models = report["comfyui"]["models"]
-    for model_key in ("yunet", "sface", "dwpose_body", "dwpose_det", "animagine_inpaint"):
+    for model_key in ("yunet", "sface", "dwpose_body", "dwpose_det", "zimage"):
         assert model_key in models
         assert models[model_key]["present"] is True
         assert models[model_key]["commercial_cleared"] is True

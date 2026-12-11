@@ -1,5 +1,5 @@
 import React from "react";
-import { AlertCircle, ImageUp, RefreshCw, Wand2 } from "lucide-react";
+import { AlertCircle, RefreshCw, Wand2 } from "lucide-react";
 import { AiMode, INPUT_CLASS, ToolMode } from "./types";
 
 export interface InpaintPreset {
@@ -16,7 +16,7 @@ export interface MaskColor {
 export interface AiInspectorProps {
   mode: AiMode;
   onMode: (mode: AiMode) => void;
-  /** Edit and Pose & camera need a project picture; story panels can only be inpainted. */
+  /** Edit needs a project picture; story panels can only be inpainted. */
   isProject: boolean;
   busy: boolean;
   progress: number;
@@ -27,14 +27,6 @@ export interface AiInspectorProps {
   seed: number;
   onSeed: (value: number) => void;
   onEdit: () => void;
-  pose: {
-    imageData: string | null;
-    fileName: string;
-    note: string;
-    onNote: (value: string) => void;
-    onFile: (file?: File) => void;
-    onSubmit: () => void;
-  };
   inpaint: {
     tool: ToolMode;
     onTool: (tool: ToolMode) => void;
@@ -55,7 +47,6 @@ export interface AiInspectorProps {
 
 const MODES: { id: AiMode; label: string; project: boolean }[] = [
   { id: "edit", label: "Edit", project: true },
-  { id: "pose", label: "Pose & camera", project: true },
   { id: "inpaint", label: "Inpaint", project: false },
 ];
 
@@ -83,8 +74,7 @@ const GenerateButton: React.FC<{ disabled: boolean; busy: boolean; onClick: () =
 );
 
 export const AiInspector: React.FC<AiInspectorProps> = (p) => {
-  const fileInput = React.useRef<HTMLInputElement>(null);
-  const { inpaint, pose } = p;
+  const { inpaint } = p;
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto p-4">
@@ -112,9 +102,9 @@ export const AiInspector: React.FC<AiInspectorProps> = (p) => {
 
       {p.mode === "edit" && (
         <section className="flex flex-col gap-3">
-          <p className="text-[11px] leading-snug text-fg-faint">Describe what the whole picture should become. No mask needed.</p>
+          <p className="text-[11px] leading-snug text-fg-faint">Describe the finished picture, not a command: the picture is redrawn to match the description.</p>
           <label>
-            <Label>Instruction</Label>
+            <Label>Finished picture</Label>
             <textarea
               value={p.prompt}
               onChange={(e) => p.onPrompt(e.target.value)}
@@ -124,51 +114,7 @@ export const AiInspector: React.FC<AiInspectorProps> = (p) => {
               className={INPUT_CLASS}
             />
           </label>
-          <GenerateButton disabled={!p.prompt.trim()} busy={p.busy} onClick={p.onEdit} idle="Edit with H3 Image" workflow="minimax_h3_image_edit" />
-        </section>
-      )}
-
-      {p.mode === "pose" && (
-        <section className="flex flex-col gap-3">
-          <p className="text-[11px] leading-snug text-fg-faint">
-            This picture keeps its characters, scene and style. The picture you choose, a photo works, gives the poses, camera angle and
-            framing. The result has that picture's shape.
-          </p>
-          <div>
-            <Label>Pose and camera picture</Label>
-            <input ref={fileInput} type="file" accept="image/*" className="hidden" disabled={p.busy} onChange={(e) => pose.onFile(e.target.files?.[0])} />
-            <button
-              type="button"
-              disabled={p.busy}
-              onClick={() => fileInput.current?.click()}
-              className="flex w-full flex-col items-center gap-1 rounded-lg border border-dashed border-edge bg-flat/60 px-3 py-4 text-[11px] text-fg-dim transition-colors hover:border-info/60 hover:text-fg"
-            >
-              {pose.imageData ? (
-                <>
-                  <img src={pose.imageData} alt="Pose and camera reference" className="mb-1 max-h-28 rounded-md border border-edge object-contain" />
-                  <span className="max-w-full truncate">{pose.fileName}</span>
-                  <span className="text-fg-faint">Click to choose another</span>
-                </>
-              ) : (
-                <>
-                  <ImageUp className="h-5 w-5" />
-                  <span>Choose a picture from disk</span>
-                </>
-              )}
-            </button>
-          </div>
-          <label>
-            <Label>Who plays whom (optional)</Label>
-            <input
-              type="text"
-              value={pose.note}
-              onChange={(e) => pose.onNote(e.target.value)}
-              disabled={p.busy}
-              placeholder="the man in black leaps, the armoured man crouches"
-              className={INPUT_CLASS}
-            />
-          </label>
-          <GenerateButton disabled={!pose.imageData} busy={p.busy} onClick={pose.onSubmit} idle="Transfer pose & camera" workflow="minimax_h3_image_edit" />
+          <GenerateButton disabled={!p.prompt.trim()} busy={p.busy} onClick={p.onEdit} idle="Edit with Z-Image" workflow="zimage_edit" />
         </section>
       )}
 
@@ -238,7 +184,7 @@ export const AiInspector: React.FC<AiInspectorProps> = (p) => {
             busy={p.busy}
             onClick={inpaint.onSubmit}
             idle={inpaint.hasMask ? "Inpaint masked area" : "Paint a mask to inpaint"}
-            workflow="qwen_image_21_inpaint"
+            workflow="zimage_inpaint"
           />
         </section>
       )}

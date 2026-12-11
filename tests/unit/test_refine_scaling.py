@@ -90,5 +90,5 @@ def test_scale_and_refine_panel_orchestration():
     assert meta["scale_factor"] == 2.0
     assert refined_bytes is not None
     assert fake_art.last_patched is not None
-    assert "7" in fake_art.last_patched
-    assert fake_art.last_patched["7"]["inputs"]["sigmas"].startswith("0.35")
+    sampler = next(n["inputs"] for n in fake_art.last_patched.values() if n["class_type"] == "KSampler")
+    assert (sampler["denoise"], sampler["steps"]) == (0.35, 4)  # a refine keeps the composition: never the graph's own 0.85

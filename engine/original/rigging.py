@@ -1049,7 +1049,7 @@ def inpaint_background_plate(
 
     Dilates the occlusion mask by `dilation_px` (default 12px) using cv2.dilate with an elliptical
     morphological kernel to eliminate edge fringe and boundary halos around holes.
-    Coordinates with ComfyRunner inpaint workflow ('anime_sdxl_inpaint') when available.
+    Coordinates with ComfyRunner inpaint workflow ('zimage_inpaint') when available.
     When runner is unavailable or offline, executes genuine local OpenCV Navier-Stokes/Telea
     inpainting (cv2.inpaint(bgr, mask, 5, cv2.INPAINT_TELEA)).
     Returns an infilled, hole-free RGB Image.Image.

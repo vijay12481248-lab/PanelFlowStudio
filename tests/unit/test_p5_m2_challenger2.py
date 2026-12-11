@@ -27,6 +27,7 @@ from urllib.error import URLError
 import numpy as np
 from PIL import Image
 import pytest
+from engine.comfyui.art import ArtEngine
 
 from engine.comfyui.client import ComfyUIClient, ComfyUIError
 from engine.comfyui.registry import ComfyWorkflowRegistry, WorkflowRegistryError
@@ -44,6 +45,12 @@ from engine.original.rigging import MattingResult
 # ==============================================================================
 # 1. ComfyWorkflowRegistry().load("anime_alpha_matting") & Patch Parameter Tests
 # ==============================================================================
+
+@pytest.fixture(autouse=True)
+def _art_ready(monkeypatch):
+    """These tests are about matting; the fake ComfyUI does not carry the art model's nodes."""
+    monkeypatch.setattr(ArtEngine, "require_ready", lambda self, *a, **k: None)
+
 
 def test_registry_load_anime_alpha_matting_structure():
     """Verify registry loads anime_alpha_matting with exact node mapping and SHA256 integrity."""
@@ -355,7 +362,7 @@ def test_registry_preflight_offline_comfyui():
 def test_runner_matting_preflight_missing_model():
     """Verify ComfyRunner detects missing matting model: matting_wf is None and matting_ready is False."""
     client = MockBaseSdxlClient(matting_model=False, matting_node=True)
-    runner = art.ComfyRunner(client=client, engine="sdxl")
+    runner = art.ComfyRunner(client=client, engine="zimage")
     assert runner.matting_wf is None
     assert runner.matting_ready is False
 
@@ -368,7 +375,7 @@ def test_runner_matting_preflight_missing_model():
 def test_runner_matting_preflight_missing_node():
     """Verify ComfyRunner detects missing matting node: matting_wf is None and matting_ready is False."""
     client = MockBaseSdxlClient(matting_model=True, matting_node=False)
-    runner = art.ComfyRunner(client=client, engine="sdxl")
+    runner = art.ComfyRunner(client=client, engine="zimage")
     assert runner.matting_wf is None
     assert runner.matting_ready is False
 
@@ -381,7 +388,7 @@ def test_runner_matting_preflight_missing_node():
 def test_runner_remove_background_offline_fallback(tmp_path):
     """Verify ComfyRunner.remove_background cleanly falls back to local Python engine when matting is offline."""
     client = MockBaseSdxlClient(matting_model=False, matting_node=False)
-    runner = art.ComfyRunner(client=client, engine="sdxl")
+    runner = art.ComfyRunner(client=client, engine="zimage")
     assert runner.matting_wf is None
     assert runner.matting_ready is False
 
@@ -603,7 +610,7 @@ def test_resolve_upload_with_strings_and_none(tmp_path):
 
 def test_matting_edge_cases():
     """Stress test remove_background on 1x1, solid color, odd dimensions, and large images."""
-    runner = art.ComfyRunner(client=MockBaseSdxlClient(matting_model=False, matting_node=False), engine="sdxl")
+    runner = art.ComfyRunner(client=MockBaseSdxlClient(matting_model=False, matting_node=False), engine="zimage")
 
     # 1. 1x1 pixel image
     im_1x1 = Image.new("RGB", (1, 1), (255, 255, 255))
@@ -678,7 +685,7 @@ def test_concurrency_thread_safety_matting():
     """Verify multiple concurrent threads can run remove_background without race conditions."""
     import concurrent.futures
 
-    runner = art.ComfyRunner(client=MockBaseSdxlClient(matting_model=False, matting_node=False), engine="sdxl")
+    runner = art.ComfyRunner(client=MockBaseSdxlClient(matting_model=False, matting_node=False), engine="zimage")
 
     def run_worker(worker_id: int):
         dim = 40 + (worker_id * 5)

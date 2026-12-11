@@ -1,7 +1,7 @@
 """ChronoFlow Pro Studio API Router for PanelFlow Studio.
 
-Sliding Window Video Chaining Engine & AI Cinematography using MiniMax Fast H3,
-Qwen Image 2.1 Turbo (the single PanelFlow art workflow), character turnaround reference consistency,
+Sliding Window Video Chaining Engine & AI Cinematography using Wan 2.2,
+Z-Image Turbo (the single PanelFlow art workflow), character turnaround reference consistency,
 and autonomous video chunk quality inspection.
 """
 
@@ -23,8 +23,9 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
+from engine.comfyui import wan_video
 from engine.chronoflow.pipeline import (
     BASE_DIR,
     COMFY_INPUT_DIR,
@@ -38,7 +39,7 @@ from engine.chronoflow import plan_check, plan_fix, plan_import
 from engine.chronoflow import start_modes
 from engine.chronoflow import timeline_ops
 from engine.chronoflow.folder_dialog import pick_native_folder
-from engine.comfyui.art import ART_WORKFLOW_ID, IMAGE_WORKFLOW_IDS, REFINE_RETIRED, ArtEngine
+from engine.comfyui.art import ART_WORKFLOW_ID, REFINE_RETIRED, ArtEngine
 from engine.chronoflow.reviewer import analyze_video_chunk
 from engine.chronoflow.scene_render import render_scene
 from engine.chronoflow.timeline_assemble import assemble_storyboard_sequence
@@ -167,6 +168,13 @@ class GenerateRequest(BaseModel):
     face_refine: bool = Field(default=False)
     upscale_mode: str = Field(default="none")
 
+    @field_validator("face_refine", "upscale_mode")
+    @classmethod
+    def _removed_with_the_old_video_model(cls, value):
+        if value not in (False, "none"):
+            raise ValueError("face refine and 2K upscale are not available with Wan 2.2")
+        return value
+
 
 class RegenerateChunkRequest(BaseModel):
     job_id: str
@@ -220,15 +228,13 @@ class GenerateImageRequest(BaseModel):
     character_ids: list[str] = Field(default_factory=list)  # character lock: Character Vault ids resolved to their sheets
     location_id: str | None = None
     destination_path: str | None = None
-    workflow_id: str = ART_WORKFLOW_ID  # which image model: zimage_turbo (default), hidream_i1_fast, or minimax_h3_image_edit (text to image, no picture bound)
+    workflow_id: str = ART_WORKFLOW_ID  # which image model: zimage_turbo (default) or hidream_i1_fast
 
 
 # What the Image Studio's model picker shows. Timings/looks are what docs/H3_IMAGE_EDIT.md measured on the RTX 5060 Ti.
 IMAGE_MODELS = [
     {"id": "zimage_turbo", "label": "Z-Image Turbo", "default": True, "speed": "about 88 s (no stray text)",
      "summary": "Default. Clean illustrations with reliable prompt adherence and no stray lettering. Text to image only: no reference pictures; no auto-refine."},
-    {"id": "minimax_h3_image_edit", "label": "MiniMax H3-Image", "default": False, "speed": "about 50 s",
-     "summary": "Slower, painted / illustrated look. Its licence excludes the US, EU, UK and South Korea, so check it before publishing. No auto-refine."},
 ]
 
 
@@ -352,14 +358,6 @@ class ReviewPayload(BaseModel):
 # Production Pipelines (Async Coroutines managed by Supervisor)
 # =====================================================================
 
-def resolve_h3_lora_name(choice: str | None) -> str:
-    """Resolve LoRA choice to exact safetensors filename registered in ComfyUI."""
-    choice_str = str(choice or "").lower()
-    if "8step" in choice_str:
-        return "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors"
-    return "minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors"
-
-
 async def run_production_job(job_id: str, data: dict[str, Any]) -> None:
     if job_id not in active_jobs:
         return
@@ -369,11 +367,6 @@ async def run_production_job(job_id: str, data: dict[str, Any]) -> None:
         prompt = data.get("prompt", "Cinematic drone shot over a glowing metropolis at dusk.")
         width = int(data.get("width", 1344))
         height = int(data.get("height", 768))
-        steps = int(data.get("steps", 4))
-        lora_choice = data.get("lora_choice", "4step")
-        lora_name = resolve_h3_lora_name(lora_choice)
-        face_refine = bool(data.get("face_refine", False))
-        upscale_mode = str(data.get("upscale_mode", "none"))
 
         chunk_files: list[Path] = []
         pre_existing = data.get("pre_existing_chunks", [])
@@ -400,19 +393,8 @@ async def run_production_job(job_id: str, data: dict[str, Any]) -> None:
             job["current_chunk"] = 1
             job["status_msg"] = "Generating First-to-Last Frame Keyframe Transition (FLF2V)..."
 
-            graph = pipeline.build_h3_prompt(
-                prompt=prompt,
-                width=width,
-                height=height,
-                length=124,
-                steps=steps,
-                lora_name=lora_name,
-                workflow_mode="flf2v",
-                first_frame_filename=first_frame,
-                last_frame_filename=last_frame,
-                face_refine=face_refine,
-                upscale_mode=upscale_mode,
-            )
+            graph = await pipeline.build_video_graph(prompt, width, height, wan_video.MAX_SECONDS,
+                                                     first_frame_filename=first_frame, last_frame_filename=last_frame)
             out_video = await pipeline.execute_prompt(graph, on_step=on_step)
             chunk_files.append(out_video)
             web_chunk_name = f"{job_id}_chunk_1.mp4"
@@ -420,51 +402,9 @@ async def run_production_job(job_id: str, data: dict[str, Any]) -> None:
             job["chunks"].append(f"/chronoflow/outputs/{web_chunk_name}")
             save_jobs()
 
-        # 2. Reference Mode
+        # 2. Reference-to-video went with the old video model
         elif workflow_mode == "reference":
-            ref_images = data.get("ref_images", [])
-            total_sec = float(data.get("total_duration", 5.2))
-            num_chunks = max(1, round(total_sec / 5.17))
-            job["total_chunks"] = num_chunks
-
-            for chunk_idx in range(num_chunks):
-                if job.get("cancelled"):
-                    job["status"] = "cancelled"
-                    return
-
-                job["current_chunk"] = chunk_idx + 1
-                job["status_msg"] = f"Generating Shot {chunk_idx + 1} of {num_chunks} with Character Reference Locking..."
-                job["step_progress"] = 0
-
-                chunk_prompt = prompt if num_chunks == 1 else f"{prompt} [sequence {chunk_idx + 1}]"
-                graph = pipeline.build_h3_prompt(
-                    prompt=chunk_prompt,
-                    width=width,
-                    height=height,
-                    length=124,
-                    steps=steps,
-                    lora_name=lora_name,
-                    workflow_mode="reference",
-                    ref_images=ref_images,
-                    face_refine=face_refine,
-                    upscale_mode=upscale_mode,
-                )
-                chunk_output = await pipeline.execute_prompt(graph, on_step=on_step)
-                chunk_files.append(chunk_output)
-
-                web_chunk_name = f"{job_id}_chunk_{chunk_idx + 1}.mp4"
-                shutil.copy2(chunk_output, STUDIO_OUTPUT_DIR / web_chunk_name)
-                job["chunks"].append(f"/chronoflow/outputs/{web_chunk_name}")
-
-                try:
-                    prev_c = chunk_files[-2] if len(chunk_files) >= 2 else None
-                    review = analyze_video_chunk(STUDIO_OUTPUT_DIR / web_chunk_name, chunk_prompt, chunk_idx + 1, num_chunks, prev_c)
-                    if "reviews" not in job:
-                        job["reviews"] = {}
-                    job["reviews"][str(chunk_idx + 1)] = review
-                except Exception as r_err:
-                    logger.warning("Review analysis notice: %s", r_err)
-                save_jobs()
+            raise ValueError("Reference-to-video is not available: Wan 2.2 renders from a first and/or last picture. Pick one as the first frame.")
 
         # 3. Storyboard Mode
         elif workflow_mode == "storyboard":
@@ -490,23 +430,11 @@ async def run_production_job(job_id: str, data: dict[str, Any]) -> None:
                     s_first = current_guide_frame
 
                 s_last = scene.get("last_frame")
-                s_refs = scene.get("ref_images", [])
-                s_mode = "reference" if s_refs else ("flf2v" if (s_first and s_last) else "sliding_window")
+                if scene.get("ref_images"):
+                    raise ValueError(f"{scene_title}: reference pictures are not supported by Wan 2.2; use a first and/or last frame")
 
-                graph = pipeline.build_h3_prompt(
-                    prompt=s_prompt,
-                    width=width,
-                    height=height,
-                    length=124,
-                    steps=steps,
-                    lora_name=lora_name,
-                    workflow_mode=s_mode,
-                    first_frame_filename=s_first,
-                    last_frame_filename=s_last,
-                    ref_images=s_refs,
-                    face_refine=face_refine,
-                    upscale_mode=upscale_mode,
-                )
+                graph = await pipeline.build_video_graph(s_prompt, width, height, wan_video.MAX_SECONDS,
+                                                         first_frame_filename=s_first, last_frame_filename=s_last)
                 chunk_output = await pipeline.execute_prompt(graph, on_step=on_step)
                 chunk_files.append(chunk_output)
 
@@ -524,7 +452,7 @@ async def run_production_job(job_id: str, data: dict[str, Any]) -> None:
         # 4. Sliding Window Continuation (Default)
         else:
             total_seconds = float(data.get("total_duration", 15.6))
-            num_chunks = max(1, round(total_seconds / 5.17))
+            num_chunks = max(1, round(total_seconds / wan_video.MAX_SECONDS))
             job["total_chunks"] = num_chunks
             current_guide_frame = data.get("initial_image")
 
@@ -538,18 +466,8 @@ async def run_production_job(job_id: str, data: dict[str, Any]) -> None:
                 job["step_progress"] = 0
 
                 chunk_prompt = prompt if num_chunks == 1 else f"{prompt} [continuation sequence {chunk_idx + 1}, fluid motion]"
-                graph = pipeline.build_h3_prompt(
-                    prompt=chunk_prompt,
-                    width=width,
-                    height=height,
-                    length=124,
-                    steps=steps,
-                    lora_name=lora_name,
-                    workflow_mode="sliding_window",
-                    first_frame_filename=current_guide_frame,
-                    face_refine=face_refine,
-                    upscale_mode=upscale_mode,
-                )
+                graph = await pipeline.build_video_graph(chunk_prompt, width, height, wan_video.MAX_SECONDS,
+                                                         first_frame_filename=current_guide_frame)
                 chunk_output = await pipeline.execute_prompt(graph, on_step=on_step)
                 chunk_files.append(chunk_output)
 
@@ -585,7 +503,7 @@ async def run_production_job(job_id: str, data: dict[str, Any]) -> None:
         if stitched and master_path.exists():
             job["master_video"] = f"/chronoflow/outputs/{master_name}"
             job["status"] = "completed"
-            job["status_msg"] = f"Successfully generated continuous {len(chunk_files) * 5.2:.1f}s cinematic film!"
+            job["status_msg"] = f"Successfully generated continuous {len(chunk_files) * wan_video.MAX_SECONDS:.1f}s cinematic film!"
         else:
             job["status"] = "completed"
             job["status_msg"] = "All scene chunks generated successfully."
@@ -614,15 +532,6 @@ async def run_chunk_regeneration(
     job = active_jobs[job_id]
     chunk_index = int(chunk_index)
     duration_sec = float(duration_sec or 5.17)
-
-    if duration_sec <= 1.2:
-        frame_length = 22
-    elif duration_sec <= 2.5:
-        frame_length = 56
-    elif duration_sec <= 3.5:
-        frame_length = 73
-    else:
-        frame_length = 124
 
     def on_step(step: int, total: int) -> None:
         pct = int((step / total) * 100) if total else 0
@@ -659,18 +568,8 @@ async def run_chunk_regeneration(
 
         width = job.get("width", 1344)
         height = job.get("height", 768)
-        lora_name = "minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors"
-
-        graph = pipeline.build_h3_prompt(
-            prompt=adjusted_prompt,
-            width=width,
-            height=height,
-            length=frame_length,
-            steps=4,
-            lora_name=lora_name,
-            workflow_mode="sliding_window",
-            first_frame_filename=guide_frame,
-        )
+        graph = await pipeline.build_video_graph(adjusted_prompt, width, height, min(duration_sec, wan_video.MAX_SECONDS),
+                                                 first_frame_filename=guide_frame)
 
         chunk_output = await pipeline.execute_prompt(graph, on_step=on_step)
         if variant:
@@ -738,18 +637,15 @@ async def get_chronoflow_status() -> dict[str, Any]:
     comfy_status = await pipeline.check_comfy_status()
     models_dir = BASE_DIR / "models"
 
-    h3_dit = (models_dir / "diffusion_models" / "minimax_h3_fl2va_pruned_int8_convrot.safetensors").exists()
-    h3_turbo4 = (models_dir / "loras" / "minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors").exists()
-    h3_turbo8 = (models_dir / "loras" / "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors").exists()
-    wan_dit = any((models_dir / "diffusion_models").glob("*wan*")) or any((models_dir / "diffusion_models").glob("*Wan*"))
+    unet = models_dir / "diffusion_models"
+    wan_dit = all((unet / f"wan2.2_i2v_{noise}_noise_14B_fp8_scaled.safetensors").exists() for noise in ("high", "low"))
+    zimage = (unet / "z_image_turbo_int8_convrot.safetensors").exists()
 
     return {
         "comfy": comfy_status,
         "models": {
-            "minimax_h3_dit": h3_dit,
-            "minimax_h3_turbo4": h3_turbo4,
-            "minimax_h3_turbo8": h3_turbo8,
-            "wan2_1": wan_dit,
+            "wan2_2_i2v": wan_dit,
+            "z_image": zimage,
         },
     }
 
@@ -973,7 +869,7 @@ async def autogen_prompt(req: AutogenPromptRequest) -> dict[str, Any]:
 
     # 3. Directorial instructions adhering to docs/PROMPT_PRACTITIONER_GUIDE.md
     system_instruction = (
-        "You are an elite cinematic film director, director of photography, and AI video prompt engineer for ChronoFlow Studio and MiniMax H3 / Qwen Image 2.1.\n"
+        "You are an elite cinematic film director, director of photography, and AI video prompt engineer for ChronoFlow Studio and Wan 2.2 / Z-Image.\n"
         "Your role is to analyze the anchor frame (the exact final frame of the previous shot) and compose a comprehensive, production-grade video continuation prompt for the next shot.\n"
         "Adhere strictly to the Kinematic Delta and Temporal Continuity rules from the practitioner guide:\n"
         "1. Character & Visual Retention: Strictly retain the character's facial structure, hair styling, attire, and lighting atmosphere from the anchor frame to prevent temporal morphing.\n"
@@ -1085,7 +981,7 @@ async def correct_prompt(req: CorrectPromptRequest) -> dict[str, Any]:
 
     # 3. Directorial refinement instructions
     system_instruction = (
-        "You are an elite cinematic film director and AI video prompt engineer for ChronoFlow Studio and MiniMax Hailuo H3 / Qwen Image 2.1.\n"
+        "You are an elite cinematic film director and AI video prompt engineer for ChronoFlow Studio and Wan 2.2 / Z-Image.\n"
         "Your task is to REFINE and ENHANCE an existing shot prompt based on explicit directorial feedback from the lead director.\n\n"
         "CRITICAL TEMPORAL & CONTINUITY RULES:\n"
         "1. NO ACTION LOOPING: Never repeat actions that were completed in preceding shots. If a character already reached a corner, closed a door, sat down, or blinked/sighed in a previous shot, do NOT repeat that action.\n"
@@ -1322,33 +1218,16 @@ def pin_references_endpoint(req: PinReferencesRequest) -> dict[str, Any]:
 @router.post("/generate_image")
 async def generate_image(req: GenerateImageRequest) -> dict[str, Any]:
     try:
-        # Character lock: explicit refs first, then Character Vault members resolved to their locked sheets.
-        refs: list[str] = list(req.ref_images or [])
-        locked_characters: list[dict[str, Any]] = []
-        if req.character_ids:
-            vault = {c.get("id"): c for c in load_characters()}
-            for cid in req.character_ids:
-                c = vault.get(cid)
-                if not c:
-                    raise HTTPException(status_code=404, detail=f"Character '{cid}' not found in the vault")
-                image = (c.get("image") or "").strip()
-                if not image:
-                    raise HTTPException(status_code=400, detail=f"Character '{cid}' has no reference sheet image")
-                if image not in refs:
-                    refs.append(image)
-                locked_characters.append({"id": c.get("id"), "name": c.get("name"), "image": image})
-        if req.workflow_id not in IMAGE_WORKFLOW_IDS:
-            raise HTTPException(status_code=400, detail=f"Unknown image model '{req.workflow_id}'. Choose one of: {', '.join(IMAGE_WORKFLOW_IDS)}")
+        if req.ref_images or req.character_ids:
+            raise HTTPException(status_code=400, detail="Reference pictures and character lock are not available: Z-Image draws from the prompt only")
+        models = [m["id"] for m in IMAGE_MODELS]  # only text-to-image: the edit and ControlNet workflows need a picture
+        if req.workflow_id not in models:
+            raise HTTPException(status_code=400, detail=f"Unknown image model '{req.workflow_id}'. Choose one of: {', '.join(models)}")
         if req.refine:
             raise HTTPException(status_code=400, detail=REFINE_RETIRED)
-        MAX_REFS = 4  # the approved workflow declares four reference patch slots
-        if len(refs) > MAX_REFS:
-            raise HTTPException(status_code=400, detail=f"Character lock supports at most {MAX_REFS} reference images (got {len(refs)})")
-        filename, refine = await pipeline.generate_art_image_ex(req.prompt, req.negative_prompt, req.width or 1024, req.height or 1024, req.seed, req.refine, refs, req.workflow_id)
+        filename, refine = await pipeline.generate_art_image_ex(req.prompt, req.negative_prompt, req.width or 1024, req.height or 1024, req.seed, req.refine, None, req.workflow_id)
         out: dict[str, Any] = {"success": True, "filename": filename, "url": f"/chronoflow/inputs/{filename}", "workflow_id": req.workflow_id,
                                "model": next(m["label"] for m in IMAGE_MODELS if m["id"] == req.workflow_id)}
-        if refs:
-            out["character_lock"] = {"ref_images": refs, "characters": locked_characters}
         if refine:
             out["refine"] = refine
 
@@ -1555,7 +1434,7 @@ def get_screenplay(filename: str) -> dict[str, Any]:
                 "title": raw_title,
                 "shot_type": shot_type,
                 "duration": float(sc.get("duration", 5.2)),
-                "workflow": sc.get("workflow", "sliding_window" if shot_num > 1 else "reference"),
+                "workflow": sc.get("workflow", "sliding_window"),
                 "first_frame": sc.get("first_frame", ""),
                 "last_frame": sc.get("last_frame", ""),
                 "ref_images": sc.get("ref_images", []),
@@ -1818,8 +1697,7 @@ async def render_storyboard_shot(req: RenderShotRequest) -> dict[str, Any]:
     if "start_mode" in req.scene:
         tail_name = f"chronoflow_tail_sb_{shot_num}_{uuid.uuid4().hex[:6]}.png"
         try:
-            dest, tail = await render_scene(pipeline, req.scene, shot_num - 1, width=req.width, height=req.height, steps=req.steps,
-                                            lora_name=resolve_h3_lora_name(req.lora_choice), out_dir=STUDIO_OUTPUT_DIR, input_dir=COMFY_INPUT_DIR, tail_name=tail_name)
+            dest, tail = await render_scene(pipeline, req.scene, shot_num - 1, width=req.width, height=req.height, out_dir=STUDIO_OUTPUT_DIR, input_dir=COMFY_INPUT_DIR, tail_name=tail_name)
         except HTTPException:
             raise
         except Exception as e:
@@ -1830,29 +1708,17 @@ async def render_storyboard_shot(req: RenderShotRequest) -> dict[str, Any]:
     prompt = scene.get("prompt", "Cinematic action scene.")
     first_frame = req.first_frame or scene.get("first_frame")
     last_frame = scene.get("last_frame")
-    ref_images = scene.get("ref_images", [])
+    if scene.get("ref_images"):
+        raise HTTPException(status_code=400, detail=f"Shot {shot_num}: reference pictures are not supported by Wan 2.2; use a first and/or last frame")
 
     # A named picture that is not in the ComfyUI input folder is an error, never a silent switch to text-to-video.
-    for what, name in [("first frame", first_frame), ("last frame", last_frame), *[("reference", r) for r in ref_images]]:
+    for what, name in [("first frame", first_frame), ("last frame", last_frame)]:
         if name and not (COMFY_INPUT_DIR / name).exists():
             raise HTTPException(status_code=400, detail=f"Shot {shot_num} {what}: picture '{name}' is not in the ComfyUI input folder")
 
-    workflow_mode = "reference" if ref_images else ("flf2v" if (first_frame and last_frame) else ("sliding_window" if first_frame else "sliding_window"))
-    lora_name = resolve_h3_lora_name(req.lora_choice)
-
     try:
-        graph = pipeline.build_h3_prompt(
-            prompt=prompt,
-            width=req.width,
-            height=req.height,
-            length=124,
-            steps=req.steps,
-            lora_name=lora_name,
-            workflow_mode=workflow_mode,
-            first_frame_filename=first_frame,
-            last_frame_filename=last_frame,
-            ref_images=ref_images,
-        )
+        graph = await pipeline.build_video_graph(prompt, req.width, req.height, wan_video.MAX_SECONDS,
+                                                 first_frame_filename=first_frame, last_frame_filename=last_frame)
         chunk_output = await pipeline.execute_prompt(graph)
         chunk_filename = f"shot_{shot_num}_{uuid.uuid4().hex[:6]}.mp4"
         dest_path = STUDIO_OUTPUT_DIR / chunk_filename
@@ -1901,31 +1767,18 @@ def ai_director_plan(req: AIDirectorPlanRequest) -> dict[str, Any]:
             stype, sdesc = shot_types[type_idx]
             camera_mov = f"Smooth cinematic tracking shot following {actor_name} with shallow depth of field."
 
-        detailed_desc = (
-            f"camera_movement: {camera_mov} "
-            f"subject_description: {actor_name} performs decisive tactical actions in the heart of the environment. "
-            f"environmental_details: {req.idea}. Cinematic atmosphere with volumetric haze and rich texture detail. "
-            f"lighting_and_atmosphere: High-contrast cinematic chiaroscuro with vivid accent edge highlights. "
-            f"overall_soundscape: Ambient atmospheric resonance, subtle environmental movement, mechanical hum. Strict rule: absolutely no human speech or dialogue. "
-            f"non_diegetic_music: Pulse-driving cinematic synth pads with deep sub-bass momentum."
-        )
-
-        formatted_h3 = pipeline.compile_h3_prompt(
-            detailed_description=detailed_desc,
-            summary=f"Scene {shot_num} of {num_scenes}: {stype} - {req.idea[:60]}",
-            retention_analysis=f"Subject {actor_name} appearance, costume details, lighting palette, and environment are strictly preserved.",
-            soundscape="Atmospheric wind resonance, faint electrical humming, crisp movement.",
-            music="Deep cinematic bass drone with evolving harmonic tension.",
-            subject_definitions=f"{actor_name}: Primary character {actor_tag} in high-tech cinematic attire."
+        shot_prompt = (
+            f"{actor_name} performs decisive tactical actions in the heart of the environment. {req.idea}. "
+            f"{camera_mov} High-contrast cinematic lighting with volumetric haze and rich texture detail."
         )
 
         scenes.append({
             "shot_index": shot_num,
             "title": f"Shot {shot_num}: {stype}",
             "shot_type": stype,
-            "prompt": formatted_h3,
+            "prompt": shot_prompt,
             "duration": 5.2,
-            "workflow": "sliding_window" if shot_num > 1 else "reference",
+            "workflow": "sliding_window",
             "first_frame": "",
             "last_frame": "",
             "ref_images": [],

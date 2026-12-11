@@ -9,6 +9,7 @@ from pathlib import Path
 
 from urllib.parse import urlsplit
 
+from engine.comfyui import wan_video
 from engine.comfyui.art import ART_WORKFLOW_ID, REFINE_RETIRED, ArtEngine
 
 def _resolve_comfy_base_dir() -> Path:
@@ -31,8 +32,6 @@ COMFY_INPUT_DIR = BASE_DIR / "input"
 COMFY_OUTPUT_DIR = BASE_DIR / "output" / "video"
 STUDIO_OUTPUT_DIR = Path("E:/VIJAY SEKAR/PanelFlow Studio/output/chronoflow")
 STUDIO_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-
-FAST_H3_UNET = "fastvideo_fasth3_8step_v2_pruned_int8_convrot.safetensors"
 
 
 class ChronoFlowPipeline:
@@ -96,253 +95,13 @@ class ChronoFlowPipeline:
             pass
         return {"connected": False, "gpu": "Unknown", "vram_free_gb": 0, "vram_total_gb": 0, "queue": {"busy": False}}
 
-    def compile_h3_prompt(self, detailed_description, subject_definitions=None, summary=None, 
-                          retention_analysis=None, soundscape=None, music=None,
-                          bokeh_background=False):
-        """Compiles a prompt conforming to MiniMax H3's native 6-heading schema."""
-        lines = []
-        if subject_definitions:
-            lines.append("subject_definitions:\n" + subject_definitions.strip())
-        if summary:
-            lines.append("summary:\n" + summary.strip())
-        if retention_analysis:
-            lines.append("retention_analysis:\n" + retention_analysis.strip())
-        if detailed_description:
-            desc = detailed_description.strip()
-            if bokeh_background and "bokeh" not in desc.lower() and "depth of field" not in desc.lower():
-                desc += " Cinematic shallow depth of field, sharp foreground subject, background softly blurred in lens bokeh."
-            lines.append("detailed_description:\n" + desc)
-        if soundscape:
-            lines.append("overall_soundscape:\n" + soundscape.strip())
-        if music:
-            lines.append("non_diegetic_music:\n" + music.strip())
-        
-        return "\n\n".join(lines) if lines else detailed_description
-
-    def build_h3_prompt(self, prompt, width, height, length, steps, lora_name, 
-                        workflow_mode="sliding_window", first_frame_filename=None, 
-                        last_frame_filename=None, ref_images=None, seed=None,
-                        face_refine=False, upscale_mode="none", fast_h3=True):
-        if seed is None:
-            import random
-            seed = random.randint(1, 1000000000)
-        # FastH3 (the distilled 8-step checkpoint with sparse attention, as in engine/comfyui/workflows/fastvideo_h3_i2v) replaces the
-        # full model + turbo LoRA. Reference-to-video keeps the full model: FastH3 was not tried with that node.
-        fast_h3 = fast_h3 and workflow_mode != "reference" and (BASE_DIR / "models" / "diffusion_models" / FAST_H3_UNET).exists()
-
-        if fast_h3:
-            steps = 8
-            model_nodes = {
-                "1": {"class_type": "UNETLoader", "inputs": {"unet_name": FAST_H3_UNET, "weight_dtype": "default"}},
-                "shift": {"class_type": "MiniMaxH3SigmaShift", "inputs": {"model": ["1", 0], "shift_video": 10, "shift_audio": 3}},
-                "attn": {"class_type": "ModelAttentionBackend", "inputs": {"model": ["shift", 0], "attention": "comfy kitchen attention"}},
-                "2": {"class_type": "BlockSparseAttention", "inputs": {
-                    "model": ["attn", 0], "selection": "vsa", "selection.keep_percent": 10, "start_percent": 0.2, "end_percent": 1,
-                    "dense_blocks": "", "min_tokens": 12288, "extra_tokens": 256, "sink_conditioning": "exact_kv_and_rows", "verbose": False}},
-            }
-        else:
-            model_nodes = {
-                "1": {"class_type": "UNETLoader", "inputs": {"unet_name": "minimax_h3_fl2va_pruned_int8_convrot.safetensors", "weight_dtype": "default"}},
-                "2": {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["1", 0], "lora_name": lora_name, "strength_model": 1.0}},
-            }
-        graph = {
-            **model_nodes,
-            "3": {
-                "class_type": "CLIPLoader",
-                "inputs": {
-                    "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
-                    "type": "minimax",
-                    "device": "default"
-                }
-            },
-            "4": {
-                "class_type": "VAELoader",
-                "inputs": {
-                    "vae_name": "minimax_h3_video_vae_int8_convrot.safetensors"
-                }
-            },
-            "5": {
-                "class_type": "VAELoader",
-                "inputs": {
-                    "vae_name": "minimax_h3_audio_vae_fp32.safetensors"
-                }
-            }
-        }
-
-        # Check conditioning node type: Reference-to-Video vs Image-to-Video
-        if workflow_mode == "reference" and ref_images:
-            graph["7"] = {
-                "class_type": "MiniMaxH3ReferenceToVideo",
-                "inputs": {
-                    "clip": ["3", 0],
-                    "vae": ["4", 0],
-                    "audio_vae": ["5", 0],
-                    "prompt": prompt,
-                    "width": int(width),
-                    "height": int(height),
-                    "length": int(length),
-                    "ref_image_size": "match"
-                }
-            }
-            # Attach up to 9 character sheets / reference images
-            ref_dict = {}
-            for idx, r_file in enumerate(ref_images[:9]):
-                load_node_id = f"ref_img_{idx + 1}"
-                graph[load_node_id] = {
-                    "class_type": "LoadImage",
-                    "inputs": {"image": r_file}
-                }
-                ref_dict[f"ref_image_{idx}"] = [load_node_id, 0]
-            graph["7"]["inputs"]["ref_images"] = ref_dict
-
-        else:
-            # Default / FLF2V / Sliding Window conditioning node
-            graph["7"] = {
-                "class_type": "MiniMaxH3ImageToVideo",
-                "inputs": {
-                    "clip": ["3", 0],
-                    "vae": ["4", 0],
-                    "prompt": prompt,
-                    "width": int(width),
-                    "height": int(height),
-                    "length": int(length)
-                }
-            }
-            if first_frame_filename:
-                graph["load_first"] = {
-                    "class_type": "LoadImage",
-                    "inputs": {"image": first_frame_filename}
-                }
-                graph["7"]["inputs"]["first_frame"] = ["load_first", 0]
-
-            if last_frame_filename:
-                graph["load_last"] = {
-                    "class_type": "LoadImage",
-                    "inputs": {"image": last_frame_filename}
-                }
-                graph["7"]["inputs"]["last_frame"] = ["load_last", 0]
-
-        # Remaining pipeline nodes
-        graph.update({
-            "8": {
-                "class_type": "BasicGuider",
-                "inputs": {
-                    "model": ["2", 0],
-                    "conditioning": ["7", 0]
-                }
-            },
-            "9": {
-                "class_type": "KSamplerSelect",
-                "inputs": {
-                    "sampler_name": "res_multistep"
-                }
-            },
-            "10": {
-                "class_type": "BasicScheduler",
-                "inputs": {
-                    "model": ["2", 0],
-                    "scheduler": "simple",
-                    "steps": int(steps),
-                    "denoise": 1.0
-                }
-            },
-            "11": {
-                "class_type": "RandomNoise",
-                "inputs": {
-                    "noise_seed": seed
-                }
-            },
-            "12": {
-                "class_type": "SamplerCustomAdvanced",
-                "inputs": {
-                    "noise": ["11", 0],
-                    "guider": ["8", 0],
-                    "sampler": ["9", 0],
-                    "sigmas": ["10", 0],
-                    "latent_image": ["7", 1]
-                }
-            },
-            "13": {
-                "class_type": "VAEDecode",
-                "inputs": {
-                    "samples": ["12", 0],
-                    "vae": ["4", 0]
-                }
-            },
-            "14": {
-                "class_type": "VAEDecodeAudio",
-                "inputs": {
-                    "samples": ["12", 0],
-                    "vae": ["5", 0]
-                }
-            },
-        })
-
-        last_image_source = ["13", 0]
-
-        if face_refine:
-            graph["face_track_crop"] = {
-                "class_type": "H3FaceTrackCrop",
-                "inputs": {
-                    "images": ["13", 0],
-                    "detector": "face_yolov8m.pt",
-                    "confidence": 0.45,
-                    "crop_factor": 1.5,
-                    "canvas_width": 512,
-                    "canvas_height": 512,
-                    "canvas_mode": "pad_to_target",
-                    "smooth_window": 5,
-                    "size_smooth_window": 5,
-                    "smooth_method": "gaussian",
-                    "size_mode": "target_longest",
-                },
-            }
-            graph["face_stitch"] = {
-                "class_type": "H3FaceStitch",
-                "inputs": {
-                    "base_images": ["13", 0],
-                    "refined_crops": ["face_track_crop", 0],
-                    "transform": ["face_track_crop", 1],
-                    "paste_region": "face_box",
-                    "mask_dilation": 8,
-                    "feather": 16,
-                    "colour_match": "none",
-                    "blend": 1.0,
-                    "undetected_frames": "pass_through",
-                },
-            }
-            last_image_source = ["face_stitch", 0]
-
-        if upscale_mode in ("2k", "2k_latent", "upscale_2k"):
-            graph["upscale_2k"] = {
-                "class_type": "ImageScaleBy",
-                "inputs": {
-                    "images": last_image_source,
-                    "upscale_method": "bicubic",
-                    "scale_by": 1.5,
-                },
-            }
-            last_image_source = ["upscale_2k", 0]
-
-        graph["15"] = {
-            "class_type": "CreateVideo",
-            "inputs": {
-                "images": last_image_source,
-                "audio": ["14", 0],
-                "fps": 24.0,
-            },
-        }
-        graph["16"] = {
-            "class_type": "SaveVideo",
-            "inputs": {
-                "video": ["15", 0],
-                "filename_prefix": "video/chronoflow_chunk",
-                "format": "auto",
-                "codec": "auto",
-            },
-        }
-
-        return graph
+    async def build_video_graph(self, prompt, width, height, seconds, first_frame_filename=None, last_frame_filename=None, seed=None):
+        """One Wan 2.2 clip. A shot with no picture gets a Z-Image keyframe first, because the video model starts from a picture."""
+        if not (first_frame_filename or last_frame_filename):
+            width, height = wan_video.video_size(width, height)
+            first_frame_filename, _ = await self.generate_art_image_ex(wan_video.plain_prompt(prompt), None, width, height, seed)
+        return wan_video.video_graph(prompt, width=width, height=height, seconds=seconds, seed=seed, first=first_frame_filename,
+                                     last=last_frame_filename, prefix="video/chronoflow_chunk")[1]
 
     async def generate_art_image(self, prompt, negative_prompt, width=1024, height=1024, seed=None, refine: bool = False,
                                  ref_images: list | None = None) -> str:
@@ -350,7 +109,7 @@ class ChronoFlowPipeline:
 
     async def generate_art_image_ex(self, prompt, negative_prompt, width=1024, height=1024, seed=None, refine: bool = False,
                                     ref_images: list | None = None, workflow_id: str = ART_WORKFLOW_ID) -> tuple[str, dict | None]:
-        """One keyframe / reference image from the central ArtEngine, saved into ComfyUI's input/ folder (Character Vault, MiniMax H3).
+        """One keyframe / reference image from the central ArtEngine, saved into ComfyUI's input/ folder (Character Vault, video start frames).
 
         There is exactly one text-to-image workflow in PanelFlow (see engine/comfyui/art.py); ChronoFlow does not carry its own graphs.
         `ref_images` is the character lock: each item is a reference image (Character Vault sheet filename, a path, raw bytes, or a

@@ -1,5 +1,5 @@
 export type StudioPage = "ai" | "cut" | "fusion" | "color" | "deliver";
-export type AiMode = "edit" | "pose" | "inpaint";
+export type AiMode = "edit" | "inpaint";
 export type ToolMode = "brush" | "eraser";
 
 /** One picture in the Versions strip: the original and every result made in this session. */

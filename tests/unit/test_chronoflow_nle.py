@@ -60,11 +60,9 @@ def test_a_data_url_must_be_a_real_picture_within_the_limit():
         nle.decode_data_url(_data_url(), limit=10)
 
 
-def test_code_fences_frame_lengths_and_the_master_lookup(dirs, monkeypatch):
+def test_code_fences_and_the_master_lookup(dirs, monkeypatch):
     assert nle.strip_code_fence("```text\nhello\n```") == "hello"
     assert nle.strip_code_fence("  plain  ") == "plain"
-    assert [nle.frame_length_for(d) for d in (0.9, 2.0, 3.0, 5.0)] == [22, 56, 73, 124]
-    assert nle.frame_length_for(1.0) == 56, "a 1 s range gets a clip that covers it, not a 0.9 s one"
     _, outputs = dirs
     assert nle.latest_master(None) is None
     older = outputs / "chronoflow_master_aaa.mp4"; older.write_bytes(b"x")
@@ -82,15 +80,15 @@ def test_code_fences_frame_lengths_and_the_master_lookup(dirs, monkeypatch):
 
 def test_a_replacement_clip_is_rendered_at_the_shape_of_the_video_it_joins(dirs, monkeypatch):
     inputs, outputs = dirs
-    assert nle.render_size({}, None) == (1344, 768), "nothing known: the default"
-    assert nle.render_size({"width": 1024, "height": 576}, None) == (1344, 768), "the job's declared size is scaled to the one-megapixel budget"
+    assert nle.render_size({}, None) == (832, 480), "nothing known: the default"
+    assert nle.render_size({"width": 1024, "height": 576}, None) == (832, 480), "the job's declared size is scaled to 480p"
     master = outputs / "chronoflow_master_j2.mp4"; master.write_bytes(b"m")
     monkeypatch.setattr(nle.media_tools, "probe", lambda p: {"width": 768, "height": 1344})
-    assert nle.render_size({"width": 1344, "height": 768}, "j2") == (768, 1344), "a portrait master wins over a landscape job record"
+    assert nle.render_size({"width": 1344, "height": 768}, "j2") == (480, 832), "a portrait master wins over a landscape job record"
     monkeypatch.setattr(nle.media_tools, "probe", lambda p: (_ for _ in ()).throw(RuntimeError("no ffprobe")))
     portrait = inputs / "start.png"; portrait.write_bytes(_png_bytes((108, 192)))
-    assert nle.render_size({"width": 1344, "height": 768}, "j2", portrait) == (768, 1344), "an unreadable master: the start frame's shape"
-    assert nle.render_size({}, "j2") == (1344, 768), "no master and no frame: the default"
+    assert nle.render_size({"width": 1344, "height": 768}, "j2", portrait) == (480, 832), "an unreadable master: the start frame's shape"
+    assert nle.render_size({}, "j2") == (832, 480), "no master and no frame: the default"
 
 
 def test_the_start_frame_is_cropped_to_the_clip_shape_never_stretched(dirs):
@@ -204,8 +202,8 @@ def test_range_generate_renders_a_clip_from_the_anchor(client, dirs, monkeypatch
     monkeypatch.setattr("engine.original.animate.release_ollama", lambda: released.append(True))
 
     class FakePipeline:
-        def build_h3_prompt(self, **kw):
-            seen.update(kw)
+        async def build_video_graph(self, prompt, width, height, seconds, first_frame_filename=None):
+            seen.update(prompt=prompt, width=width, height=height, seconds=seconds, first_frame_filename=first_frame_filename)
             return {"graph": True}
 
         async def execute_prompt(self, graph):
@@ -217,11 +215,11 @@ def test_range_generate_renders_a_clip_from_the_anchor(client, dirs, monkeypatch
     assert res.status_code == 200
     body = res.json()
     assert body["success"] and body["clip_filename"].startswith("range_chunk_") and (outputs / body["clip_filename"]).read_bytes() == b"clip"
-    assert seen["length"] == 56 and seen["prompt"] == full
+    assert seen["seconds"] == 2.0 and seen["prompt"] == full
     with Image.open(inputs / seen["first_frame_filename"]) as start:
-        assert start.size == (1344, 768), "the start frame is the chosen picture, fitted to the clip's size"
-    assert (seen["width"], seen["height"]) == (1344, 768), "no job and no master: the start frame's shape"
-    assert released, "the local LLM is unloaded before H3 renders"
+        assert start.size == (seen["width"], seen["height"]), "the start frame is the chosen picture, fitted to the clip's size"
+    assert seen["width"] > seen["height"] and seen["width"] * seen["height"] <= 832 * 480 * 1.1, "no job and no master: the start frame's shape at 480p"
+    assert released, "the local LLM is unloaded before the video model renders"
 
 
 def test_range_generate_writes_the_prompt_itself_when_the_box_is_empty(client, dirs, monkeypatch):
@@ -231,8 +229,8 @@ def test_range_generate_writes_the_prompt_itself_when_the_box_is_empty(client, d
     seen = {}
 
     class FakePipeline:
-        def build_h3_prompt(self, **kw):
-            seen.update(kw)
+        async def build_video_graph(self, prompt, width, height, seconds, first_frame_filename=None):
+            seen["prompt"] = prompt
             return {}
 
         async def execute_prompt(self, graph):
@@ -250,7 +248,7 @@ def test_range_generate_writes_the_prompt_itself_when_the_box_is_empty(client, d
     assert "the hero sits" in seen["user"], "the shot's original prompt is context for the new one"
 
 
-def test_range_generate_refuses_a_range_longer_than_one_h3_clip(client, dirs):
+def test_range_generate_refuses_a_range_longer_than_one_clip(client, dirs):
     inputs, _ = dirs
     (inputs / "start.png").write_bytes(_png_bytes())
     res = client.post("/api/chronoflow/nle/range/generate", json={"t_start": 0, "t_end": 62, "prompt": "x", "reference_image": "start.png"})
@@ -376,15 +374,15 @@ def test_a_clip_of_another_shape_and_length_is_fitted_into_the_master(tmp_path):
     assert abs(media_tools.probe(out)["duration"] - 6.0) < 0.2
 
 
-def test_a_draft_range_uses_the_four_step_path_at_about_half_the_pixels(client, dirs, monkeypatch):
+def test_a_draft_range_renders_at_fewer_pixels(client, dirs, monkeypatch):
     inputs, outputs = dirs
     (inputs / "start.png").write_bytes(_png_bytes((108, 192)))      # portrait
     clip = outputs / "raw.mp4"; clip.write_bytes(b"clip")
     runs = []
 
     class FakePipeline:
-        def build_h3_prompt(self, **kw):
-            runs.append(kw)
+        async def build_video_graph(self, prompt, width, height, seconds, first_frame_filename=None):
+            runs.append((width, height))
             return {}
 
         async def execute_prompt(self, graph):
@@ -396,5 +394,5 @@ def test_a_draft_range_uses_the_four_step_path_at_about_half_the_pixels(client, 
     assert client.post("/api/chronoflow/nle/range/generate", json=body).status_code == 200
     assert client.post("/api/chronoflow/nle/range/generate", json={**body, "draft": True}).status_code == 200
     full, draft = runs
-    assert full["fast_h3"] is True and (full["width"], full["height"]) == (768, 1344)
-    assert draft["fast_h3"] is False and (draft["width"], draft["height"]) == (544, 960)
+    assert full[0] < full[1] and draft[0] < draft[1]  # portrait stays portrait
+    assert draft[0] * draft[1] < 0.75 * full[0] * full[1]

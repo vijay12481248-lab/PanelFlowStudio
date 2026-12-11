@@ -552,7 +552,7 @@ async def reroll_panel(slug: str, panel_id: str, req: RerollPanelRequest):
         width=pw,
         height=ph,
         engine=str(engine),
-        workflow="qwen_image_21" if engine == "qwen" else "",
+        workflow="zimage_turbo" if engine == "qwen" else "",
     )
 
     panel_img = ws / "panels" / f"{panel_id}.png"
@@ -669,7 +669,7 @@ async def scale_panel_endpoint(slug: str, panel_id: str, req: ScalePanelRequest)
         prompt=prompt,
         width=scale_info["width"],
         height=scale_info["height"],
-        workflow="qwen_image_21_inpaint",
+        workflow="zimage_inpaint",
     )
     panel_img.write_bytes(refined_bytes)
 
@@ -731,17 +731,18 @@ async def scale_story_endpoint(slug: str, req: ScaleStoryRequest):
 
 @router.post("/story/{slug}/animate")
 async def animate_story(slug: str, beats: str | None = None, max_clips: int | None = None, seconds: float = 3.6,
-                        workflow: str = "wan21_14b_i2v", driver: str | None = None):
+                        workflow: str = "wan22_14b_i2v_fast", driver: str | None = None):
     """Animates beats into clips/<beat>.mp4; the video step then shows them.
     `beats` is a comma list of beat ids; without it the most active beat of each scene is chosen (about one in five, or `max_clips`).
-    `workflow`: wan21_14b_i2v (text-driven motion, default), fastvideo_h3_i2v, or wan_animate_2 (motion transfer: the picture takes
+    `workflow`: wan22_14b_i2v_fast (text-driven motion, default), wan22_14b_i2v (slower), or wan_animate_2 (motion transfer: the picture takes
     the performance of the `driver` clip — a path, or a name inside the story's drivers/ folder)."""
     from engine.original import animate as animate_mod
 
-    if not 1.0 <= seconds <= 8.0:
-        raise HTTPException(status_code=422, detail="seconds must be between 1 and 8")
-    if workflow not in (animate_mod.WAN21_I2V_ID, animate_mod.FAST_H3_ID, animate_mod.WAN_ANIMATE2_ID):
-        raise HTTPException(status_code=422, detail=f"workflow must be one of {animate_mod.WAN21_I2V_ID}, {animate_mod.FAST_H3_ID}, {animate_mod.WAN_ANIMATE2_ID}")
+    if not 1.0 <= seconds <= 5.0:
+        raise HTTPException(status_code=422, detail="seconds must be between 1 and 5")
+    allowed = (animate_mod.WAN22_14B_I2V_FAST_ID, animate_mod.WAN22_14B_I2V_ID, animate_mod.WAN_ANIMATE2_ID)
+    if workflow not in allowed:
+        raise HTTPException(status_code=422, detail=f"workflow must be one of {', '.join(allowed)}")
     ws = STORY_ROOT / Path(slug).name
     if not (ws / "story.json").exists():
         raise HTTPException(status_code=404, detail="story not found")
@@ -992,14 +993,14 @@ def film_frames(slug: str, ids: str | None = None, rerolls: str | None = None):
 
 
 @router.post("/story/{slug}/film/clips", status_code=202)
-def film_clips(slug: str, ids: str | None = None, seeds: str | None = None, quiet: str | None = None, native_voice: bool = False):
-    """H3 clip per shot from its frame; a speaking shot gets its character's voice anchored to the face (lip sync), or with native_voice=true
-    H3 speaks the line itself in a voice described from the character (no TTS). Hours for a whole film."""
+def film_clips(slug: str, ids: str | None = None, seeds: str | None = None):
+    """One silent Wan 2.2 clip per shot from its frame; each spoken line is voiced to film/voice/ and mixed in by the master (no lip sync).
+    Several minutes per clip."""
     from engine.original import film
 
     ws, story = _film_story(slug)
     sd = _pairs(seeds)
-    return _film_start(slug, "clips", lambda prog, cancelled: film.make_clips(story, ws, _ids(ids), sd, progress=prog, is_cancelled=cancelled, quiet=_ids(quiet), native_voice=native_voice))
+    return _film_start(slug, "clips", lambda prog, cancelled: film.make_clips(story, ws, _ids(ids), sd, progress=prog, is_cancelled=cancelled))
 
 
 @router.post("/story/{slug}/film/score", status_code=202)

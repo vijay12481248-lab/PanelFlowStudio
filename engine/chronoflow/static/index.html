@@ -1573,45 +1573,6 @@
     }
 
     /* GENERATION TYPE SELECTOR (§16) */
-    .gen-type-grid {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 10px;
-    }
-    .gen-type-card {
-      background: #0c1433;
-      border: 1px solid var(--card-border);
-      border-radius: var(--radius-sm, 8px);
-      padding: 14px 10px;
-      text-align: center;
-      cursor: pointer;
-      transition: border-color 0.12s ease, background 0.12s ease;
-    }
-    .gen-type-card:hover {
-      background: #101a3d;
-      border-color: rgba(59,107,245, 0.5);
-    }
-    .gen-type-card.active {
-      background: rgba(59,107,245, 0.12);
-      border-color: rgba(59,107,245, 0.75);
-      box-shadow: 0 0 0 1px rgba(59,107,245, 0.4) inset;
-    }
-    .gen-type-icon {
-      font-size: 1.35rem;
-      margin-bottom: 6px;
-    }
-    .gen-type-name {
-      font-size: 0.78rem;
-      font-weight: 800;
-      color: #eef1ff;
-    }
-    .gen-type-desc {
-      font-size: 0.66rem;
-      color: #6a76a3;
-      margin-top: 3px;
-      line-height: 1.4;
-    }
-
     /* ========================================================= */
     /* STORYBOARD STUDIO CSS (Cinematic AI Director)            */
     /* ========================================================= */
@@ -3820,7 +3781,7 @@
             <div class="img-landing-card" onclick="openImageStudio('generate')" role="button" tabindex="0">
               <div class="img-landing-icon img-landing-icon-generate">✨</div>
               <div class="img-landing-name">Generate New Image</div>
-              <div class="img-landing-desc">Create art from a text prompt — choose Qwen Image 2.1 Turbo (fast) or MiniMax H3-Image (painted look) — characters, scenes, turnaround sheets, with optional 🔒 Character Lock.</div>
+              <div class="img-landing-desc">Create art from a text prompt — characters, scenes and turnaround sheets with Z-Image Turbo.</div>
               <div class="img-landing-cta">Start generating →</div>
             </div>
             <div class="img-landing-card" onclick="openImageStudio('edit')" role="button" tabindex="0">
@@ -3869,40 +3830,19 @@
         <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 14px; padding: 10px 14px; background: #0c1433; border: 1px solid var(--card-border); border-radius: var(--radius-md);">
           <button type="button" class="btn-tool" onclick="showImageStudioLanding()">⬅ Options</button>
           <span id="imgStudioModeTitle"></span>
-          <span style="margin-left: auto; font-size: 0.72rem; color: #6a76a3;" id="imgModelHeaderLabel">Qwen Image 2.1 Turbo</span>
+          <span style="margin-left: auto; font-size: 0.72rem; color: #6a76a3;" id="imgModelHeaderLabel">Z-Image Turbo</span>
         </div>
       <div class="img-studio-grid">
         <!-- Left: Image Generation Form -->
         <div class="card" id="imgGenCard">
           <div class="card-header">
             <div class="card-title"><span>🎨</span> Generate New Image</div>
-            <div style="font-size: 0.72rem; color: #6a76a3; text-align: right;" id="imgModelCardLabel">Qwen Image 2.1 Turbo</div>
+            <div style="font-size: 0.72rem; color: #6a76a3; text-align: right;" id="imgModelCardLabel">Z-Image Turbo</div>
           </div>
 
           <div class="form-group">
             <label>Image model <span class="cf-label-hint">which AI draws the picture</span></label>
             <div class="img-model-grid" id="imgModelPicker" role="radiogroup" aria-label="Image model"></div>
-          </div>
-
-          <div class="form-group">
-            <label>Generation Type</label>
-            <div class="gen-type-grid">
-              <div class="gen-type-card" data-t="text2img" onclick="setGenType('text2img')">
-                <div class="gen-type-icon">✍️</div>
-                <div class="gen-type-name">Text → Image</div>
-                <div class="gen-type-desc">Pure prompt, no references</div>
-              </div>
-              <div class="gen-type-card" data-t="charlock" onclick="setGenType('charlock')">
-                <div class="gen-type-icon">🔒</div>
-                <div class="gen-type-name">Character-Locked</div>
-                <div class="gen-type-desc">ref2image from vault sheets</div>
-              </div>
-              <div class="gen-type-card" data-t="refupload" onclick="setGenType('refupload')">
-                <div class="gen-type-icon">🖼️</div>
-                <div class="gen-type-name">Custom Reference</div>
-                <div class="gen-type-desc">ref2image with uploaded images</div>
-              </div>
-            </div>
           </div>
 
           <div class="form-group">
@@ -3920,18 +3860,7 @@
             <textarea id="imgNegativePrompt" style="min-height: 50px;">blurry, low quality, distorted, extra limbs, bad anatomy, deformed</textarea>
           </div>
 
-          <div class="form-group" id="genLockGroup" style="display: none;">
-            <label>🔒 Character Lock <span id="lockCountBadge" style="font-size: 0.7rem; color: #a9c1ff;">(off)</span></label>
-            <div id="lockPicker" class="history-strip" style="min-height: 66px;"><div style="font-size:0.72rem; color:#6a76a3; padding:8px 0;">Loading Character Vault…</div></div>
-            <div style="font-size: 0.7rem; color: #6a76a3; margin-top: 4px;">Select vault characters to lock (max 4): generated faces follow their approved reference sheets.</div>
-          </div>
 
-          <div class="form-group" id="genRefUploadGroup" style="display: none;">
-            <label>🖼️ Reference Images <span id="genRefCountBadge" style="font-size: 0.7rem; color: #a9c1ff;">(0/4)</span></label>
-            <input type="file" id="genRefFiles" accept="image/png,image/jpeg,image/webp" multiple onchange="onGenRefFilesSelected(this)" style="font-size: 0.72rem; color: #9aa6d0; cursor: pointer;" />
-            <div id="genRefStrip" class="history-strip" style="min-height: 66px; margin-top: 8px;"><div style="font-size:0.72rem; color:#6a76a3; padding:8px 0;">No reference images uploaded yet.</div></div>
-            <div style="font-size: 0.7rem; color: #6a76a3; margin-top: 4px;">Upload 1–4 reference images (faces, sheets, style frames) — identity follows them. Files go to the ComfyUI input sandbox.</div>
-          </div>
 
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
             <div class="form-group">
@@ -4089,7 +4018,7 @@
             --
           </span>
           <span style="margin-left: auto; font-size: 0.7rem; color: #6a76a3; font-weight: 600;">
-            Qwen Image 2.1 Turbo · PanelFlow single art workflow
+            Z-Image Turbo · PanelFlow single art workflow
           </span>
         </div>
 
@@ -4191,7 +4120,7 @@
                       <span class="agent-pulse-dot" style="background: #46d6a3;"></span>
                       <b style="font-size: 0.74rem; color: #8fe6c6;">🎨 Art Engine Worker</b>
                     </div>
-                    <span style="font-size: 0.62rem; color: #9aa6d0; font-family: monospace;">Qwen 2.1 Turbo</span>
+                    <span style="font-size: 0.62rem; color: #9aa6d0; font-family: monospace;">Z-Image Turbo</span>
                   </div>
                   <div style="font-size: 0.66rem; color: #6a76a3; margin-top: 2px;">Executes single text-to-image workflow via ComfyUI with exact seed governance.</div>
                 </div>
@@ -5815,13 +5744,6 @@
               <option value="864x480">864 &times; 480 (Draft Speed Preview)</option>
             </select>
           </div>
-          <div>
-            <label style="font-weight: 700; color: #d5dcf5; font-size: 0.8rem; margin-bottom: 6px;">Acceleration Engine</label>
-            <select id="loraSelect" style="font-size: 0.85rem;">
-              <option value="4step" selected>Turbo 4-Step (2&times; Speed)</option>
-              <option value="8step">Turbo 8-Step (High Precision)</option>
-            </select>
-          </div>
         </div>
 
         <!-- Start Video Production Button -->
@@ -5909,7 +5831,6 @@
             <button type="button" class="nv-mode" data-mode="first"><b>First frame</b><span>Start from one picture.</span></button>
             <button type="button" class="nv-mode" data-mode="first_last"><b>First + last frame</b><span>A picture for where each shot starts and where it ends.</span></button>
             <button type="button" class="nv-mode" data-mode="last"><b>Last frame only</b><span>Say where a shot must end up.</span></button>
-            <button type="button" class="nv-mode" data-mode="reference"><b>Reference images</b><span>Keep a character or place consistent (1-2 pictures).</span></button>
             <button type="button" class="nv-mode" data-mode="from_video"><b>From a video</b><span>Continue from the end of a clip you already have.</span></button>
           </div>
           <div class="nv-row" style="margin-top: 10px;"><button type="button" class="btn-tool" data-nv-back="0">&larr; Back</button></div>
@@ -5931,10 +5852,6 @@
             <label><input type="radio" name="nvFormat" value="landscape" checked> 16:9 landscape</label>
             <label><input type="radio" name="nvFormat" value="portrait"> 9:16 Shorts / vertical</label>
           </div>
-          <details style="margin-bottom: 12px;"><summary style="cursor: pointer; font-size: 0.8rem; color: #9aa6d0;">More</summary>
-            <label class="nv-label" style="margin-top: 8px;" for="nvSpeed">Speed</label>
-            <select id="nvSpeed" style="font-size: 0.85rem;"><option value="4step" selected>Turbo 4-step (2&times; faster)</option><option value="8step">Turbo 8-step (more precise)</option></select>
-          </details>
           <div class="nv-row" style="justify-content: space-between;">
             <button type="button" class="btn-tool" data-nv-back="1">&larr; Back</button>
             <button type="button" class="btn-primary" id="nvToStep3" style="width: auto; padding: 8px 22px;"><span>Next</span></button>
@@ -6004,7 +5921,6 @@
             <label style="font-weight: 700; color: #d5dcf5; font-size: 0.8rem; margin-bottom: 4px;">Conditioning Workflow</label>
             <select id="sbEditWorkflow" style="font-size: 0.85rem;">
               <option value="sliding_window">Sliding Window (Chain from previous tail)</option>
-              <option value="reference">Reference Image (Character Lock)</option>
               <option value="flf2v">FLF2V (First &amp; Last Keyframe Bridge)</option>
             </select>
           </div>
@@ -6039,10 +5955,10 @@
           </div>
         </div>
 
-        <!-- 6-Heading MiniMax H3 Prompt Editor -->
+        <!-- Shot prompt editor -->
         <div style="border-top: 1px solid rgba(255, 255, 255, 0.08); padding-top: 12px;">
           <div style="font-weight: 800; color: #e3e8fb; font-size: 0.85rem; margin-bottom: 8px; display: flex; align-items: center; gap: 6px;">
-            <span>📜</span> MiniMax H3 6-Heading Prompt Schema
+            <span>📜</span> Shot Prompt (only the description reaches Wan 2.2)
           </div>
 
           <div style="display: flex; flex-direction: column; gap: 10px;">
@@ -7786,7 +7702,6 @@ The AI Director is adjusting the prompt and rendering in ComfyUI.`);
           addTerminalLog("CHARACTERS", `Successfully generated model sheet "${data.model_sheet}" with 4 sliced views!`, true);
           alert(`🎉 Model sheet generated successfully!\nViews created: ${Object.keys(data.views || {}).join(', ')}`);
           await loadCharacters();
-          if (typeof loadLockPicker === 'function') await loadLockPicker();
         } else {
           alert(`Model sheet generation failed: ${data.detail || 'Unknown error'}`);
         }
@@ -8158,7 +8073,7 @@ The AI Director is adjusting the prompt and rendering in ComfyUI.`);
       const canvasCard = document.getElementById('imgCanvasCard');
       if (genCard) genCard.style.display = mode === 'generate' ? '' : 'none';
       if (canvasCard) canvasCard.style.display = mode === 'edit' ? '' : 'none';
-      if (mode === 'generate') { loadLockPicker(); setGenType(genType || 'text2img'); loadImageModels(); }
+      if (mode === 'generate') { loadImageModels(); }
       loadStorageLocations();
       initCanvas();
     }
@@ -8773,7 +8688,7 @@ The AI Director is adjusting the prompt and rendering in ComfyUI.`);
       const promptInput = document.getElementById('storyBeatPromptInput');
       const customPrompt = promptInput ? promptInput.value.trim() : null;
 
-      addStoryAgentLog('Art Engine', `Dispatched reroll for ${beat.panel_id} to Qwen Image 2.1 Turbo (single art workflow)...`);
+      addStoryAgentLog('Art Engine', `Dispatched reroll for ${beat.panel_id} to Z-Image Turbo (single art workflow)...`);
       try {
         const res = await fetch(`/api/original_stories/${encodeURIComponent(currentStorySlug)}/panel/${beat.panel_id}/reroll`, {
           method: 'POST',
@@ -9011,283 +8926,18 @@ The AI Director is adjusting the prompt and rendering in ComfyUI.`);
       loadCanvasImage(mediaSrc(url), filename);
     }
 
-    /* --- Generation types (§16): text2img / charlock / refupload --- */
-    let genType = 'text2img';
-    let genRefFilesList = []; // uploaded custom reference filenames (ComfyUI input sandbox)
-
-    function setGenType(t) {
-      genType = t;
-      document.querySelectorAll('.gen-type-card').forEach(c => c.classList.toggle('active', c.dataset.t === t));
-      const lockGroup = document.getElementById('genLockGroup');
-      const refGroup = document.getElementById('genRefUploadGroup');
-      if (lockGroup) lockGroup.style.display = t === 'charlock' ? '' : 'none';
-      if (refGroup) refGroup.style.display = t === 'refupload' ? '' : 'none';
-    }
-
-    function onGenRefFilesSelected(input) {
-      const files = Array.from(input.files || []);
-      if (!files.length) return;
-      const room = 4 - genRefFilesList.length;
-      if (room <= 0) { alert('Reference limit reached (max 4). Remove one first.'); input.value = ''; return; }
-      const picked = files.slice(0, room);
-      if (files.length > room) alert(`Only ${room} more reference(s) allowed — extra files ignored.`);
-      Promise.all(picked.map(file => new Promise((resolve) => {
-        const reader = new FileReader();
-        reader.onload = () => {
-          fetch(`${API_BASE}/upload_image`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/octet-stream', 'x-filename': `ref_${Date.now()}_${file.name.replace(/[^\w.\-]/g, '_')}` },
-            body: reader.result,
-          }).then(r => r.json()).then(d => {
-            if (d.success && d.filename) { genRefFilesList.push(d.filename); renderGenRefStrip(); }
-            else addTerminalLog('IMAGE STUDIO', `Reference upload failed: ${escHtml(d.error || d.detail || 'unknown')}`);
-          }).catch(e => addTerminalLog('IMAGE STUDIO', `Reference upload failed: ${escHtml(e.message)}`))
-            .finally(resolve);
-        };
-        reader.readAsArrayBuffer(file);
-      }))).then(() => { input.value = ''; });
-    }
-
-    function renderGenRefStrip() {
-      const strip = document.getElementById('genRefStrip');
-      const badge = document.getElementById('genRefCountBadge');
-      if (badge) badge.textContent = `(${genRefFilesList.length}/4)`;
-      if (!strip) return;
-      if (!genRefFilesList.length) {
-        strip.innerHTML = '<div style="font-size:0.72rem; color:#6a76a3; padding:8px 0;">No reference images uploaded yet.</div>';
-        return;
-      }
-      strip.innerHTML = genRefFilesList.map((fn, i) => `
-        <div class="thumb-item" style="position: relative;" title="${escHtml(fn)}">
-          <img src="${mediaSrc('/chronoflow/inputs/' + fn)}" alt="${escHtml(fn)}">
-          <button type="button" onclick="removeGenRef(${i})" title="Remove" style="position: absolute; top: 2px; right: 2px; background: rgba(242,102,122, 0.85); border: none; color: #fff; border-radius: 50%; width: 18px; height: 18px; font-size: 0.62rem; cursor: pointer; line-height: 1;">✕</button>
-        </div>`).join('');
-    }
-
-    function removeGenRef(i) {
-      genRefFilesList.splice(i, 1);
-      renderGenRefStrip();
-    }
-    let currentImgFilename = "zombie_survivor_anchor.jpg";
-    let isDrawing = false;
-    let currentTool = 'brush'; // 'brush' or 'eraser'
-    let currentBrushSize = 30;
-
-    function initCanvas() {
-      canvas = document.getElementById('inpaintCanvas');
-      if (!canvas) return;
-      ctx = canvas.getContext('2d');
-
-      if (!maskCanvas) {
-        maskCanvas = document.createElement('canvas');
-        maskCtx = maskCanvas.getContext('2d');
-      }
-
-      // Seed the history strip once with the default anchor (token-aware)
-      const strip = document.getElementById('imgHistoryStrip');
-      if (strip && !strip.dataset.seeded) {
-        strip.dataset.seeded = '1';
-        const thumb = document.createElement('div');
-        thumb.className = 'thumb-item active';
-        thumb.onclick = () => loadCanvasImage('/inputs/zombie_survivor_anchor.jpg', 'zombie_survivor_anchor.jpg');
-        thumb.innerHTML = `<img src="${mediaSrc('/inputs/zombie_survivor_anchor.jpg')}" alt="Zombie Anchor">`;
-        strip.prepend(thumb);
-      }
-
-      setupCanvasEvents();
-      if (!currentImgObj) {
-        loadCanvasImage('/inputs/zombie_survivor_anchor.jpg', 'zombie_survivor_anchor.jpg');
-      }
-    }
-
-    function setupCanvasEvents() {
-      const container = document.getElementById('canvasContainer');
-      const cursor = document.getElementById('brushCursor');
-
-      container.onmouseenter = () => { cursor.style.display = 'block'; };
-      container.onmouseleave = () => { cursor.style.display = 'none'; isDrawing = false; };
-      container.onmousemove = (e) => {
-        const rect = container.getBoundingClientRect();
-        const x = e.clientX - rect.left;
-        const y = e.clientY - rect.top;
-        cursor.style.left = `${x}px`;
-        cursor.style.top = `${y}px`;
-
-        if (isDrawing && canvas) {
-          const cRect = canvas.getBoundingClientRect();
-          const canvasX = (e.clientX - cRect.left) * (canvas.width / cRect.width);
-          const canvasY = (e.clientY - cRect.top) * (canvas.height / cRect.height);
-          drawMaskStroke(canvasX, canvasY);
-        }
-      };
-
-      container.onmousedown = (e) => {
-        isDrawing = true;
-        if (canvas) {
-          const cRect = canvas.getBoundingClientRect();
-          const canvasX = (e.clientX - cRect.left) * (canvas.width / cRect.width);
-          const canvasY = (e.clientY - cRect.top) * (canvas.height / cRect.height);
-          drawMaskStroke(canvasX, canvasY);
-        }
-      };
-
-      window.addEventListener('mouseup', () => { isDrawing = false; });
-    }
-
-    function updateBrushSize(val) {
-      currentBrushSize = parseInt(val);
-      document.getElementById('brushSizeVal').textContent = `${val}px`;
-      const cursor = document.getElementById('brushCursor');
-      cursor.style.width = `${val}px`;
-      cursor.style.height = `${val}px`;
-    }
-
-    function setCanvasTool(tool) {
-      currentTool = tool;
-      document.getElementById('btnToolBrush').classList.toggle('active', tool === 'brush');
-      document.getElementById('btnToolEraser').classList.toggle('active', tool === 'eraser');
-    }
-
-    function loadCanvasImage(url, filename) {
-      currentImgFilename = filename;
-      const img = new Image();
-      img.crossOrigin = "anonymous";
-      img.onload = () => {
-        currentImgObj = img;
-        canvas.width = img.naturalWidth || 1344;
-        canvas.height = img.naturalHeight || 768;
-
-        maskCanvas.width = canvas.width;
-        maskCanvas.height = canvas.height;
-        maskCtx.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
-
-        redrawCanvas();
-        updateBrushSize(currentBrushSize);
-      };
-      img.src = mediaSrc(url);
-    }
-
-    function redrawCanvas() {
-      if (!ctx || !currentImgObj) return;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(currentImgObj, 0, 0, canvas.width, canvas.height);
-
-      // Draw semi-transparent crimson overlay where mask exists
-      ctx.save();
-      ctx.globalAlpha = 0.55;
-      ctx.drawImage(maskCanvas, 0, 0);
-      ctx.restore();
-    }
-
-    function drawMaskStroke(x, y) {
-      if (!maskCtx) return;
-      maskCtx.save();
-      if (currentTool === 'eraser') {
-        maskCtx.globalCompositeOperation = 'destination-out';
-        maskCtx.beginPath();
-        maskCtx.arc(x, y, currentBrushSize / 2, 0, Math.PI * 2);
-        maskCtx.fill();
-      } else {
-        maskCtx.globalCompositeOperation = 'source-over';
-        maskCtx.fillStyle = '#f2667a'; // Red mask
-        maskCtx.beginPath();
-        maskCtx.arc(x, y, currentBrushSize / 2, 0, Math.PI * 2);
-        maskCtx.fill();
-      }
-      maskCtx.restore();
-      redrawCanvas();
-    }
-
-    function clearMask() {
-      if (!maskCtx) return;
-      maskCtx.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
-      redrawCanvas();
-    }
-
-    function invertMask() {
-      if (!maskCtx || !maskCanvas) return;
-      const imgData = maskCtx.getImageData(0, 0, maskCanvas.width, maskCanvas.height);
-      const data = imgData.data;
-      for (let i = 0; i < data.length; i += 4) {
-        if (data[i + 3] > 0) {
-          data[i + 3] = 0;
-        } else {
-          data[i] = 239;
-          data[i + 1] = 68;
-          data[i + 2] = 68;
-          data[i + 3] = 255;
-        }
-      }
-      maskCtx.putImageData(imgData, 0, 0);
-      redrawCanvas();
-    }
-
-    function applyPromptTemplate(type) {
-      const p = document.getElementById('imgPrompt');
-      if (type === 'turnaround') {
-        p.value = "Character turnaround model sheet, 4 views: front view, profile side view, 3/4 view, and back view. Consistent lighting, neutral gray studio background, photorealistic 8k, character design sheet.";
-      } else if (type === 'cinematic') {
-        p.value = "Cinematic 8k movie still, anamorphic widescreen lens, dramatic chiaroscuro volumetric lighting, hyper-detailed textures, photorealistic post-apocalyptic cinematic thriller.";
-      } else if (type === 'cyberpunk') {
-        p.value = "Cyberpunk neon-drenched metropolis alleyway, rain reflections on cracked asphalt, holographic advertisements, high-tech tactical gear, photorealistic 8k.";
-      }
-    }
-
-    /* ========================================================= */
-    /* CHARACTER LOCK (vault reference conditioning)             */
-    /* ========================================================= */
-    let lockSelection = [];   // vault character ids selected as reference locks
-    let lockVault = [];
-
-    async function loadLockPicker() {
-      try {
-        const res = await fetch(`${API_BASE}/characters?t=${Date.now()}`, { cache: "no-store" });
-        const data = await res.json();
-        lockVault = data.characters || [];
-      } catch (e) { lockVault = []; }
-      renderLockPicker();
-    }
-
-    function toggleLockCharacter(id) {
-      if (lockSelection.includes(id)) {
-        lockSelection = lockSelection.filter((x) => x !== id);
-      } else {
-        if (lockSelection.length >= 4) { alert("Character lock supports at most 4 reference characters."); return; }
-        lockSelection.push(id);
-      }
-      renderLockPicker();
-    }
-
-    function renderLockPicker() {
-      const el = document.getElementById('lockPicker');
-      if (el) {
-        if (!lockVault.length) {
-          el.innerHTML = '<div style="font-size:0.72rem;color:#6a76a3;padding:8px 0;">Character Vault is empty — add reference sheets in the Vault tab first.</div>';
-        } else {
-          el.innerHTML = lockVault.map((c) => {
-            const on = lockSelection.includes(c.id);
-            return `<div class="thumb-item ${on ? 'active' : ''}" style="width:64px;height:64px;" title="${escHtml(c.name)}" onclick="toggleLockCharacter('${escHtml(c.id)}')">
-              <img src="${mediaSrc('/inputs/' + c.image)}" alt="${escHtml(c.name)}">
-            </div>`;
-          }).join('');
-        }
-      }
-      const badge = document.getElementById('lockCountBadge');
-      if (badge) badge.textContent = lockSelection.length ? `(${lockSelection.length} locked)` : '(off)';
-    }
-
-    /* --- Image model picker: Qwen (default) or H3-Image. The last choice is remembered; Qwen is used until you change it. --- */
-    let imageModels = [{ id: 'qwen_image_21', label: 'Qwen Image 2.1 Turbo', speed: 'about 15 s', summary: 'Fast and photographic. Works with Character Lock, reference images and auto-refine.', missing_models: null }];
-    let imageModel = (() => { try { return localStorage.getItem('cf.imageModel') || 'qwen_image_21'; } catch (e) { return 'qwen_image_21'; } })();
+    /* --- Image model picker: Z-Image by default. The last choice is remembered; Z-Image is used until you change it. --- */
+    let imageModels = [{ id: 'zimage_turbo', label: 'Z-Image Turbo', speed: 'about 15 s', summary: 'Fast and photographic.', missing_models: null }];
+    let imageModel = (() => { try { return localStorage.getItem('cf.imageModel') || 'zimage_turbo'; } catch (e) { return 'zimage_turbo'; } })();
     const currentImageModel = () => imageModels.find(m => m.id === imageModel) || imageModels[0];
 
     async function loadImageModels() {
       try {
         const r = await fetch(`${API_BASE}/image_models`);
         if (r.ok) imageModels = (await r.json()).models || imageModels;
-      } catch (e) { /* keep the built-in Qwen entry: generating still works */ }
+      } catch (e) { /* keep the built-in Z-Image entry: generating still works */ }
       const m = imageModels.find(x => x.id === imageModel);
-      if (!m || (m.missing_models && m.missing_models.length)) imageModel = 'qwen_image_21';
+      if (!m || (m.missing_models && m.missing_models.length)) imageModel = 'zimage_turbo';
       renderImageModels();
     }
 
@@ -9306,13 +8956,13 @@ The AI Director is adjusting the prompt and rendering in ComfyUI.`);
         return `<button type="button" class="img-model-card${on ? ' active' : ''}" role="radio" aria-checked="${on}" ${off ? 'disabled' : ''} onclick="setImageModel('${m.id}')">
             <span class="img-model-top"><b>${escHtml(m.label)}</b><i>${escHtml(m.speed || '')}</i></span>
             <span class="img-model-desc">${escHtml(m.summary || '')}</span>
-            ${off ? `<span class="img-model-warn">Not installed in ComfyUI: ${escHtml(m.missing_models.join(', '))}</span>` : (m.id === 'qwen_image_21' ? '<span class="img-model-tag">Default</span>' : '')}
+            ${off ? `<span class="img-model-warn">Not installed in ComfyUI: ${escHtml(m.missing_models.join(', '))}</span>` : (m.id === 'zimage_turbo' ? '<span class="img-model-tag">Default</span>' : '')}
           </button>`;
       }).join('');
       const label = currentImageModel().label;
       ['imgModelHeaderLabel', 'imgModelCardLabel'].forEach(id => { const el = document.getElementById(id); if (el) el.textContent = label; });
-      const refine = document.getElementById('imgRefineToggle');   // auto-refine is built on Qwen
-      if (refine) { const q = imageModel === 'qwen_image_21'; refine.disabled = !q; if (!q) refine.checked = false; if (refine.parentElement) refine.parentElement.style.opacity = q ? '' : '.5'; }
+      const refine = document.getElementById('imgRefineToggle');   // auto-refine was retired
+      if (refine) { const q = imageModel === 'zimage_turbo'; refine.disabled = !q; if (!q) refine.checked = false; if (refine.parentElement) refine.parentElement.style.opacity = q ? '' : '.5'; }
     }
 
     /* ========================================================= */
@@ -10159,23 +9809,6 @@ The AI Director is adjusting the prompt and rendering in ComfyUI.`);
       const seed = seedRaw !== '' && seedRaw != null && !isNaN(parseInt(seedRaw)) ? parseInt(seedRaw) : undefined;
       const refine = !!(document.getElementById('imgRefineToggle') && document.getElementById('imgRefineToggle').checked);
 
-      // Generation type (§16): which reference inputs apply
-      let character_ids = [];
-      let ref_images = [];
-      if (genType === 'charlock') {
-        character_ids = lockSelection;
-        if (!character_ids.length) {
-          alert('Character-Locked mode needs at least one vault character selected in the 🔒 Character Lock strip (or switch to Text → Image).');
-          return;
-        }
-      } else if (genType === 'refupload') {
-        ref_images = genRefFilesList;
-        if (!ref_images.length) {
-          alert('Custom Reference mode needs at least one uploaded reference image (or switch to Text → Image).');
-          return;
-        }
-      }
-
       btn.disabled = true;
       btn.innerHTML = `<span class="spinner"></span> Generating with ${escHtml(currentImageModel().label)}...`;
 
@@ -10194,8 +9827,6 @@ The AI Director is adjusting the prompt and rendering in ComfyUI.`);
             seed: seed,
             refine: refine,
             workflow_id: imageModel,
-            ref_images: ref_images,
-            character_ids: character_ids,
             location_id: location_id || undefined,
           })
         });
@@ -10213,10 +9844,6 @@ The AI Director is adjusting the prompt and rendering in ComfyUI.`);
           if (embeddedStudio()) { openInNewImageStudio(data.url, data.filename); }   // the new Image Studio shows the fresh result
           else { loadCanvasImage(data.url, data.filename); showImageStudioMode('edit'); } // standalone browser: reveal the old canvas
           let lockNote = '';
-          if (data.character_lock) {
-            const names = (data.character_lock.characters || []).map(c => c.name).filter(Boolean);
-            lockNote = ` 🔒 Locked to ${names.length ? names.join(', ') : (data.character_lock.ref_images || []).length + ' reference image(s)'}.`;
-          }
           if (data.refine) lockNote += ' 🛠️ Auto-refine pass completed.';
           let saveNote = '';
           if (data.saved_location) {
@@ -10331,7 +9958,6 @@ The AI Director is adjusting the prompt and rendering in ComfyUI.`);
         if (res.ok) {
           alert(`🎭 "${name}" saved to Character Vault!`);
           loadCharacters();
-          loadLockPicker();
         }
       } catch (e) {
         alert(e.message);
@@ -13074,7 +12700,7 @@ The AI Director is adjusting the prompt and rendering in ComfyUI.`);
         else if (lowerType.includes('climax') || lowerType.includes('dynamic')) typeClass = 'shot-type-climax';
 
         const schema = parse6HeadingSchema(scene.prompt || '');
-        const summaryText = schema.summary || scene.prompt || 'Cinematic shot sequence with MiniMax H3 motion.';
+        const summaryText = schema.summary || scene.prompt || 'Cinematic shot sequence with Wan 2.2 motion.';
         const cameraText = schema.camera_movement || 'Cinematic camera track';
         const soundText = schema.overall_soundscape || schema.soundscape || 'Ambient audio';
         const nv = !!scene.start_mode && !!window.NewVideo && !!window.NewVideo.cardHtml;  // a card made by the New Video wizard

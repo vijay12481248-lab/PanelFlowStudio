@@ -25,7 +25,8 @@ import numpy as np
 
 from engine.original import art as art_mod
 from engine.original import clip_identity as ci
-from engine.original import film, h3_modes
+from engine.comfyui import wan_video
+from engine.original import film
 from engine.original.animate import STATIC_CAMERA
 from engine.original.models import OriginalStory, Panel
 from engine.original.shotspec import ShotSpec
@@ -222,22 +223,22 @@ STAY_IN_FRAME = ("Everyone stays inside the frame for the whole shot, in the sam
 
 
 def clip_prompt(story: OriginalStory, panel: Panel, seconds: float) -> str:
-    """The FL2VA prompt: the start action, the closed cast, the camera, and how the shot must end (the last picture)."""
+    """The first-to-last-picture prompt: the start action, the closed cast, the camera, and how the shot must end (the last picture)."""
     d = walk_direction(panel)
     names = [c.name for c in story.bible.characters if c.id in panel.character_ids]
     if d:
         move = f"{' and '.join(names)} {'walks' if len(names) == 1 else 'walk'} {'to the right' if d == 'right' else 'to the left'} across the frame, in profile, from their place in the first picture to their place in the last picture."
     else:
         move = "Everyone stays where they are and moves only a little (a turn of the head, a gesture, a blink)."
-    # The story text (lightning arcs, air lifts people) is NOT sent: both pictures already show it, and H3 acts out every event it is told about (a "massive lightning bolt" made a whole new lightning scene in the middle of a shot).
+    # The story text (lightning arcs, air lifts people) is NOT sent: both pictures already show it, and the video model acts out every event it is told about (a "massive lightning bolt" made a whole new lightning scene in the middle of a shot).
     _, chars_end = clauses(panel.end_state, {c.id: c.name for c in story.bible.characters if c.id in panel.character_ids})
     last = ". ".join(chars_end) if chars_end else panel.end_state.rstrip(".")  # only where the characters are: the pictures carry the rest
     action = f"The scene changes gradually and smoothly from the first picture into the last picture. {move} {film.count_clause(story, panel.character_ids)} {STAY_IN_FRAME} The last picture shows: {last}"
-    return h3_modes.fl2va_prompt(action, seconds, camera=panel.camera or STATIC_CAMERA)
+    return f"{action}. The camera does {panel.camera or STATIC_CAMERA}."
 
 
 def make_clips(story: OriginalStory, ws: Path, ids: list[str] | None = None, timeout: float = 3600.0, progress: Callable[[str], None] = print, attempt: int = 0) -> dict:
-    """One FL2VA clip per shot, `film/clips/<id>.mp4`, between its start and end picture, sound anchored to silence; the narrator's voice is written to `film/voice/<id>.wav` for the
+    """One Wan 2.2 clip per shot, `film/clips/<id>.mp4`, silent, between its start and end picture; the narrator's voice is written to `film/voice/<id>.wav` for the
     master. A clip newer than its pictures and prompt is reused."""
     from engine.narration.runtime import audio as rt
     from engine.original.animate import release_ollama
@@ -255,9 +256,12 @@ def make_clips(story: OriginalStory, ws: Path, ids: list[str] | None = None, tim
         if not (start.exists() and end.exists()):
             failed.append({"shot": p.id, "error": "no storyboard pictures"})
             continue
-        spoken = film.voice_shot(story, ws, p, tts, voices)  # the narration wav, padded to the H3 frame grid
-        secs = spoken[1] if spoken else film.snap_frames(p.seconds) / film.FPS  # the clip lasts as long as its line (measured: a fixed 8 s left ~3 s of silence after every line)
-        silent, secs = film.silent_shot(ws, p, secs)
+        try:
+            spoken = film.voice_shot(story, ws, p, tts, voices)  # the narration wav, padded to a clip length
+        except ValueError as exc:
+            failed.append({"shot": p.id, "error": str(exc)[:200]})
+            continue
+        secs = spoken[1] if spoken else film.clip_seconds(p.seconds or film.HOLD.get(p.shot, 3.75))  # the clip lasts as long as its line
         prompt = clip_prompt(story, p, secs)
         seed = int(hashlib.sha256(f"{story.bible.premise.title}|{p.id}|storyboard{f'|retry{attempt}' if attempt else ''}".encode()).hexdigest()[:12], 16)  # a retry is a new seed, nothing else
         sig = hashlib.sha256(f"{prompt}|{seed}|{secs}|{start.stat().st_mtime_ns}|{end.stat().st_mtime_ns}".encode()).hexdigest()[:16]
@@ -267,11 +271,11 @@ def make_clips(story: OriginalStory, ws: Path, ids: list[str] | None = None, tim
         progress(f"  clip {p.id}: {secs:.2f} s between its two pictures")
         t0 = time.monotonic()
         try:
-            out.write_bytes(h3_modes.make_clip("fl2va", prompt, seed=seed, seconds=secs, first=start, last=end, voice=silent, timeout=timeout, prefix=f"video/sb_{p.id}"))
+            out.write_bytes(wan_video.make_clip(prompt, seed=seed, seconds=secs, first=start, last=end, timeout=timeout, prefix=f"video/sb_{p.id}"))
         except Exception as exc:
             failed.append({"shot": p.id, "error": str(exc)[:200]})
             continue
-        log[p.id] = {"sig": sig, "seed": seed, "seconds": secs, "prompt": prompt, "workflow": "fastvideo_h3_film_fl2va_voice", "elapsed_s": round(time.monotonic() - t0, 1), "stats": film.clip_stats(out)}
+        log[p.id] = {"sig": sig, "seed": seed, "seconds": secs, "prompt": prompt, "workflow": wan_video.FLF_ID, "elapsed_s": round(time.monotonic() - t0, 1), "stats": film.clip_stats(out)}
         log_path.write_text(json.dumps(log, indent=1), encoding="utf-8")
         made.append(p.id)
     return {"made": made, "reused": reused, "failed": failed}

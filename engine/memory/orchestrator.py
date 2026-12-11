@@ -2080,7 +2080,7 @@ class ChatOrchestrator:
 
         if modality == "image":
             explicit_pid = (provider_id or "").strip()
-            _LOCAL_IMAGE_IDS = {"", "auto", "local", "comfyui", "zimage_turbo", "minimax_h3_image_edit"}
+            _LOCAL_IMAGE_IDS = {"", "auto", "local", "comfyui", "zimage_turbo"}
             if explicit_pid in _LOCAL_IMAGE_IDS:
                 from engine.comfyui.art import ART_WORKFLOW_ID, IMAGE_WORKFLOW_IDS, ArtEngine  # noqa: PLC0415
                 from .media_analysis import save_uploaded_media  # noqa: PLC0415

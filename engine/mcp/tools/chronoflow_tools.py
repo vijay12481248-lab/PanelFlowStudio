@@ -9,7 +9,7 @@ from engine.mcp.client_bridge import bridge
 
 @registry.tool(
     name="panelflow_chronoflow_status",
-    description="Check GPU VRAM availability, installed MiniMax H3 DiT & Turbo LoRAs, and ComfyUI connection.",
+    description="Check GPU VRAM availability, installed Wan 2.2 and Z-Image models, and ComfyUI connection.",
     input_schema={
         "type": "object",
         "properties": {},
@@ -136,8 +136,8 @@ async def panelflow_chronoflow_pin_references(scene: dict[str, Any], max_referen
 @registry.tool(
     name="panelflow_chronoflow_ai_director_plan",
     description=(
-        "Generate a multi-scene storyboard breakdown from a high-level story idea, automatically compiling native 6-heading MiniMax H3 prompts. "
-        "Directs agents to establish clear subject_definitions and enforce shallow depth-of-field (background bokeh) to prevent distant face distortion."
+        "Generate a multi-scene storyboard breakdown from a high-level story idea, automatically writing one plain description per shot. "
+        "Directs agents to keep shallow depth of field so distant faces do not distort."
     ),
     input_schema={
         "type": "object",
@@ -159,47 +159,28 @@ async def panelflow_chronoflow_ai_director_plan(
 @registry.tool(
     name="panelflow_chronoflow_generate_video",
     description=(
-        "Dispatch video generation using MiniMax Fast H3. Workflows: 'sliding_window' (continuation chaining), "
-        "'flf2v' (first & last keyframe bridging), 'reference' (character turnaround sheet locking), or 'storyboard' (multi-scene production).\n\n"
-        "Agent Prompting Guidelines:\n"
-        "1. Avoid Facial Drift: In wide or crowded shots, always include 'shallow depth of field, sharp foreground protagonist, soft background bokeh' to blur distant extras.\n"
-        "2. Face Refinement: Set face_refine=True to automatically activate per-frame H3FaceTrackCrop & H3FaceStitch to restore distorted faces.\n"
-        "3. High Resolution: Set upscale_mode='2k_latent' to run high-definition upscale on final frames."
+        "Dispatch Wan 2.2 video generation. Workflows: 'sliding_window' (continuation chaining from each tail frame), "
+        "'flf2v' (first & last picture), or 'storyboard' (multi-scene production). Each clip is about 5 s; a shot with no picture gets a Z-Image keyframe first. "
+        "Prompting: in wide or crowded shots include 'shallow depth of field, sharp foreground protagonist, soft background bokeh' to blur distant extras."
     ),
     input_schema={
         "type": "object",
         "properties": {
-            "prompt": {"type": "string", "description": "Video prompt or compiled 6-heading description"},
+            "prompt": {"type": "string", "description": "Plain description of what happens and how the camera moves"},
             "workflow_mode": {
                 "type": "string",
-                "enum": ["sliding_window", "flf2v", "reference", "storyboard"],
+                "enum": ["sliding_window", "flf2v", "storyboard"],
                 "description": "Conditioning mode",
             },
             "total_duration": {"type": "number", "description": "Target duration in seconds (e.g. 15.6, 31.2)"},
             "first_frame": {"type": "string", "description": "Starting image filename in input/ folder"},
             "last_frame": {"type": "string", "description": "Ending image filename in input/ folder for FLF2V mode"},
-            "ref_images": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": "List of character sheet filenames in input/ folder for reference locking",
-            },
             "scenes": {
                 "type": "array",
                 "description": "List of scene beat objects for storyboard mode",
             },
-            "face_refine": {
-                "type": "boolean",
-                "description": "Enable per-frame H3 face tracking and crop refinement to eliminate face distortion",
-            },
-            "upscale_mode": {
-                "type": "string",
-                "enum": ["none", "2k_latent"],
-                "description": "Secondary upscale mode (e.g. '2k_latent' for crisp 2K video output)",
-            },
             "width": {"type": "integer", "description": "Frame width (default 1344). Use the aspect of your first frames: 768 x 768 for square pictures, so nothing is cropped."},
             "height": {"type": "integer", "description": "Frame height (default 768)"},
-            "steps": {"type": "integer", "description": "Sampling steps (default 4 with the 4step turbo LoRA)"},
-            "lora_choice": {"type": "string", "enum": ["4step", "8step"], "description": "Turbo LoRA (default 4step: fastest)"},
         },
         "required": ["prompt"],
     },
@@ -211,14 +192,9 @@ async def panelflow_chronoflow_generate_video(
     total_duration: float = 15.6,
     first_frame: str | None = None,
     last_frame: str | None = None,
-    ref_images: list[str] | None = None,
     scenes: list[dict[str, Any]] | None = None,
-    face_refine: bool = False,
-    upscale_mode: str = "none",
     width: int | None = None,
     height: int | None = None,
-    steps: int | None = None,
-    lora_choice: str | None = None,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "prompt": prompt,
@@ -226,12 +202,9 @@ async def panelflow_chronoflow_generate_video(
         "total_duration": total_duration,
         "first_frame": first_frame,
         "last_frame": last_frame,
-        "ref_images": ref_images or [],
         "scenes": scenes or [],
-        "face_refine": face_refine,
-        "upscale_mode": upscale_mode,
     }
-    payload.update({k: v for k, v in (("width", width), ("height", height), ("steps", steps), ("lora_choice", lora_choice)) if v is not None})
+    payload.update({k: v for k, v in (("width", width), ("height", height)) if v is not None})
     return await bridge.post("/api/chronoflow/generate", payload)
 
 
@@ -306,10 +279,8 @@ async def panelflow_chronoflow_regenerate_shot(
 @registry.tool(
     name="panelflow_chronoflow_generate_image",
     description=(
-        "Generate a high-resolution reference image, character turnaround, or keyframe with PanelFlow's single art workflow "
-        "(HiDream-I1 Fast, hidream_i1_fast) - the same engine the Original Stories art step uses. Width and height must be multiples of 16, 256-2048. "
-        "Character lock: pass character_ids (Character Vault ids) and/or ref_images (sheet filenames, paths, or base64 data URLs) to bind "
-        "approved reference sheets to the generation so faces follow the locked identity. Never generate an identifiable character's face without it."
+        "Generate a reference image, character turnaround, or keyframe with PanelFlow's art workflow (Z-Image Turbo). "
+        "Text to image only: it takes no reference pictures. Width and height must be multiples of 16, 256-2048."
     ),
     input_schema={
         "type": "object",
@@ -319,21 +290,10 @@ async def panelflow_chronoflow_regenerate_shot(
             "width": {"type": "integer", "description": "Image width, multiple of 16 (default 1024)"},
             "height": {"type": "integer", "description": "Image height, multiple of 16 (default 1024)"},
             "refine": {"type": "boolean", "description": "Currently unavailable (the refine loop was built on the retired Qwen model); leave false"},
-            "ref_images": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": "Character-lock reference images (max 4): vault sheet filenames, file paths, or base64 data URLs (optional)",
-            },
-            "character_ids": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": "Character-lock by vault id (max 4): resolves each Character Vault member to its locked reference sheet (optional)",
-            },
             "workflow_id": {
                 "type": "string",
-                "enum": ["zimage_turbo", "hidream_i1_fast", "minimax_h3_image_edit"],
-                "description": "Image model: zimage_turbo (default; local text to image only, no refine), hidream_i1_fast (~45 s, text to image only) or "
-                               "minimax_h3_image_edit (MiniMax H3-Image; ~50 s, painted/illustrated look, no refine; its licence excludes the US, EU, UK and South Korea)",
+                "enum": ["zimage_turbo"],
+                "description": "Image model (Z-Image Turbo)",
             },
         },
         "required": ["prompt"],
@@ -346,8 +306,6 @@ async def panelflow_chronoflow_generate_image(
     width: int | None = None,
     height: int | None = None,
     refine: bool = False,
-    ref_images: list[str] | None = None,
-    character_ids: list[str] | None = None,
     workflow_id: str = "zimage_turbo",
 ) -> dict[str, Any]:
     payload = {
@@ -357,8 +315,6 @@ async def panelflow_chronoflow_generate_image(
         "width": width,
         "height": height,
         "refine": refine,
-        "ref_images": ref_images or [],
-        "character_ids": character_ids or [],
     }
     return await bridge.post("/api/chronoflow/generate_image", payload, timeout_s=3600.0)
 

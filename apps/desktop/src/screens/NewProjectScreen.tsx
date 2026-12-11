@@ -430,7 +430,7 @@ export const NewProjectScreen: React.FC<NewProjectScreenProps> = ({
                 type: "CHRONOFLOW_AI",
                 label: "ChronoFlow AI Studio",
                 icon: Icons.Sparkles,
-                desc: "MiniMax H3 video chaining, Qwen Image 2.1 art & AI panels",
+                desc: "Wan 2.2 video, Z-Image art and AI panels",
               },
             ].map((s) => {
               const IconComp = s.icon;
@@ -565,11 +565,11 @@ export const NewProjectScreen: React.FC<NewProjectScreenProps> = ({
                   ChronoFlow Studio: Core Generation Pipeline
                 </h3>
               </div>
-              <Badge variant="accent">MiniMax H3 & Qwen Image 2.1</Badge>
+              <Badge variant="accent">Wan 2.2 & Z-Image</Badge>
             </div>
 
             <p className="text-xs text-fg-dim leading-relaxed">
-              Start with video generation, image generation, or multi-shot panel storyboarding. If you start with video generation, you can synthesize the initial keyframe using Qwen Image 2.1 or let ChronoFlow dynamically generate starting and continuation video chunks.
+              Start with video generation, image generation, or multi-shot panel storyboarding. If you start with video generation, you can synthesize the initial keyframe using Z-Image or let ChronoFlow dynamically generate starting and continuation video chunks.
             </p>
 
             {/* Workflow Mode Selector */}
@@ -581,14 +581,14 @@ export const NewProjectScreen: React.FC<NewProjectScreenProps> = ({
                     id: "video",
                     title: "Video Generation",
                     icon: Icons.Film,
-                    badge: "MiniMax Fast H3",
+                    badge: "Wan 2.2",
                     desc: "Sliding window video chaining, camera dynamics & FLF2V bridging",
                   },
                   {
                     id: "image",
                     title: "Image Generation",
                     icon: Icons.Image,
-                    badge: "Qwen Image 2.1 Turbo",
+                    badge: "Z-Image Turbo",
                     desc: "Character consistency turnaround sheets, panel art & inpainting",
                   },
                   {
@@ -704,7 +704,7 @@ export const NewProjectScreen: React.FC<NewProjectScreenProps> = ({
                 <Icons.CheckCircle className="w-4 h-4 text-info" />
                 <span>
                   {chronoWorkflow === "video"
-                    ? "Continuous Chaining: Starts with Qwen Image 2.1 image synthesis if keyframe is needed, then chains MiniMax H3 video."
+                    ? "Continuous Chaining: Starts with a Z-Image keyframe if one is needed, then chains Wan 2.2 video."
                     : chronoWorkflow === "image"
                     ? "Asset Locking: Produces master character & scene images ready to chain into video."
                     : "AI Director: Generates multi-scene storyboard panels with automatic 6-heading prompts."}

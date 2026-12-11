@@ -178,8 +178,7 @@ def check_insightface_models() -> CapabilityCheck:
             category="vision",
             status="warning",
             available=False,
-            details="ONNX AntelopeV2 face models not located (using offline color histogram fallback)",
-            recommendation="Place glintr100.onnx and scrfd_10g_bnkps.onnx in ComfyUI models/insightface/",
+            details="No ArcFace models (InsightFace weights are non-commercial, so none are installed); using the offline colour histogram fallback",
         )
     except Exception as exc:
         return CapabilityCheck(

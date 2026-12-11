@@ -64,7 +64,7 @@ def test_cards_carry_the_checked_clip_prompt_and_the_picture_prompts():
     assert len(cards) == 4 and plan["screenplay"]["title"] == "Why Do Rainbows Appear?"
     c1, c2 = cards[0], cards[1]
     assert c1["start_mode"] == "first_last" and c1["duration"] == 5.0 and (c1["width"], c1["height"], c1["lora_choice"]) == (1344, 768, "4step")
-    assert "integrated_multimodal_description" in c1["prompt"] and "5.17-second mark" in c1["prompt"]  # storyboard.clip_prompt: the official FL2VA text, sent as written
+    assert "from the first picture into the last picture" in c1["prompt"] and "integrated_multimodal_description" not in c1["prompt"]  # Wan takes plain prose
     assert c1["first_prompt"] and c1["last_prompt"] and c1["first_frame"] == c1["last_frame"] == ""
     assert c2["first_prompt"] == "" and c2["chained_from_previous"] is True and c1["chained_from_previous"] is False  # its first picture is the previous last picture
     assert [c["plan_scene"] for c in cards] == ["s1", "s1", "s2", "s2"] and c1["narration"].startswith("After rain") and c1["take_id"] == "t01"

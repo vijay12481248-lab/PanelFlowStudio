@@ -1,9 +1,9 @@
 """Animate key beats with registered Image-to-Video workflows.
 
 Supported workflows:
-- `wan21_14b_i2v`: Wan2.1 14B Image-to-Video (primary workflow, 832x480 native 16:9, natural Kinematic Delta prose).
-- `wan22_5b_i2v`: Wan2.2 TI2V-5B Image-to-Video (one 10 GB Apache-2.0 model, 720p/24 fps native, same prose prompt).
-- `fastvideo_h3_i2v`: Fast MiniMax H3 Image-to-Video (multimodal XML prompt format).
+- `wan22_14b_i2v_fast` (default): Wan 2.2 14B Image-to-Video with the LightX2V 4-step LoRAs, 16 fps, at most 5 s a clip.
+- `wan22_14b_i2v`: the same models without the LoRAs (20 steps, slower).
+- `wan_animate_2`: motion transfer from a driving clip.
 
 A beat's picture is the first frame; the clip lands in `<workspace>/clips/<beat>.mp4`, where `video.py` already looks (it drops the clip's own
 audio, ping-pongs it to the narration length and shows it whole). The motion prompt is composed from the beat's ShotSpec and narration, the same
@@ -28,11 +28,10 @@ WAN21_I2V_FAST_ID = "wan21_14b_i2v_fast"  # + lightx2v 4-step LoRA
 WAN22_I2V_ID = "wan22_5b_i2v"  # Wan2.2 TI2V-5B, one model for text and image to video
 WAN22_14B_I2V_ID = "wan22_14b_i2v"  # Wan2.2 MoE A14B High/Low Noise FP8
 WAN22_14B_I2V_FAST_ID = "wan22_14b_i2v_fast"  # Wan2.2 MoE A14B + LightX2V 4-step LoRAs
-FAST_H3_ID = "fastvideo_h3_i2v"
 WAN_ANIMATE2_ID = "wan_animate_2"
 # Apache-2.0 graphs allowed for commercial game assets (Wan2.2-Animate-14B upstream is Apache-2.0 as well)
 GAME_VIDEO_IDS = (WAN21_I2V_ID, WAN21_I2V_FAST_ID, WAN22_I2V_ID, WAN22_14B_I2V_ID, WAN22_14B_I2V_FAST_ID, WAN_ANIMATE2_ID)
-DEFAULT_WORKFLOW_ID = WAN21_I2V_ID
+DEFAULT_WORKFLOW_ID = WAN22_14B_I2V_FAST_ID
 STATIC_CAMERA = "nothing; it is a Static Shot, fixed on a tripod, with no zoom, no pan and no tilt"  # the default: a push-in is opt-in per panel (Panel.camera)
 DEFAULT_SECONDS = 3.6  # default duration in seconds; video.py ping-pongs clips to the narration
 ANIMATE2_FRAMES = 81  # Wan Animate 2's native segment: 81 frames at 24 fps = 3.375 s
@@ -92,7 +91,7 @@ def animate2_pose_prompt(story: OriginalStory, panel: Panel) -> str:
 
 
 def wan_motion_prompt(story: OriginalStory, panel: Panel) -> str:
-    """Compose natural Kinematic Delta motion prose for Wan2.1 without MiniMax H3 XML tags."""
+    """Compose natural Kinematic Delta motion prose for Wan2.1 with no markup."""
     chars = {c.id: c for c in story.bible.characters}
     parts: list[str] = []
 
@@ -141,31 +140,6 @@ def wan_motion_prompt(story: OriginalStory, panel: Panel) -> str:
     parts.append("Natural cloth and hair physics, smooth continuous cinematic motion, identity and environment stay consistent as drawn")
 
     return ". ".join(p.rstrip(".") for p in parts if p) + "."
-
-
-def motion_prompt(story: OriginalStory, panel: Panel, workflow_id: str = FAST_H3_ID) -> str:
-    """The motion prompt text for one beat.
-
-    When workflow_id is a Wan Image-to-Video graph, composes natural Kinematic Delta prose without MiniMax XML tags.
-    When workflow_id is FAST_H3_ID, composes MiniMax H3 multimodal format with XML tags.
-    """
-    if workflow_id in (WAN21_I2V_ID, WAN21_I2V_FAST_ID, WAN22_I2V_ID, WAN22_14B_I2V_ID, WAN22_14B_I2V_FAST_ID):
-        return wan_motion_prompt(story, panel)
-    chars = {c.id: c for c in story.bible.characters}
-    if panel.director:
-        spec = ShotSpec(**panel.director)
-        who = []
-        for cp in spec.characters:
-            c = chars.get(cp.id)
-            look = ", ".join(t.strip() for t in c.look.split(",")[:3]) if c else ""
-            who.append(f"{c.name if c else cp.id} ({look}) {cp.pose}, expression {cp.expression}" + (f", {cp.action}" if cp.action else ""))
-        scene = f"{spec.setting}. {'; '.join(who)}. The moment in the story: {panel.caption} Lighting: {spec.lighting}. Mood: {spec.mood}."
-    else:
-        scene = f"{panel.action}. The moment in the story: {panel.caption}"
-    camera = panel.camera or STATIC_CAMERA
-    return ("For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.\n"
-            f"integrated_multimodal_description: [Shot 1] {scene} The camera does {camera}. Only the action of this moment moves; everything else stays exactly as drawn.\n\n"
-            "overall_soundscape: quiet, realistic ambience that matches the room, no speech.\n\nnon_diegetic_music: none.")
 
 
 def _action_score(panel: Panel) -> int:
@@ -224,7 +198,7 @@ def _driver_for(beat_id: str, driver: "Path | str | dict[str, Path | str] | None
 
 
 def animate_beats(story: OriginalStory, ws: Path, beat_ids: list[str] | None = None, max_clips: int | None = None, *,
-                  workflow_id: str = WAN21_I2V_ID, seconds: float = DEFAULT_SECONDS, width: int = DEFAULT_WIDTH,
+                  workflow_id: str = DEFAULT_WORKFLOW_ID, seconds: float = DEFAULT_SECONDS, width: int = DEFAULT_WIDTH,
                   height: int = DEFAULT_HEIGHT, negative_prompt: str | None = None, client: ComfyUIClient | None = None,
                   timeout: float = 1800.0, progress: Callable[[float, str], None] = lambda p, m: None,
                   is_cancelled: Callable[[], bool] = lambda: False, free_llm_memory: bool = True,
@@ -286,10 +260,8 @@ def animate_beats(story: OriginalStory, ws: Path, beat_ids: list[str] | None = N
             if key not in uploaded:
                 uploaded[key] = client.upload_video(path)
             driver_name = uploaded[key]
-        elif workflow_id in (WAN21_I2V_ID, WAN22_I2V_ID):
-            text = wan_motion_prompt(story, by_id[bid])
         else:
-            text = motion_prompt(story, by_id[bid], workflow_id=workflow_id)
+            text = wan_motion_prompt(story, by_id[bid])
         started = time.monotonic()
         try:
             patched = _patch_workflow(
@@ -351,12 +323,12 @@ def _prepare(client: ComfyUIClient, workflow_id: str):
     return workflow, sha, slots, ArtEngine(client, registry)
 
 
-def animate_image(picture: Path, out_clip: Path, prompt: str, *, workflow_id: str = WAN21_I2V_ID, seconds: float = DEFAULT_SECONDS,
+def animate_image(picture: Path, out_clip: Path, prompt: str, *, workflow_id: str = DEFAULT_WORKFLOW_ID, seconds: float = DEFAULT_SECONDS,
                   width: int = DEFAULT_WIDTH, height: int = DEFAULT_HEIGHT, seed: int, negative_prompt: str | None = None,
                   client: ComfyUIClient | None = None, timeout: float = 1800.0, driver: Path | None = None,
                   pose_prompt: str | None = None) -> dict:
     """Animate one picture into `out_clip` for game assets, outside any story. Only Apache-2.0 graphs are accepted (GAME_VIDEO_IDS):
-    Wan 2.1 I2V (the picture is the first frame, `prompt` describes the motion), Wan 2.2 TI2V-5B (same, one 10 GB model) or Wan Animate 2
+    Wan 2.2 14B I2V (the picture is the first frame, `prompt` describes the motion) or Wan Animate 2
     (motion transfer: the picture is the character, `driver` is the clip whose motion is copied, `prompt` describes looks only and
     `pose_prompt` names the motion)."""
     if workflow_id not in GAME_VIDEO_IDS:

@@ -32,7 +32,7 @@ async def panelflow_game_asset_presets() -> dict[str, Any]:
             "out_path": {"type": "string", "description": "Absolute path to write output PNG"},
             "asset_type": {"type": "string", "description": "Preset type (sprite_sheet, platform_tileset, enemy_sprite, npc_sprite, tileset_ledge, tileset_fill, prop, etc.)"},
             "style": {"type": "string", "description": "Visual style preset (fantasy_handpainted, cel_anime, pixel_art, gothic_ink, watercolor)"},
-            "workflow_id": {"type": "string", "enum": ["zimage_turbo", "zimage_gamedev_sprites", "zimage_gamedev_controlnet", "minimax_h3_image_edit"]},
+            "workflow_id": {"type": "string", "enum": ["zimage_turbo", "zimage_gamedev_sprites", "zimage_gamedev_controlnet"]},
             "width": {"type": "integer"},
             "height": {"type": "integer"},
             "seed": {"type": "integer"},

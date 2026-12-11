@@ -115,12 +115,6 @@ if ($Suite -eq "flux" -or $Suite -eq "all") {
         -Filename "ae.safetensors" `
         -Description "AE VAE AutoEncoder (~335 MB)"
 
-    # PuLID for FLUX (Character Consistency)
-    Download-ModelFile `
-        -Url "https://huggingface.co/guozinan/PuLID/resolve/main/pulid_flux_v0.9.1.safetensors" `
-        -Subfolder "pulid" `
-        -Filename "pulid_flux_v0.9.1.safetensors" `
-        -Description "PuLID for FLUX Character Consistency (~300 MB)"
 }
 
 Write-Host "`n==========================================================" -ForegroundColor Green

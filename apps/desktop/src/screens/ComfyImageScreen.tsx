@@ -18,7 +18,6 @@ export interface ComfyImageScreenProps {
 
 type GenerationMode = "web_ai" | "comfy_local" | "chrono";
 
-type ChronoGenType = "text2img" | "charlock" | "refupload";
 
 const PRESETS = [
   { id: "chatgpt", name: "ChatGPT / DALL-E", url: "https://chatgpt.com" },
@@ -67,70 +66,15 @@ export const ComfyImageScreen: React.FC<ComfyImageScreenProps> = ({ project, onB
   const [isModalOpen, setIsModalOpen] = useState(false);
 
   // ChronoFlow character-locked generation (§16 parity with the web studio)
-  const [chronoType, setChronoType] = useState<ChronoGenType>("text2img");
   const [chronoPrompt, setChronoPrompt] = useState(SAMPLE_PROMPTS[0]);
   const [chronoNegative, setChronoNegative] = useState("blurry, low quality, distorted, extra limbs, bad anatomy, deformed");
   const [chronoAspect, setChronoAspect] = useState("768x1344");
   const [chronoSeed, setChronoSeed] = useState("");
   const [chronoRefine, setChronoRefine] = useState(false);
-  const [chronoLockedIds, setChronoLockedIds] = useState<string[]>([]);
-  const [chronoVault, setChronoVault] = useState<Array<{ id: string; name: string; role: string; image: string }>>([]);
-  const [chronoRefs, setChronoRefs] = useState<string[]>([]);
   const [chronoBusy, setChronoBusy] = useState(false);
-  const [chronoResult, setChronoResult] = useState<{ url: string; lockedNote?: string; refineNote?: string } | null>(null);
-
-  useEffect(() => {
-    api.listChronoFlowCharacters()
-      .then((d) => setChronoVault(d.characters || []))
-      .catch(() => {});
-  }, []);
-
-  const toggleChronoLock = (id: string) => {
-    setChronoLockedIds((prev) => {
-      if (prev.includes(id)) return prev.filter((x) => x !== id);
-      if (prev.length >= 4) return prev;
-      return [...prev, id];
-    });
-  };
-
-  const handleChronoRefUpload = async (files: FileList | null) => {
-    if (!files || !files.length) return;
-    const room = 4 - chronoRefs.length;
-    if (room <= 0) {
-      reportError({ title: "Reference limit reached", message: "Max 4 reference images. Remove one first.", severity: "warning", source: "pipeline", projectId: project.id });
-      return;
-    }
-    const picked = Array.from(files).slice(0, room);
-    const uploaded: string[] = [];
-    for (const file of picked) {
-      try {
-        const bytes = await file.arrayBuffer();
-        const safe = `ref_${Date.now()}_${file.name.replace(/[^\w.\-]/g, "_")}`;
-        const res = await api.uploadChronoFlowReferenceImage(bytes, safe);
-        if (res?.filename) uploaded.push(res.filename);
-      } catch (err: any) {
-        reportError({
-          title: "Reference Upload Failed",
-          message: err.message || `Could not upload ${file.name}.`,
-          severity: "error",
-          source: "pipeline",
-          projectId: project.id,
-          rawDetails: err,
-        });
-      }
-    }
-    if (uploaded.length) setChronoRefs((prev) => [...prev, ...uploaded].slice(0, 4));
-  };
+  const [chronoResult, setChronoResult] = useState<{ url: string; refineNote?: string } | null>(null);
 
   const handleChronoGenerate = async () => {
-    if (chronoType === "charlock" && !chronoLockedIds.length) {
-      reportError({ title: "Character-Locked needs references", message: "Select at least one Character Vault sheet, or switch to Text → Image.", severity: "warning", source: "pipeline", projectId: project.id });
-      return;
-    }
-    if (chronoType === "refupload" && !chronoRefs.length) {
-      reportError({ title: "Custom Reference needs uploads", message: "Upload at least one reference image, or switch to Text → Image.", severity: "warning", source: "pipeline", projectId: project.id });
-      return;
-    }
     setChronoBusy(true);
     setChronoResult(null);
     const [w, h] = chronoAspect.split("x").map((n) => parseInt(n, 10));
@@ -143,16 +87,10 @@ export const ComfyImageScreen: React.FC<ComfyImageScreenProps> = ({ project, onB
         height: h,
         ...(seedNum !== undefined ? { seed: seedNum } : {}),
         ...(chronoRefine ? { refine: true } : {}),
-        ...(chronoType === "charlock" ? { character_ids: chronoLockedIds } : {}),
-        ...(chronoType === "refupload" ? { ref_images: chronoRefs } : {}),
       });
       if (data.success && data.url) {
-        const names = (data.character_lock?.characters || []).map((c) => c.name).filter(Boolean);
         setChronoResult({
           url: data.url,
-          lockedNote: data.character_lock
-            ? `Locked to ${names.length ? names.join(", ") : `${(data.character_lock.ref_images || []).length} reference image(s)`}`
-            : undefined,
           refineNote: data.refine
             ? `${data.refine.generations} ${data.refine.generations === 1 ? "try" : "tries"}: ${
                 data.refine.status === "accept" ? "passed the check"
@@ -167,7 +105,7 @@ export const ComfyImageScreen: React.FC<ComfyImageScreenProps> = ({ project, onB
     } catch (error: any) {
       reportError({
         title: "ChronoFlow Image Generation Failed",
-        message: error.message || "The character-locked generation job failed.",
+        message: error.message || "The image generation job failed.",
         severity: "error",
         source: "pipeline",
         projectId: project.id,
@@ -731,7 +669,7 @@ export const ComfyImageScreen: React.FC<ComfyImageScreenProps> = ({ project, onB
                     </div>
                     <p className="text-sm font-bold text-white drop-shadow">Click to Open Full View & Inpaint</p>
                     <p className="text-xs text-fg-dim max-w-xs drop-shadow">
-                      Dual-layer brush masking, instant inpainting with Qwen 2.1 Turbo, outfit and prompt presets
+                      Dual-layer brush masking, inpainting with Z-Image Turbo, outfit and prompt presets
                     </p>
                   </div>
                 </div>
@@ -785,32 +723,9 @@ export const ComfyImageScreen: React.FC<ComfyImageScreenProps> = ({ project, onB
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(300px,420px)]">
           <Card className="p-5 space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="font-semibold text-fg">Generation type</h2>
-              <Badge variant="success">QWEN IMAGE 2.1</Badge>
+              <h2 className="font-semibold text-fg">Text to image</h2>
+              <Badge variant="success">Z-Image Turbo</Badge>
             </div>
-            <div className="grid grid-cols-3 gap-2">
-              {([
-                { t: "text2img", icon: "✍️", name: "Text → Image", desc: "Pure prompt, no references" },
-                { t: "charlock", icon: "🔒", name: "Character-Locked", desc: "ref2image from vault sheets" },
-                { t: "refupload", icon: "🖼️", name: "Custom Reference", desc: "ref2image with uploads" },
-              ] as const).map((opt) => (
-                <button
-                  key={opt.t}
-                  type="button"
-                  onClick={() => setChronoType(opt.t)}
-                  className={`rounded-lg border p-3 text-center transition-all ${
-                    chronoType === opt.t
-                      ? "border-accent bg-accent/10 shadow-sm"
-                      : "border-edge bg-navy/60 hover:border-fg-faint"
-                  }`}
-                >
-                  <div className="text-lg">{opt.icon}</div>
-                  <div className={`text-xs font-bold mt-1 ${chronoType === opt.t ? "text-info" : "text-fg"}`}>{opt.name}</div>
-                  <div className="text-[10px] text-fg-faint mt-0.5 leading-tight">{opt.desc}</div>
-                </button>
-              ))}
-            </div>
-
             <label className="block text-sm text-fg-dim">
               ✅ Positive prompt
               <textarea value={chronoPrompt} onChange={(e) => setChronoPrompt(e.target.value)} rows={5} className="mt-1 w-full rounded-lg border border-edge bg-ink px-3 py-2 text-sm text-fg" disabled={chronoBusy} />
@@ -819,82 +734,6 @@ export const ComfyImageScreen: React.FC<ComfyImageScreenProps> = ({ project, onB
               🚫 Negative prompt
               <textarea value={chronoNegative} onChange={(e) => setChronoNegative(e.target.value)} rows={2} className="mt-1 w-full rounded-lg border border-edge bg-ink px-3 py-2 text-sm text-fg" disabled={chronoBusy} />
             </label>
-
-            {chronoType === "charlock" && (
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-fg-dim">🔒 Character Lock (max 4)</label>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-accent/20 text-info border border-accent/30 font-semibold">
-                    {chronoLockedIds.length ? `${chronoLockedIds.length} locked` : "off"}
-                  </span>
-                </div>
-                {chronoVault.length ? (
-                  <>
-                    <div className="flex flex-wrap gap-2">
-                      {chronoVault.map((c) => {
-                        const on = chronoLockedIds.includes(c.id);
-                        return (
-                          <button
-                            key={c.id}
-                            type="button"
-                            title={`${c.name} — ${c.role}`}
-                            onClick={() => toggleChronoLock(c.id)}
-                            className={`relative w-12 h-12 rounded-lg overflow-hidden border-2 transition-all ${
-                              on ? "border-accent scale-105" : "border-edge hover:border-edge"
-                            }`}
-                          >
-                            <img src={api.resourceUrl(`/inputs/${c.image}`)} alt={c.name} className="w-full h-full object-cover" />
-                            {on && (
-                              <span className="absolute bottom-0 right-0 w-4 h-4 bg-accent rounded-tl flex items-center justify-center text-white text-[9px]">✓</span>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <p className="text-[10px] text-fg-faint mt-1">Generated faces follow the selected approved sheets (max 4). Never generate a character's face unlocked.</p>
-                  </>
-                ) : (
-                  <p className="text-[11px] text-fg-faint">Character Vault is empty or unreachable — add reference sheets in the ChronoFlow Studio vault first.</p>
-                )}
-              </div>
-            )}
-
-            {chronoType === "refupload" && (
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-fg-dim">🖼️ Reference images</label>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-accent/20 text-info border border-accent/30 font-semibold">
-                    {chronoRefs.length}/4
-                  </span>
-                </div>
-                <input
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  multiple
-                  onChange={(e) => { handleChronoRefUpload(e.target.files); e.target.value = ""; }}
-                  className="block w-full text-xs text-fg-dim file:mr-3 file:rounded-lg file:border-0 file:bg-flat file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-fg hover:file:bg-glass-hi"
-                  disabled={chronoBusy}
-                />
-                {chronoRefs.length > 0 && (
-                  <div className="flex flex-wrap gap-2 mt-2">
-                    {chronoRefs.map((fn, i) => (
-                      <div key={fn} className="relative w-12 h-12 rounded-lg overflow-hidden border-2 border-edge">
-                        <img src={api.resourceUrl(`/chronoflow/inputs/${fn}`)} alt={fn} className="w-full h-full object-cover" />
-                        <button
-                          type="button"
-                          onClick={() => setChronoRefs((prev) => prev.filter((_, idx) => idx !== i))}
-                          title="Remove"
-                          className="absolute bottom-0 right-0 w-4 h-4 bg-bad rounded-tl flex items-center justify-center text-white text-[9px]"
-                        >
-                          ✕
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                <p className="text-[10px] text-fg-faint mt-1">Upload 1–4 reference images (faces, sheets, style frames) — identity follows them.</p>
-              </div>
-            )}
 
             <div className="grid grid-cols-2 gap-3 pt-1 border-t border-edge">
               <label className="text-sm text-fg-dim">
@@ -918,7 +757,7 @@ export const ComfyImageScreen: React.FC<ComfyImageScreenProps> = ({ project, onB
             {chronoBusy && (
               <div className="space-y-2 rounded-lg border border-accent/60 bg-accent/40 p-3">
                 <div className="flex items-center justify-between text-xs text-info font-medium">
-                  <span className="animate-pulse">Generating with Qwen Image 2.1{chronoType !== "text2img" ? " (reference-locked)" : ""}...</span>
+                  <span className="animate-pulse">Generating with Z-Image...</span>
                   <Badge variant="neutral" className="text-[10px]">9–25s typical</Badge>
                 </div>
                 <div className="w-full h-1.5 bg-flat rounded-full overflow-hidden">
@@ -938,9 +777,6 @@ export const ComfyImageScreen: React.FC<ComfyImageScreenProps> = ({ project, onB
             {chronoResult ? (
               <div className="space-y-3">
                 <img src={api.resourceUrl(chronoResult.url)} alt="Generated result" className="w-full rounded-xl border border-edge bg-black/40 object-contain" />
-                {chronoResult.lockedNote && (
-                  <p className="text-[11px] text-info bg-accent/10 border border-accent/30 rounded-lg px-3 py-2">🔒 {chronoResult.lockedNote}</p>
-                )}
                 {chronoResult.refineNote && (
                   <p className="text-[11px] text-ok bg-ok/10 border border-ok/30 rounded-lg px-3 py-2">🛠️ Auto-refine: {chronoResult.refineNote}</p>
                 )}

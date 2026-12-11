@@ -7,10 +7,10 @@ const card = (extra = {}) => ({ start_mode: 'first', inherits_tail: false, first
 const chained = (extra = {}) => card({ inherits_tail: true, ...extra });
 
 test('segment count matches the server rule', () => {
-  assert.equal(NV.segmentCount(300), 58);
+  assert.equal(NV.segmentCount(300), 59);
   assert.equal(NV.segmentCount(15), 3);
   assert.equal(NV.segmentCount(1), 1);
-  assert.match(NV.lengthLabel(300), /5 min = 58 segments/);
+  assert.match(NV.lengthLabel(300), /5 min = 59 segments/);
   assert.match(NV.lengthLabel(15), /15 s = 3 segments/);
 });
 
@@ -20,7 +20,7 @@ test('slots per mode match the server table', () => {
   assert.deepEqual(NV.slotsFor('from_video'), ['first']);
   assert.deepEqual(NV.slotsFor('first_last'), ['first', 'last']);
   assert.deepEqual(NV.slotsFor('last'), ['last']);
-  assert.deepEqual(NV.slotsFor('reference'), ['ref1', 'ref2']);
+  assert.throws(() => NV.slotsFor('reference')); // reference-to-video went with the old video model
   assert.throws(() => NV.slotsFor('sideways'));
 });
 
@@ -81,18 +81,12 @@ test('recording a render puts the card in review and keeps its tail frame', () =
 const wiz = (mode, i, extra = {}) => ({ start_mode: mode, inherits_tail: i >= 1 && ['text', 'first', 'from_video'].includes(mode), first_frame: '', last_frame: '', ref_images: [], prompt: 'x', width: 1344, height: 768, ...extra });
 
 test('slots read and write the right scene fields', () => {
-  const s = wiz('reference', 0);
-  NV.setSlot(s, 'ref1', 'a.png');
-  NV.setSlot(s, 'ref2', 'b.png');
-  assert.deepEqual(s.ref_images, ['a.png', 'b.png']);
-  assert.equal(NV.getSlot(s, 'ref2'), 'b.png');
+  const s = wiz('first_last', 0);
   NV.setSlot(s, 'first', 'f.png');
   NV.setSlot(s, 'last', 'l.png');
   assert.equal(s.first_frame, 'f.png');
   assert.equal(s.last_frame, 'l.png');
-  assert.throws(() => NV.setSlot(wiz('reference', 0), 'ref2', 'b.png'), /reference 1/); // the second reference needs the first
-  NV.setSlot(s, 'ref1', '');
-  assert.deepEqual(s.ref_images, ['b.png']); // clearing the first reference shifts the second up (a hole would break the server)
+  assert.equal(NV.getSlot(s, 'last'), 'l.png');
 });
 
 test('effective mode matches the server', () => {
@@ -104,19 +98,15 @@ test('effective mode matches the server', () => {
 
 test('missing inputs match the server rules', () => {
   assert.deepEqual(NV.missingInputs(wiz('first_last', 0, { first_frame: 'a.png' }), 0), ['last']);
-  assert.deepEqual(NV.missingInputs(wiz('reference', 0), 0), ['ref1']);
-  assert.deepEqual(NV.missingInputs(wiz('reference', 0, { ref_images: ['a.png'] }), 0), []);
   assert.deepEqual(NV.missingInputs(wiz('first', 1), 1), []); // chained: the tail frame arrives at render time
   assert.deepEqual(NV.missingInputs(wiz('from_video', 0), 0), ['first']);
   assert.deepEqual(NV.missingInputs(wiz('text', 0, { prompt: '  ' }), 0), ['prompt']);
 });
 
-test('text and reference cards warn about the smaller canvas, others do not', () => {
-  assert.match(NV.sizeWarning(wiz('text', 0), 0), /960.544/);
-  assert.match(NV.sizeWarning(wiz('text', 0, { width: 768, height: 1344 }), 0), /544.960/);
-  assert.match(NV.sizeWarning(wiz('reference', 0), 0), /960.544/);
-  assert.equal(NV.sizeWarning(wiz('first_last', 0), 0), '');
-  assert.equal(NV.sizeWarning(wiz('text', 2), 2), ''); // chained text renders as first-frame at full size
+test('cards bigger than the video model renders say so', () => {
+  assert.match(NV.sizeWarning(wiz('text', 0)), /832.480/);
+  assert.match(NV.sizeWarning(wiz('first_last', 0, { width: 768, height: 1344 })), /480.832/);
+  assert.equal(NV.sizeWarning(wiz('first', 0, { width: 832, height: 480 })), '');
 });
 
 test('changing a rendered card to another mode invalidates it and its chained followers', () => {

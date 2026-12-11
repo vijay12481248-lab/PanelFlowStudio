@@ -3,7 +3,7 @@
 PanelFlow Studio - Automated Model Downloader for ComfyUI
 Downloads open-source, commercially usable models:
   1) Qwen 2.5-VL + LongCat-Image (Apache 2.0)
-  2) FLUX.1 [schnell] + T5-XXL + CLIP-L (Apache 2.0) + PuLID
+  2) FLUX.1 [schnell] + T5-XXL + CLIP-L (Apache 2.0)
 Supports auto-resuming, progress display, and direct placement into ComfyUI models folder.
 """
 
@@ -72,13 +72,6 @@ MODELS = {
             "subfolder": "vae",
             "url": "https://huggingface.co/black-forest-labs/FLUX.1-schnell/resolve/main/ae.safetensors",
             "size_gb": "~335 MB",
-        },
-        {
-            "name": "PuLID for FLUX (Character Consistency)",
-            "filename": "pulid_flux_v0.9.1.safetensors",
-            "subfolder": "pulid",
-            "url": "https://huggingface.co/guozinan/PuLID/resolve/main/pulid_flux_v0.9.1.safetensors",
-            "size_gb": "~300 MB",
         },
     ],
 }
@@ -206,7 +199,7 @@ def main():
     group.add_argument(
         "--flux",
         action="store_true",
-        help="Download FLUX.1 [schnell] (Apache 2.0) + T5-XXL + PuLID model set",
+        help="Download FLUX.1 [schnell] (Apache 2.0) + T5-XXL model set",
     )
     group.add_argument(
         "--all",
@@ -243,7 +236,7 @@ def main():
         # Interactive prompt
         print("\nPlease choose which model suite to download:")
         print("  1) Qwen 2.5-VL + LongCat-Image (Matches PanelFlow's manga_image_generation registry)")
-        print("  2) FLUX.1 [schnell] + T5-XXL + PuLID (Fastest, Apache 2.0, top narrative prompt adherence)")
+        print("  2) FLUX.1 [schnell] + T5-XXL (Fastest, Apache 2.0, top narrative prompt adherence)")
         print("  3) Both suites")
         print("  4) Exit")
         choice = input("\nEnter choice [1-4]: ").strip()

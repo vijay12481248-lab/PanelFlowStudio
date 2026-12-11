@@ -1,4 +1,4 @@
-"""Phase 4: the Qwen masked-redraw workflow is registered, its graph matches its patch slots, and the runner method validates its inputs (no GPU)."""
+"""Phase 4: the Z-Image masked-redraw workflow is registered, its graph matches its patch slots, and the runner method validates its inputs (no GPU)."""
 import hashlib
 import io
 import json
@@ -42,18 +42,18 @@ def test_registry_entry_matches_the_file_and_is_not_a_second_text_to_image_workf
     assert hashlib.sha256((WF_DIR / "workflows" / ENTRY["filename"]).read_bytes()).hexdigest() == ENTRY["sha256"]
     assert ENTRY["purpose"] == "inpaint"
     assert ENTRY["model_files"] == next(e for e in json.loads((WF_DIR / "workflow_registry.json").read_text(encoding="utf-8"))
-                                        if e["id"] == comfy_art.LEGACY_QWEN_WORKFLOW_ID)["model_files"]  # the retired Qwen art model's own files: nothing new to download
+                                        if e["id"] == comfy_art.ART_WORKFLOW_ID)["model_files"]  # the art model's own files: nothing extra to download
     assert {n["class_type"] for n in GRAPH.values()} <= set(ENTRY["required_nodes"])
 
 
 def test_graph_is_a_masked_redraw_of_the_encoded_picture():
-    sampler = GRAPH["9"]["inputs"]["latent_image"]
-    assert GRAPH[sampler[0]]["class_type"] == "SetLatentNoiseMask"
-    mask = GRAPH["16"]["inputs"]
-    assert GRAPH[mask["samples"][0]]["class_type"] == "VAEEncode" and GRAPH[mask["mask"][0]]["class_type"] == "LoadImageMask"
+    sampler = GRAPH["8"]["inputs"]
+    assert GRAPH[sampler["latent_image"][0]]["class_type"] == "SetLatentNoiseMask"
+    latent = GRAPH["16"]["inputs"]
+    assert GRAPH[latent["samples"][0]]["class_type"] == "VAEEncode" and GRAPH[latent["mask"][0]]["class_type"] == "LoadImageMask"
     assert GRAPH["14"]["inputs"]["channel"] == "red"  # white = redraw, the convention of review.extract_defect_mask
-    assert GRAPH["7"]["inputs"]["denoise"] == 1.0
-    assert "images.image_1" not in GRAPH["4"]["inputs"] and "vae" not in GRAPH["4"]["inputs"]  # reference latents ignore the prompt (measured)
+    assert sampler["denoise"] == 0.85
+    assert GRAPH["17"]["class_type"] == "ImageCompositeMasked" and GRAPH["10"]["inputs"]["images"] == ["17", 0]  # pixels outside the mask are the original
 
 
 def test_inpaint_qwen_patches_every_slot_and_returns_the_result():
@@ -62,10 +62,10 @@ def test_inpaint_qwen_patches_every_slot_and_returns_the_result():
     base, mask = png((64, 32)), png((64, 32), 255, "L")
     assert r.inpaint_qwen(base, mask, "a whole-picture prompt", "blurry", 123) == out
     g = r.art.graphs[0]
-    assert g["4"]["inputs"]["prompt"] == "a whole-picture prompt" and g["8"]["inputs"]["noise_seed"] == 123
+    assert g["5"]["inputs"]["text"] == "a whole-picture prompt" and g["8"]["inputs"]["seed"] == 123
     assert g["13"]["inputs"]["image"].startswith("up_") and g["14"]["inputs"]["image"].startswith("up_")
     assert g["13"]["inputs"]["image"] != g["14"]["inputs"]["image"]
-    assert GRAPH["4"]["inputs"]["prompt"] != "a whole-picture prompt"  # the approved graph itself is never mutated
+    assert GRAPH["5"]["inputs"]["text"] != "a whole-picture prompt"  # the approved graph itself is never mutated
 
 
 @pytest.mark.parametrize("base,mask,msg", [
