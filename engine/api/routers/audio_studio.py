@@ -31,13 +31,16 @@ from engine.audio.studio.preview import audio_signature, build_preview
 from engine.audio.studio.qa import check_plan
 from engine.audio.studio.sources import music as music_source
 from engine.audio.studio.sources.ambient_synth import AmbientSynthProvider
+from engine.audio.studio.sources.cc0_packs import CC0PacksProvider
 from engine.audio.studio.sources.foley_synth import FoleySynthProvider
 from engine.audio.studio.sources.local_bank import LocalBankProvider
 from engine.audio.studio.sources.music import MusicProvider
 from engine.audio.studio.sources.narration import PROVIDERS as SPEECH_PROVIDERS
 from engine.audio.studio.sources.narration import NarrationProvider, list_voices
 from engine.audio.studio.sources.openverse import OpenverseProvider
+from engine.audio.studio.sources.sfxr_synth import SfxrSynthProvider
 from engine.audio.studio.sources.synth import SynthProvider
+from engine.audio.studio.sources.wikimedia_cc0 import WikimediaCC0Provider
 from engine.audio.studio.spot import detect_cuts, draft_cues
 from engine.audio.studio.stems import export as export_plan
 
@@ -50,7 +53,21 @@ _engine: AudioEngine | None = None
 def get_engine() -> AudioEngine:
     global _engine
     if _engine is None:
-        _engine = AudioEngine(PlanStore(), [LocalBankProvider(), FoleySynthProvider(), AmbientSynthProvider(), SynthProvider(), OpenverseProvider(), MusicProvider(), NarrationProvider()])
+        _engine = AudioEngine(
+            PlanStore(),
+            [
+                LocalBankProvider(),
+                CC0PacksProvider(),
+                FoleySynthProvider(),
+                AmbientSynthProvider(),
+                SynthProvider(),
+                SfxrSynthProvider(),
+                OpenverseProvider(),
+                WikimediaCC0Provider(),
+                MusicProvider(),
+                NarrationProvider(),
+            ],
+        )
     return _engine
 
 

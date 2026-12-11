@@ -172,10 +172,21 @@ def find_effects(
     """Candidates to hear before keeping one: [{id, label, duration_s, qa, provenance}]."""
     if providers is None:
         from engine.audio.studio.sources.ambient_synth import AmbientSynthProvider
+        from engine.audio.studio.sources.cc0_packs import CC0PacksProvider
         from engine.audio.studio.sources.foley_synth import FoleySynthProvider
         from engine.audio.studio.sources.openverse import OpenverseProvider
+        from engine.audio.studio.sources.sfxr_synth import SfxrSynthProvider
         from engine.audio.studio.sources.synth import SynthProvider
-        providers = [FoleySynthProvider(), AmbientSynthProvider(), SynthProvider(), OpenverseProvider()]
+        from engine.audio.studio.sources.wikimedia_cc0 import WikimediaCC0Provider
+        providers = [
+            CC0PacksProvider(),
+            FoleySynthProvider(),
+            AmbientSynthProvider(),
+            SynthProvider(),
+            SfxrSynthProvider(),
+            OpenverseProvider(),
+            WikimediaCC0Provider(),
+        ]
     hints: dict[str, Any] = {"surface": surface, "intensity": float(intensity)}
     if duration_sec is not None and float(duration_sec) > 0:
         hints["duration_sec"] = float(duration_sec)

@@ -6,6 +6,13 @@ import { Button, Chip, ErrorState, Field, GlassPanel, Input, Select, Skeleton } 
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong.");
 const KINDS = ["openai_compatible", "openrouter", "anthropic", "gemini"];
+const SDK_MODELS = ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-pro-preview"];
+const AGY_MODELS = [
+  "gemini-4-hydrogen-high",
+  "gemini-4-hydrogen-xhigh",
+  "gemini-4-hydrogen-medium",
+  "gemini-4-hydrogen-low",
+];
 
 /** A key is typed here and sent once. It is never read back: the engine only says whether one is stored. */
 const AddProvider: React.FC<{ onSaved: () => void }> = ({ onSaved }) => {
@@ -60,17 +67,30 @@ const ProviderRow: React.FC<{ p: TeamProvider }> = ({ p }) => {
   );
 };
 
-const RoleBrain: React.FC<{ profile: TeamProfile; providers: TeamProvider[]; onSaved: () => void }> = ({ profile, providers, onSaved }) => {
+const RoleBrain: React.FC<{ profile: TeamProfile; providers: TeamProvider[]; sdkHasKey?: boolean; onSaved: () => void }> = ({ profile, providers, sdkHasKey = false, onSaved }) => {
   const current = profile.targets[0];
   const value = current ? (current.backend === "gateway" ? `gateway|${current.provider_id}|${current.model}` : `${current.backend}|${current.provider_id ?? ""}|${current.model}`) : "";
-  const options = [{ v: "ollama||qwen3.5:9b", label: "Local · ollama qwen3.5:9b" }, ...providers.flatMap((p) => p.models.map((m) => ({ v: `gateway|${p.provider_id}|${m}`, label: `${p.local ? "Local" : "Cloud"} · ${p.provider_id} · ${m}` })))];
+  const agyOptions = AGY_MODELS.map((m) => ({
+    v: `agy||${m}`,
+    label: `Subscription · Antigravity CLI · ${m}`,
+  }));
+  const sdkOptions = SDK_MODELS.map((m) => ({
+    v: `sdk||${m}`,
+    label: `Cloud · Antigravity SDK · ${m}${sdkHasKey ? "" : " (needs SDK key)"}`,
+  }));
+  const options = [
+    { v: "ollama||qwen3.5:9b", label: "Local · ollama qwen3.5:9b" },
+    ...agyOptions,
+    ...sdkOptions,
+    ...providers.flatMap((p) => p.models.map((m) => ({ v: `gateway|${p.provider_id}|${m}`, label: `${p.local ? "Local" : "Cloud"} · ${p.provider_id} · ${m}` }))),
+  ];
   if (current && !options.some((o) => o.v === value)) options.push({ v: value, label: `${current.backend} · ${current.model}` });
   const [error, setError] = React.useState<string | null>(null);
   const save = useMutation({
     mutationFn: (v: string) => {
       const [backend, providerId, model] = v.split("|");
       const target = { backend, model, ...(providerId ? { provider_id: providerId } : {}) };
-      const cloud = backend === "gateway" && providers.find((p) => p.provider_id === providerId)?.local === false;
+      const cloud = backend === "sdk" || backend === "agy" || (backend === "gateway" && providers.find((p) => p.provider_id === providerId)?.local === false);
       // Cloud use is explicit both ways: a cloud choice turns it on (after a confirmation), a local choice turns it off.
       if (cloud && !window.confirm("This lets this role's prompts leave your computer (rights-gated material never does). Use this cloud brain?")) return Promise.reject(new Error("Cancelled."));
       return api.teamPutProfile({ ...profile, targets: [target], budget_usd: null, allow_cloud: cloud });
@@ -80,7 +100,7 @@ const RoleBrain: React.FC<{ profile: TeamProfile; providers: TeamProvider[]; onS
   });
   return (
     <li className="flex flex-wrap items-center gap-2 text-sm">
-      <span className="w-40 text-fg">{profile.agent_id.replace("_", " ")}</span>
+      <span className="w-44 text-fg">{profile.agent_id.replace(/_/g, " ")}</span>
       <Select aria-label={`Brain for ${profile.agent_id}`} className="max-w-xs" value={value} onChange={(e) => save.mutate(e.target.value)} disabled={save.isPending}>
         {options.map((o) => <option key={o.v} value={o.v}>{o.label}</option>)}
       </Select>
@@ -90,13 +110,71 @@ const RoleBrain: React.FC<{ profile: TeamProfile; providers: TeamProvider[]; onS
   );
 };
 
+const AntigravitySdkPanel: React.FC<{ hasKey: boolean; agyEnabled: boolean; onSaved: () => void }> = ({ hasKey, agyEnabled, onSaved }) => {
+  const [sdkKey, setSdkKey] = React.useState("");
+  const [error, setError] = React.useState<string | null>(null);
+  const saveKey = useMutation({
+    mutationFn: () => api.teamPutSdkKey(sdkKey.trim()),
+    onSuccess: () => { setSdkKey(""); setError(null); onSaved(); },
+    onError: (e) => { setSdkKey(""); setError(errText(e)); },
+  });
+  const clearKey = useMutation({
+    mutationFn: () => api.teamDeleteSdkKey(),
+    onSuccess: () => { setError(null); onSaved(); },
+    onError: (e) => setError(errText(e)),
+  });
+  const toggleAgy = useMutation({
+    mutationFn: (next: boolean) => api.teamPutSettings(next),
+    onSuccess: () => { setError(null); onSaved(); },
+    onError: (e) => setError(errText(e)),
+  });
+  return (
+    <GlassPanel blur={false} className="grid gap-3 p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="font-display text-sm font-semibold text-fg">Antigravity SDK (Gemini)</h3>
+        <Chip tone={hasKey ? "ok" : "neutral"}>{hasKey ? "SDK key stored" : "no SDK key"}</Chip>
+        <Chip tone={agyEnabled ? "warn" : "neutral"}>{agyEnabled ? "AGY CLI on" : "AGY CLI off"}</Chip>
+      </div>
+      <p className="text-xs text-fg-faint">Separate encrypted key slot for Antigravity SDK Gemini models. All SDK tools stay sandboxed inside PanelFlow; agents act only through PanelFlow's audited tool registry.</p>
+      <div className="flex flex-wrap items-end gap-2">
+        <Field label="Gemini SDK key" hint="Write-only: stored via Windows DPAPI, never echoed back.">
+          <Input type="password" autoComplete="off" value={sdkKey} onChange={(e) => setSdkKey(e.target.value)} placeholder="AIza..." />
+        </Field>
+        <Button variant="primary" disabled={saveKey.isPending || !sdkKey.trim()} onClick={() => saveKey.mutate()}>Save SDK key</Button>
+        {hasKey && <Button variant="ghost" disabled={clearKey.isPending} onClick={() => clearKey.mutate()}>Clear SDK key</Button>}
+      </div>
+      <label className="flex items-center gap-2 text-xs text-fg-dim">
+        <input type="checkbox" checked={agyEnabled} disabled={toggleAgy.isPending} onChange={(e) => toggleAgy.mutate(e.target.checked)} />
+        Enable local Antigravity CLI (`agy`) fallback (plan-mode sandbox, ~16k tokens/call)
+      </label>
+      {error && <p role="alert" className="text-sm text-bad">{error}</p>}
+    </GlassPanel>
+  );
+};
+
 export const ProvidersTab: React.FC = () => {
   const client = useQueryClient();
+  const [crew, setCrew] = React.useState<"video_crew" | "game_studio">("video_crew");
   const providers = useQuery({ queryKey: ["team", "providers"], queryFn: () => api.teamProviders() });
-  const profiles = useQuery({ queryKey: ["team", "profiles"], queryFn: () => api.teamProfiles() });
+  const profiles = useQuery({
+    queryKey: ["team", "profiles", crew],
+    queryFn: () => (crew === "video_crew" ? api.teamProfiles() : api.teamProfiles(crew)),
+  });
+  const sdkStatus = useQuery({
+    queryKey: ["team", "sdk-key"],
+    queryFn: async () => (typeof api.teamSdkKeyStatus === "function" ? api.teamSdkKeyStatus() : { has_key: false }),
+    retry: false,
+  });
+  const settings = useQuery({
+    queryKey: ["team", "settings"],
+    queryFn: async () => (typeof api.teamSettings === "function" ? api.teamSettings() : { agy_enabled: false }),
+    retry: false,
+  });
   const refresh = () => void client.invalidateQueries({ queryKey: ["team"] });
   if (providers.isError || profiles.isError) return <ErrorState title="Couldn't read the brain settings" description={errText(providers.error ?? profiles.error)} onRetry={() => { void providers.refetch(); void profiles.refetch(); }} />;
   if (!providers.data || !profiles.data) return <Skeleton className="h-32" />;
+  const sdkHasKey = Boolean(sdkStatus.data?.has_key);
+  const agyEnabled = Boolean(settings.data?.agy_enabled);
   return (
     <div className="grid gap-4">
       <ul className="grid gap-2" aria-label="Providers">
@@ -104,10 +182,17 @@ export const ProvidersTab: React.FC = () => {
         {providers.data.map((p) => <ProviderRow key={p.provider_id} p={p} />)}
       </ul>
       <AddProvider onSaved={refresh} />
+      <AntigravitySdkPanel hasKey={sdkHasKey} agyEnabled={agyEnabled} onSaved={refresh} />
       <GlassPanel blur={false} className="grid gap-2 p-3">
-        <h3 className="font-display text-sm font-semibold text-fg">Brain per role</h3>
-        <p className="text-xs text-fg-faint">Choosing a cloud provider lets that role's prompts leave this computer. Rights-gated material never goes to a cloud brain.</p>
-        <ul className="grid gap-2">{profiles.data.map((p) => <RoleBrain key={p.agent_id} profile={p} providers={providers.data} onSaved={refresh} />)}</ul>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-display text-sm font-semibold text-fg">Brain per role</h3>
+          <Select aria-label="Crew filter" className="max-w-xs" value={crew} onChange={(e) => setCrew(e.target.value as "video_crew" | "game_studio")}>
+            <option value="video_crew">Video Crew (9 roles)</option>
+            <option value="game_studio">2D Game Studio (12 roles)</option>
+          </Select>
+        </div>
+        <p className="text-xs text-fg-faint">Choosing a cloud provider or Antigravity SDK lets that role's prompts leave this computer. Rights-gated material never goes to a cloud brain.</p>
+        <ul className="grid gap-2">{profiles.data.map((p) => <RoleBrain key={p.agent_id} profile={p} providers={providers.data} sdkHasKey={sdkHasKey} onSaved={refresh} />)}</ul>
       </GlassPanel>
     </div>
   );

@@ -2,6 +2,7 @@
 
 Supported workflows:
 - `wan21_14b_i2v`: Wan2.1 14B Image-to-Video (primary workflow, 832x480 native 16:9, natural Kinematic Delta prose).
+- `wan22_5b_i2v`: Wan2.2 TI2V-5B Image-to-Video (one 10 GB Apache-2.0 model, 720p/24 fps native, same prose prompt).
 - `fastvideo_h3_i2v`: Fast MiniMax H3 Image-to-Video (multimodal XML prompt format).
 
 A beat's picture is the first frame; the clip lands in `<workspace>/clips/<beat>.mp4`, where `video.py` already looks (it drops the clip's own
@@ -24,10 +25,13 @@ from engine.original.shotspec import ShotSpec
 
 WAN21_I2V_ID = "wan21_14b_i2v"
 WAN21_I2V_FAST_ID = "wan21_14b_i2v_fast"  # + lightx2v 4-step LoRA
+WAN22_I2V_ID = "wan22_5b_i2v"  # Wan2.2 TI2V-5B, one model for text and image to video
+WAN22_14B_I2V_ID = "wan22_14b_i2v"  # Wan2.2 MoE A14B High/Low Noise FP8
+WAN22_14B_I2V_FAST_ID = "wan22_14b_i2v_fast"  # Wan2.2 MoE A14B + LightX2V 4-step LoRAs
 FAST_H3_ID = "fastvideo_h3_i2v"
 WAN_ANIMATE2_ID = "wan_animate_2"
 # Apache-2.0 graphs allowed for commercial game assets (Wan2.2-Animate-14B upstream is Apache-2.0 as well)
-GAME_VIDEO_IDS = (WAN21_I2V_ID, WAN21_I2V_FAST_ID, WAN_ANIMATE2_ID)
+GAME_VIDEO_IDS = (WAN21_I2V_ID, WAN21_I2V_FAST_ID, WAN22_I2V_ID, WAN22_14B_I2V_ID, WAN22_14B_I2V_FAST_ID, WAN_ANIMATE2_ID)
 DEFAULT_WORKFLOW_ID = WAN21_I2V_ID
 STATIC_CAMERA = "nothing; it is a Static Shot, fixed on a tripod, with no zoom, no pan and no tilt"  # the default: a push-in is opt-in per panel (Panel.camera)
 DEFAULT_SECONDS = 3.6  # default duration in seconds; video.py ping-pongs clips to the narration
@@ -142,10 +146,10 @@ def wan_motion_prompt(story: OriginalStory, panel: Panel) -> str:
 def motion_prompt(story: OriginalStory, panel: Panel, workflow_id: str = FAST_H3_ID) -> str:
     """The motion prompt text for one beat.
 
-    When workflow_id is WAN21_I2V_ID, composes natural Kinematic Delta prose without MiniMax XML tags.
+    When workflow_id is a Wan Image-to-Video graph, composes natural Kinematic Delta prose without MiniMax XML tags.
     When workflow_id is FAST_H3_ID, composes MiniMax H3 multimodal format with XML tags.
     """
-    if workflow_id == WAN21_I2V_ID:
+    if workflow_id in (WAN21_I2V_ID, WAN21_I2V_FAST_ID, WAN22_I2V_ID, WAN22_14B_I2V_ID, WAN22_14B_I2V_FAST_ID):
         return wan_motion_prompt(story, panel)
     chars = {c.id: c for c in story.bible.characters}
     if panel.director:
@@ -282,7 +286,7 @@ def animate_beats(story: OriginalStory, ws: Path, beat_ids: list[str] | None = N
             if key not in uploaded:
                 uploaded[key] = client.upload_video(path)
             driver_name = uploaded[key]
-        elif workflow_id == WAN21_I2V_ID:
+        elif workflow_id in (WAN21_I2V_ID, WAN22_I2V_ID):
             text = wan_motion_prompt(story, by_id[bid])
         else:
             text = motion_prompt(story, by_id[bid], workflow_id=workflow_id)
@@ -352,8 +356,9 @@ def animate_image(picture: Path, out_clip: Path, prompt: str, *, workflow_id: st
                   client: ComfyUIClient | None = None, timeout: float = 1800.0, driver: Path | None = None,
                   pose_prompt: str | None = None) -> dict:
     """Animate one picture into `out_clip` for game assets, outside any story. Only Apache-2.0 graphs are accepted (GAME_VIDEO_IDS):
-    Wan 2.1 I2V (the picture is the first frame, `prompt` describes the motion) or Wan Animate 2 (motion transfer: the picture is the
-    character, `driver` is the clip whose motion is copied, `prompt` describes looks only and `pose_prompt` names the motion)."""
+    Wan 2.1 I2V (the picture is the first frame, `prompt` describes the motion), Wan 2.2 TI2V-5B (same, one 10 GB model) or Wan Animate 2
+    (motion transfer: the picture is the character, `driver` is the clip whose motion is copied, `prompt` describes looks only and
+    `pose_prompt` names the motion)."""
     if workflow_id not in GAME_VIDEO_IDS:
         raise ValueError(f"animate_image only runs {', '.join(GAME_VIDEO_IDS)} (licence-clean for commercial games), got {workflow_id}")
     picture, out_clip = Path(picture), Path(out_clip)

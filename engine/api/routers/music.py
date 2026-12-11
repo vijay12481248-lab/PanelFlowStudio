@@ -75,17 +75,33 @@ def get_music_service_health():
     }
 
 
+@router.get("/music/loras")
+def list_music_loras():
+    """List installed Game-Dev ACE-Step LoRA adapters and live loaded status."""
+    return {
+        "available_loras": local_music_provider.list_lora_profiles(),
+        "live_status": local_music_provider.get_lora_status(timeout=1.5),
+    }
+
+
 @router.get("/music/sfx/capability")
 def get_sfx_capability_report():
     """
-    Reports honest local SFX capabilities.
-    Explicitly clarifies procedural Foley/Ambient/Game-SFX synthesis vs. neural SFX diffusion.
+    Reports local SFX capabilities including trained ACE-Step 1.5 Game SFX LoRA and procedural engines.
     """
+    loras = {p["id"]: p for p in local_music_provider.list_lora_profiles()}
+    has_sfx_lora = bool(loras.get("gamedev_sfx", {}).get("available"))
+    has_music_lora = bool(loras.get("gamedev_music", {}).get("available"))
+    detected = ["Qwen3-TTS 1.7B (Voice)", "ACE-Step 1.5 SFT (Music/Stems)"]
+    if has_music_lora:
+        detected.append("gamedev_music_sft LoRA (BGM/Boss/Ambience/Choral)")
+    if has_sfx_lora:
+        detected.append("gamedev_sfx_sft LoRA (Neural Game SFX/Foley)")
     return SFXCapabilityReport(
-        local_ai_sfx_model_available=False,
-        detected_models=["Qwen3-TTS 1.7B (Voice)", "ACE-Step 1.5 (Music/Stems)"],
+        local_ai_sfx_model_available=has_sfx_lora,
+        detected_models=detected,
         curated_sfx_library_available=True,
-        procedural_sfx_engines=["panelflow-foley-v2", "panelflow-ambient-v2", "panelflow-synth-v2"],
+        procedural_sfx_engines=["panelflow-foley-v3", "panelflow-ambient-v3", "panelflow-synth-v3", "sfxr"],
         available_categories=[
             "movement",
             "impact",
@@ -97,9 +113,10 @@ def get_sfx_capability_report():
             "ui",
         ],
         notes=(
-            "No dedicated local neural SFX diffusion model is installed. "
-            "PanelFlow provides physically-modeled procedural Foley (7 footstep surfaces, jump, land, slash, parry, impacts, explosions), "
-            "seamless Ambient beds (wind, cavern_water, forge_ambience, astral_wind, rain, fire), FFmpeg DSP editing, and Openverse CC0 search."
+            "ACE-Step 1.5 SFT with fine-tuned Game SFX & Foley LoRA (gamedev_sfx_sft) is active alongside "
+            "physically-modeled procedural Foley, seamless Ambient beds, SFXR, and Kenney CC0 packs with acoustic QA validation."
+            if has_sfx_lora
+            else "PanelFlow provides physically-modeled procedural Foley, seamless Ambient beds, FFmpeg DSP editing, and Openverse CC0 search."
         ),
     ).model_dump()
 
@@ -244,6 +261,8 @@ async def generate_music_for_cue(
                 trim_silence=req.trim_silence,
                 seamless_loop=req.seamless_loop,
                 loop_crossfade_sec=req.loop_crossfade_sec,
+                lora_profile=req.lora_profile,
+                lora_scale=req.lora_scale,
             ),
         )
 

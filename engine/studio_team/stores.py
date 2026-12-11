@@ -18,7 +18,7 @@ from typing import Any, Callable, List, Literal, Optional
 
 from pydantic import BaseModel, Field, ValidationError
 
-from .defaults import default_profile, ROLE_IDS
+from .defaults import ROLE_IDS, crew_role_ids, default_profile
 from .schemas import Backend, BrainProfile, BrainTarget, target_label
 from .secret_store import SecretStore
 
@@ -195,7 +195,7 @@ def is_cloud(target: BrainTarget, providers: ProviderStore) -> bool:
     Evaluated from the stored entry on every call, so a hand-edited file cannot bypass the gate. An unknown
     gateway provider counts as cloud.
     """
-    if target.backend in (Backend.SDK, Backend.AGY):
+    if target.backend in (Backend.SDK, Backend.AGY, Backend.OPENCODE):
         return True
     if target.backend == Backend.GATEWAY:
         entry = providers.get(target.provider_id) if target.provider_id else None
@@ -267,10 +267,13 @@ class ProfileStore:
             saved[profile.agent_id] = profile
             _write_json(self._path, {"profiles": {k: v.model_dump(mode="json") for k, v in saved.items()}})
 
-    def list(self) -> List[BrainProfile]:
+    def list(self, crew_id: Optional[str] = None) -> List[BrainProfile]:
         """One profile per known role (saved or default), then any saved profile of another id."""
         with _LOCK:
             saved = self._load()
+        if crew_id is not None:
+            roles = crew_role_ids(crew_id)
+            return [saved.get(role) or default_profile(role) for role in roles]
         out = [saved.get(role) or default_profile(role) for role in ROLE_IDS]
         out.extend(p for k, p in sorted(saved.items()) if k not in ROLE_IDS)
         return out
@@ -284,6 +287,13 @@ class ProfileStore:
             for agent_id, p in saved.items()
             if any(t.backend == Backend.GATEWAY and t.provider_id == provider_id for t in [*p.targets, *p.escalation])
         )
+
+
+_DEFAULT_AGY_MODEL = "gemini-4-hydrogen-high"
+_DEFAULT_OPENCODE_MODEL = "opencode-go/gemini-4-argon"
+_DEFAULT_SDK_MODEL = "gemini-2.5-pro"
+_VALID_AGY_EFFORTS = ("low", "medium", "high", "xhigh", "max")
+_VALID_BRAIN_MODES = ("lean_company", "antigravity", "opencode", "sdk", "frontier_all", "local_only")
 
 
 # -- settings -------------------------------------------------------------------------------------
@@ -316,3 +326,167 @@ class TeamSettings:
             data = self._load()
             data["agy_enabled"] = value
             _write_json(self._path, data)
+
+    @property
+    def agy_model(self) -> str:
+        with _LOCK:
+            raw = self._load().get("agy_model")
+            return str(raw).strip() if isinstance(raw, str) and raw.strip() else _DEFAULT_AGY_MODEL
+
+    def set_agy_model(self, model: str) -> None:
+        clean = (model or "").strip()
+        if not clean:
+            raise ValueError("agy_model must not be empty")
+        with _LOCK:
+            data = self._load()
+            data["agy_model"] = clean[:120]
+            _write_json(self._path, data)
+
+    @property
+    def agy_effort(self) -> Optional[str]:
+        with _LOCK:
+            raw = self._load().get("agy_effort")
+            return str(raw).strip() if isinstance(raw, str) and raw.strip() else "medium"
+
+    def set_agy_effort(self, effort: Optional[str]) -> None:
+        clean = (effort or "").strip().lower()
+        if clean and clean not in _VALID_AGY_EFFORTS:
+            raise ValueError(f"agy_effort must be one of {', '.join(_VALID_AGY_EFFORTS)}")
+        with _LOCK:
+            data = self._load()
+            data["agy_effort"] = clean or "medium"
+            _write_json(self._path, data)
+
+    @property
+    def default_brain_mode(self) -> str:
+        with _LOCK:
+            raw = self._load().get("default_brain_mode")
+            return raw if raw in _VALID_BRAIN_MODES else "lean_company"
+
+    def set_default_brain_mode(self, mode: str) -> None:
+        clean = (mode or "").strip().lower()
+        if clean not in _VALID_BRAIN_MODES:
+            raise ValueError(f"default_brain_mode must be one of {', '.join(_VALID_BRAIN_MODES)}")
+        with _LOCK:
+            data = self._load()
+            data["default_brain_mode"] = clean
+            _write_json(self._path, data)
+
+    @property
+    def opencode_enabled(self) -> bool:
+        with _LOCK:
+            val = self._load().get("opencode_enabled", False)
+            return bool(val) if isinstance(val, bool) else False
+
+    def set_opencode_enabled(self, value: bool) -> None:
+        if not isinstance(value, bool):
+            raise ValueError("opencode_enabled must be true or false")
+        with _LOCK:
+            data = self._load()
+            data["opencode_enabled"] = value
+            _write_json(self._path, data)
+
+    @property
+    def opencode_model(self) -> str:
+        with _LOCK:
+            raw = self._load().get("opencode_model")
+            return str(raw).strip() if isinstance(raw, str) and raw.strip() else _DEFAULT_OPENCODE_MODEL
+
+    def set_opencode_model(self, model: str) -> None:
+        clean = (model or "").strip()
+        if not clean:
+            raise ValueError("opencode_model must not be empty")
+        with _LOCK:
+            data = self._load()
+            data["opencode_model"] = clean[:160]
+            _write_json(self._path, data)
+
+    @property
+    def sdk_model(self) -> str:
+        with _LOCK:
+            raw = self._load().get("sdk_model")
+            return str(raw).strip() if isinstance(raw, str) and raw.strip() else _DEFAULT_SDK_MODEL
+
+    def set_sdk_model(self, model: str) -> None:
+        clean = (model or "").strip()
+        if not clean:
+            raise ValueError("sdk_model must not be empty")
+        with _LOCK:
+            data = self._load()
+            data["sdk_model"] = clean[:120]
+            _write_json(self._path, data)
+
+    @property
+    def unified_preset(self) -> str:
+        with _LOCK:
+            raw = self._load().get("unified_preset")
+            return str(raw).strip() if isinstance(raw, str) and raw.strip() else "freellmapi_local"
+
+    def set_unified_preset(self, preset: str) -> None:
+        clean = (preset or "").strip().lower() or "freellmapi_local"
+        with _LOCK:
+            data = self._load()
+            data["unified_preset"] = clean[:64]
+            _write_json(self._path, data)
+
+    @property
+    def smart_routing_enabled(self) -> bool:
+        with _LOCK:
+            val = self._load().get("smart_routing_enabled", True)
+            return bool(val) if isinstance(val, bool) else True
+
+    def set_smart_routing_enabled(self, value: bool) -> None:
+        if not isinstance(value, bool):
+            raise ValueError("smart_routing_enabled must be true or false")
+        with _LOCK:
+            data = self._load()
+            data["smart_routing_enabled"] = value
+            _write_json(self._path, data)
+
+    @property
+    def agent_routes(self) -> dict[str, dict[str, str]]:
+        with _LOCK:
+            raw = self._load().get("agent_routes")
+            if not isinstance(raw, dict):
+                return {}
+            out: dict[str, dict[str, str]] = {}
+            for role, cfg in raw.items():
+                if not isinstance(role, str) or not role.strip() or not isinstance(cfg, dict):
+                    continue
+                strategy = str(cfg.get("strategy") or "auto").strip().lower()
+                if strategy not in ("auto", "fixed"):
+                    strategy = "auto"
+                out[role.strip()] = {
+                    "strategy": strategy,
+                    "provider_id": str(cfg.get("provider_id") or "auto").strip() or "auto",
+                    "model": str(cfg.get("model") or "").strip(),
+                }
+            return out
+
+    def set_agent_routes(self, routes: dict[str, dict[str, str]]) -> None:
+        if not isinstance(routes, dict):
+            raise ValueError("agent_routes must be a mapping")
+        cleaned: dict[str, dict[str, str]] = {}
+        for role, cfg in routes.items():
+            r_id = str(role or "").strip()
+            if not r_id or not isinstance(cfg, dict):
+                continue
+            strategy = str(cfg.get("strategy") or "auto").strip().lower()
+            if strategy not in ("auto", "fixed"):
+                strategy = "auto"
+            pid = str(cfg.get("provider_id") or "auto").strip() or "auto"
+            mdl = str(cfg.get("model") or "").strip()
+            if strategy == "auto" and pid == "auto" and not mdl:
+                continue
+            cleaned[r_id[:64]] = {
+                "strategy": strategy,
+                "provider_id": pid[:80],
+                "model": mdl[:160],
+            }
+        with _LOCK:
+            data = self._load()
+            data["agent_routes"] = cleaned
+            _write_json(self._path, data)
+
+    def has_settings_file(self) -> bool:
+        return self._path.exists()

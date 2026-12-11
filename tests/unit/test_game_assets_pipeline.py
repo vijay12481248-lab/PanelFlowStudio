@@ -25,6 +25,17 @@ def test_compose_game_asset_prompt_strips_negations_and_adds_chroma():
     assert "#00FF00" in prompt
     assert chroma == "#00FF00"
 
+    sheet_prompt, sheet_chroma = pipeline.compose_game_asset_prompt(
+        "Cyber Samurai running cycle",
+        asset_type="sprite_sheet",
+        style="pixel_art",
+    )
+    assert sheet_chroma == "#00FF00"
+    assert "#00FF00" in sheet_prompt
+    assert "light gray background" not in sheet_prompt.lower()
+    assert "ornate" in prompt.lower()
+    assert "micro-textures" in prompt.lower()
+
 
 def test_prepare_sprite_for_i2v_flattens_alpha_with_safe_margins(tmp_path):
     src = tmp_path / "hero.png"
@@ -171,5 +182,13 @@ def test_ace_step_launch_disables_unused_lm_to_protect_16gb_vram(tmp_path, monke
     monkeypatch.setattr(ace_step.time, "sleep", lambda *_: None)
 
     assert prov.ensure_service_running() is True
-    assert captured_env.get("ACESTEP_INIT_LLM") == "false"
+    # ACE-Step 1.5 SFT is the default and it plans with the 5Hz LM (thinking/CoT), per AGENTS.md
+    assert captured_env.get("ACESTEP_INIT_LLM") == "true"
+    assert captured_env.get("ACESTEP_CONFIG_PATH") == "acestep-v15-sft"
+    assert captured_env.get("ACESTEP_LM_MODEL_PATH") == "acestep-5Hz-lm-1.7B"
     assert "expandable_segments:True" in captured_env.get("PYTORCH_CUDA_ALLOC_CONF", "")
+    # a turbo draft can still be launched without the LM, explicitly
+    captured_env.clear()
+    calls["n"] = 0
+    assert prov.ensure_service_running(init_llm=False) is True
+    assert captured_env.get("ACESTEP_INIT_LLM") == "false"

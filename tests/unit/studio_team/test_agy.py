@@ -102,6 +102,10 @@ def test_build_args_includes_effort_and_schema_when_set(tmp_path):
     args = backend.build_args(target, _req(), tmp_path / "schema.json")
     assert args[args.index("--effort") + 1] == "high"
     assert args[args.index("--json-schema") + 1] == str(tmp_path / "schema.json")
+    # Models ending with -low/-medium/-high/-xhigh/-max already encode effort and reject --effort
+    hydrogen = BrainTarget(backend=Backend.AGY, model="gemini-4-hydrogen-high", effort="medium")
+    h_args = backend.build_args(hydrogen, _req(), None)
+    assert "--effort" not in h_args
     plain = backend.build_args(TARGET, _req(), None)
     assert "--effort" not in plain and "--json-schema" not in plain
 

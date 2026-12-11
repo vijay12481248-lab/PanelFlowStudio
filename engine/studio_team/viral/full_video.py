@@ -420,8 +420,8 @@ def full_produce_media(ctx: StageContext) -> dict:
     if img_provider == "meta_ai":
         img_provider = "zimage_turbo"
     _WEB_IMAGE_PORTALS = {"gemini", "chatgpt", "qwen", "grok", "google_flow"}
-    want_frontier_images = (use_frontier_images and img_provider not in ("zimage_turbo", "hidream_i1_fast", "minimax_h3_image_edit", "local", "comfyui")) or (img_provider in _WEB_IMAGE_PORTALS)
-    local_img_wf = img_provider if img_provider in ("zimage_turbo", "hidream_i1_fast", "minimax_h3_image_edit") else "zimage_turbo"
+    want_frontier_images = (use_frontier_images and img_provider not in ("zimage_turbo", "minimax_h3_image_edit", "local", "comfyui")) or (img_provider in _WEB_IMAGE_PORTALS)
+    local_img_wf = img_provider if img_provider in ("zimage_turbo", "minimax_h3_image_edit") else "zimage_turbo"
     vid_provider = str(ctx.params.get("video_workflow") or "google_flow")
     bus = MessageBus()
 

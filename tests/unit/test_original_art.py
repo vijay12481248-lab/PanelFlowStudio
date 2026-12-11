@@ -322,7 +322,7 @@ def test_removed_image_engines_fail_loudly_instead_of_falling_back():
     from unittest.mock import MagicMock
 
     for engine in ("flux", "pulid", "manga"):
-        with pytest.raises(ValueError, match="hidream_i1_fast"):
+        with pytest.raises(ValueError, match="zimage_turbo"):
             art.ComfyRunner(client=MagicMock(), engine=engine)
 
 

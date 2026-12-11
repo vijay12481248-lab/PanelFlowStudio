@@ -20,8 +20,6 @@ from ..approvals import gates_ready
 LICENCES: Dict[str, dict] = {
     "zimage_turbo": {"name": "Z-Image Turbo (pictures)", "status": "unchecked", "source": "AGENTS.md",
                      "note": "licence not checked for monetised use"},
-    "hidream_i1_fast": {"name": "HiDream-I1 Fast (pictures)", "status": "unchecked", "source": "AGENTS.md",
-                        "note": "transformer is MIT, but the licences of its text encoders were not checked"},
     "minimax_h3_image_edit": {"name": "MiniMax H3-Image (pictures)", "status": "restricted", "source": "AGENTS.md",
                               "note": "licence excludes the US, EU, UK and South Korea"},
     "h3_video": {"name": "MiniMax H3 video (clips)", "status": "not_recorded", "source": "shorts-reels-production skill",
@@ -33,7 +31,7 @@ LICENCES: Dict[str, dict] = {
     "ollama_qwen": {"name": "qwen3.5:9b (script, local)", "status": "not_recorded", "source": "AGENTS.md",
                     "note": "model licence not recorded"},
 }
-IMAGE_WORKFLOWS = {"zimage_turbo", "hidream_i1_fast", "minimax_h3_image_edit"}
+IMAGE_WORKFLOWS = {"zimage_turbo", "minimax_h3_image_edit"}
 
 
 class PublishRefused(Exception):

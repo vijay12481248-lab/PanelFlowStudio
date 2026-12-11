@@ -14,7 +14,7 @@ A guide for agents plus the runnable pipeline in `tools/reels/`. The system writ
 4. **Local-first, no silent fallback.** Qwen3-TTS missing -> stop, do not switch to Kokoro. ComfyUI down -> start it or stop.
 5. **Publishing.** Upload PRIVATE first; public or scheduled needs the owner's explicit go-ahead; "made for kids" is the owner's declaration. Tick the AI/synthetic-content disclosure on YouTube and Instagram.
 6. **Downloads of models/files need the owner's approval** with exact file, size and source.
-7. **Licences are unresolved - say so.** Qwen-Image-2.1 is under the Qwen Research License (research/evaluation only; see the Qwen audit in memory). H3-Image, H3 video, ACE-Step and the voice-reference recordings were NOT checked for commercial use. Tell the owner before they monetise.
+7. **Licences are unresolved - say so.** Qwen-Image-2.1 is under the Qwen Research License (research/evaluation only; see the Qwen audit in memory). **Owner's rule (2026-12-04): do not use MiniMax-H3-Image or Qwen Image 2.1 for reel pictures at all; stills come from Z-Image Turbo (`zimage_turbo`).** H3 video, ACE-Step and the voice-reference recordings were NOT checked for commercial use. Tell the owner before they monetise.
 8. Never restart the engine or ComfyUI mid-job. Commit only your own files (`git status` shows others' work).
 
 ## The models (all local)
@@ -22,7 +22,7 @@ A guide for agents plus the runnable pipeline in `tools/reels/`. The system writ
 |---|---|---|
 | Voice | Qwen3-TTS voice clone, `D:\Tools\Qwen3-TTS` | references in `%LOCALAPPDATA%\PanelFlow Studio\voice_references` (`marcus_male`, `aria_female`); ~50 lines in ~4 min |
 | Music | ACE-Step 1.5 (`engine/audio/providers/ace_step.py`) | 32 s instrumental bed in ~6 s; daemon auto-starts on :8001 and is stopped after the stage |
-| Pictures | **MiniMax-H3-Image** = workflow `minimax_h3_image_edit` with no picture bound (text to image), 768x1344, 17-32 s each | default since 2026-11-14 at the owner's request; `REEL_IMG_WORKFLOW=qwen_image_21` gives Qwen (8-25 s). Called only through `ArtEngine.generate(workflow_id=...)`; never add a second submit/poll loop |
+| Pictures | **Z-Image Turbo** = workflow `zimage_turbo`, 768x1344, 9-14 s each (measured 2026-12-04) | **Use this for reel stills.** MiniMax-H3-Image (`minimax_h3_image_edit`) and Qwen Image 2.1 are licence-blocked by the owner (2026-12-04): do not draw stills with them. Z-Image takes no reference picture, so keep a recurring character by repeating the same character sentence in every `img`. Called only through `ArtEngine.generate(workflow_id=...)`; never add a second submit/poll loop |
 | Animation | MiniMax FastH3 image-to-video, workflow `fastvideo_h3_i2v`, 480x832, 5 s | ~86 s per clip; one action per clip, Static Shot (load `minimax-h3-video-production` for prompt rules) |
 | Assemble | ffmpeg (libx264 + libass) | 1080x1920, 30 fps, Impact captions, loudnorm to about -16 LUFS |
 

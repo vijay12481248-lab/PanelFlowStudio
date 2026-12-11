@@ -48,7 +48,7 @@ export function prevStage(stage: Stage): Stage | null {
   return STAGES[STAGES.indexOf(stage) - 1] ?? null;
 }
 
-export type CreateKind = "new" | "stories" | "anime" | "chronoflow" | "image" | "scene" | "inspector" | "script-director" | "web-bridge" | "unified-chat";
+export type CreateKind = "new" | "stories" | "anime" | "chronoflow" | "image" | "scene" | "inspector" | "script-director" | "web-bridge" | "unified-chat" | "game-studio";
 export type SettingsSection = "engine" | "models" | "providers" | "youtube" | "diagnostics";
 
 const id = encodeURIComponent;
@@ -61,12 +61,14 @@ export const paths = {
   editor: (projectId: string) => `/editor/${id(projectId)}`,
   create: (kind?: CreateKind) => (kind ? `/create/${kind}` : "/create"),
   scriptDirector: () => "/create/script-director",
+  gameStudio: () => "/create/game-studio",
   webBridge: () => "/create/web-bridge",
   unifiedChat: () => "/create/unified-chat",
   chronoflow: ({ projectId, jobId }: { projectId?: string; jobId?: string }) =>
     jobId ? `/create/chronoflow/job/${id(jobId)}` : projectId ? `/create/chronoflow/${id(projectId)}` : "/create/chronoflow",
   scene: (runId?: string) => (runId ? `/create/scene?run=${id(runId)}` : "/create/scene"),
   inspector: () => "/create/inspector",
+  aiStudio: () => "/ai-studio",
   team: () => "/team",
   jobs: () => "/jobs",
   library: (kind?: "audio" | "media" | "voices" | "images" | "motions") => (kind ? `/library/${kind}` : "/library"),

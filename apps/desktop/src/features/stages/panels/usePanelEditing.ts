@@ -51,7 +51,26 @@ export function usePanelEditing({ project, pages, onChanged }: PanelEditingOptio
 
   /** Save a panel's box. The position it had is what the screen shows if the engine refuses. */
   const saveBox = (panel: Panel, box: Box, extra?: { status: string; panelType: string }) =>
-    run(async () => { replace(extra ? await api.updatePanel(project.id, panel.id, box.x, box.y, box.w, box.h, extra.status, extra.panelType) : await api.updatePanel(project.id, panel.id, box.x, box.y, box.w, box.h)); }, "Couldn't save the new position. It was put back.", "Panel Update Failed");
+    run(async () => {
+      if (panel.polygon_json) {
+        // A polygon panel keeps its approved shape when moved; resizing it falls
+        // back to a rectangle so the mask can never point at the old pixels.
+        const moved = box.w === panel.width && box.h === panel.height;
+        const dx = box.x - panel.x;
+        const dy = box.y - panel.y;
+        const polygon = moved
+          ? JSON.stringify((JSON.parse(panel.polygon_json) as Array<[number, number]>).map(([x, y]) => [Math.round(x + dx), Math.round(y + dy)]))
+          : null;
+        replace(await api.updatePanelShape(project.id, panel.id, {
+          x: box.x, y: box.y, width: box.w, height: box.h,
+          polygon_json: polygon,
+          status: extra?.status,
+          panel_type: extra?.panelType,
+        }));
+        return;
+      }
+      replace(extra ? await api.updatePanel(project.id, panel.id, box.x, box.y, box.w, box.h, extra.status, extra.panelType) : await api.updatePanel(project.id, panel.id, box.x, box.y, box.w, box.h));
+    }, "Couldn't save the new position. It was put back.", "Panel Update Failed");
 
   return {
     busy,

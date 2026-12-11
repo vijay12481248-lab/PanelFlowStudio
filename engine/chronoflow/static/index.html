@@ -3587,7 +3587,6 @@
       <button class="nav-tab active" data-tab="director" onclick="switchResolvePage(cfPage === 'media' ? 'media' : cfPage)" title="Edit, color and deliver videos">Video Studio</button>
       <button class="nav-tab" data-tab="image-studio" onclick="switchTab('image-studio')" title="Generate and edit pictures">Image Studio</button>
       <button class="nav-tab" data-tab="audio" onclick="switchTab('audio')" title="Make and edit sounds: voice, music, effects">Audio Studio</button>
-      <button class="nav-tab" data-tab="unified-chat" onclick="switchTab('unified-chat')" title="AI Studio: Cross-Provider AI Chat with Synced Context Memory &amp; Auto-Failover">💬 AI Studio</button>
       <div class="nav-more-wrap" id="navMoreWrap">
         <button type="button" id="navMoreBtn" class="nav-tab" onclick="toggleNavMoreMenu(event)" aria-haspopup="true" aria-expanded="false" title="Gallery, Storyboard, Organizer, Web AI Bridge">
           <span id="navMoreLabel">More</span><span style="font-size:0.65rem;opacity:0.8;">▾</span>
@@ -3601,9 +3600,17 @@
       </div>
     </div>
 
+    <!-- Standalone AI Studio Profile Switcher (replaces Video/Image/Audio tabs in AI Studio mode) -->
+    <div id="ucHeaderProfiles" class="nav-tabs" style="display: none;" role="tablist" aria-label="AI Studio Profiles"></div>
+
     <!-- Right Controls: the one primary action -->
     <div class="header-status">
       <button type="button" class="cfx-primary" onclick="openNewVideoWizard()" title="Choose how to start, plan the segments, then generate them one by one">＋ New video</button>
+    </div>
+    <div id="ucHeaderActions" style="display: none; align-items: center; gap: 8px; flex-shrink: 0;">
+      <span id="ucHeaderCrewBadge" style="font-size: 0.7rem; font-weight: 600; color: #93c5fd; padding: 4px 10px; border-radius: 999px; background: rgba(59,130,246,0.12); border: 1px solid rgba(59,130,246,0.28);"></span>
+      <span id="ucHeaderActiveAgent" style="display: none; align-items: center; gap: 5px; font-size: 0.7rem; font-weight: 600; color: #a5b4fc; padding: 4px 10px; border-radius: 999px; background: rgba(99,102,241,0.14); border: 1px solid rgba(99,102,241,0.32); white-space: nowrap;"></span>
+      <button id="ucOpenExtBtn" type="button" class="cfx-primary" onclick="window.ucOpenActiveExtension()" title="Open the dedicated workspace for this profile" style="display: none;">↗ Open Workspace</button>
     </div>
   </header>
 
@@ -4881,6 +4888,13 @@
               <div style="display:flex;gap:6px;">
                 <input id="ucNewProject" type="text" value="default" placeholder="Project" class="uc-input" style="flex:1;min-width:0;" />
                 <select id="ucNewProvider" class="uc-select">
+                  <option value="auto">🧠 Smart Auto (Token Saver)</option>
+                  <option value="antigravity">✨ Antigravity (Sub · No Key)</option>
+                  <option value="opencode">⚡ OpenCode (Sub)</option>
+                  <option value="opencode_go">🚀 OpenCode Go</option>
+                  <option value="openrouter">🌐 OpenRouter</option>
+                  <option value="sdk">🧬 Antigravity (SDK / Sub)</option>
+                  <option value="freellmapi">🆓 Free LLM API</option>
                   <option value="chatgpt">ChatGPT</option>
                   <option value="claude">Claude</option>
                   <option value="gemini">Gemini</option>
@@ -4932,6 +4946,7 @@
               <button type="button" class="uc-chip-btn" onclick="window.ucDistillCapsule()" title="Compact conversation into Handoff Capsule via local Ollama">✨ Compact</button>
               <button type="button" class="uc-chip-btn" onclick="window.ucExportMarkdown()" title="Download conversation as Markdown">⬇️ MD</button>
               <button type="button" id="ucDrawerToggleBtn" class="uc-chip-btn uc-memory-btn" onclick="window.ucToggleMemoryDrawer()">🧠 Memory Capsule</button>
+              <button type="button" id="ucSettingsBtn" class="uc-chip-btn" onclick="window.ucOpenSettingsModal()" title="Antigravity Subscription, Brain Routing &amp; MCP Settings">⚙️ Settings</button>
             </div>
           </header>
 
@@ -4957,11 +4972,13 @@
               <label><input type="checkbox" class="uc-bc-cb" value="grok" /> Grok</label>
               <label><input type="checkbox" class="uc-bc-cb" value="qwen" /> Qwen</label>
               <label><input type="checkbox" class="uc-bc-cb" value="meta_ai" /> Meta AI</label>
+              <label><input type="checkbox" class="uc-bc-cb" value="antigravity" /> Antigravity</label>
               <label><input type="checkbox" class="uc-bc-cb" value="ollama" /> Ollama</label>
               <button type="button" class="uc-primary-sm" style="margin-left:auto;" onclick="window.ucSendBroadcast()">Run Compare</button>
             </div>
 
-            <div class="uc-composer-box" id="ucComposerDrop">
+            <div class="uc-composer-box" id="ucComposerDrop" style="position:relative;">
+              <div id="ucContextChips" class="uc-ctx-chips" style="display:none;"></div>
               <div id="ucAttachmentPreview" class="uc-attach-preview" style="display:none;"></div>
 
               <div id="ucFlowOptionsBar" class="uc-flow-bar" style="display:none;">
@@ -5009,9 +5026,30 @@
                 oninput="window.ucAutoResize(this)"
                 onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault();window.ucSendStream();}"></textarea>
 
+              <div id="ucAddContextMenu" class="uc-plus-menu" style="display:none;">
+                <div class="uc-plus-head">Add Context</div>
+                <button type="button" class="uc-plus-item" onclick="window.ucPickLocalFiles('all')"><span>📎</span><span>Files (Images, Code, Docs…)</span></button>
+                <button type="button" class="uc-plus-item" onclick="window.ucPickLocalFiles('audio')"><span>🔊</span><span>Audio Files (.ogg / .wav / .mp3)</span></button>
+                <button type="button" class="uc-plus-item" onclick="window.ucPickWorkspaceDir()"><span>📁</span><span>Folder (Native OS Explorer)</span></button>
+                <button type="button" class="uc-plus-item" onclick="window.ucOpenFsModal()"><span>🗂️</span><span>Browse Drives / Existing Projects</span></button>
+                <div class="uc-plus-sep"></div>
+                <button type="button" class="uc-plus-item" onclick="window.ucTogglePlusSub('mentions')"><span>@</span><span>Mentions (Employees)</span><span class="uc-plus-arrow">›</span></button>
+                <button type="button" class="uc-plus-item" onclick="window.ucTogglePlusSub('actions')"><span>⚡</span><span>Actions (Crew / Audit / Screen)</span><span class="uc-plus-arrow">›</span></button>
+                <button type="button" class="uc-plus-item" onclick="window.ucTogglePlusSub('browser')"><span>🌐</span><span>Browser (Connected Tabs)</span><span class="uc-plus-arrow">›</span></button>
+                <div id="ucPlusSubPane" class="uc-plus-sub" style="display:none;"></div>
+              </div>
+
               <div class="uc-composer-bar">
                 <div class="uc-composer-left">
+                  <button type="button" id="ucPlusBtn" class="uc-plus-btn" onclick="window.ucToggleAddContextMenu()" title="Add Files, Audio, Project Folder, Mentions, or Actions"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 2.5v9M2.5 7h9"/></svg></button>
                   <select id="ucTargetProvider" class="uc-model-pill" title="Target AI provider">
+                    <option value="auto">🧠 Smart Auto (Token Saver)</option>
+                    <option value="antigravity">✨ Antigravity (Sub · No Key)</option>
+                    <option value="opencode">⚡ OpenCode (Sub / Zen)</option>
+                    <option value="opencode_go">🚀 OpenCode Go</option>
+                    <option value="openrouter">🌐 OpenRouter</option>
+                    <option value="sdk">🧬 Antigravity (SDK / Sub)</option>
+                    <option value="freellmapi">🆓 Free LLM API</option>
                     <option value="zimage_turbo">Z-Image Turbo (Local)</option>
                     <option value="chatgpt">ChatGPT</option>
                     <option value="claude">Claude</option>
@@ -5024,12 +5062,19 @@
                     <option value="google_flow">Google Flow</option>
                     <option value="ollama">Ollama Local</option>
                   </select>
+                  <select id="ucTargetModel" class="uc-model-pill" style="max-width:210px;display:none;" title="Select active model for this provider"></select>
+                  <button type="button" id="ucRefreshModelsBtn" class="uc-chip-btn" style="display:none;padding:3px 7px;" onclick="window.ucRefreshActiveModels()" title="Fetch live models from OpenRouter / Gateway">🔄</button>
 
                   <div class="uc-mode-pills" id="ucModePills">
                     <button type="button" class="uc-mode-pill active" data-mode="text" onclick="window.ucSetMode('text')">💬 Chat</button>
+                    <button type="button" class="uc-mode-pill" data-mode="agent" onclick="window.ucSetMode('agent')" title="Single-Agent Mode: create folders/files, patch code, search, run commands &amp; MCP tools">🤖 Agent</button>
+                    <button type="button" class="uc-mode-pill" data-mode="crew" onclick="window.ucSetMode('crew')" title="CrewAI Multi-Agent Mode: Director, Architect, Devs &amp; QA collaborate, share knowledge, and build files continuously">👥 Crew</button>
                     <button type="button" class="uc-mode-pill" data-mode="image" onclick="window.ucSetMode('image')">🖼️ Image</button>
                     <button type="button" class="uc-mode-pill" data-mode="video" onclick="window.ucSetMode('video')">🎬 Video</button>
                   </div>
+
+                  <button type="button" id="ucWorkspaceBtn" class="uc-bar-btn" onclick="window.ucPickWorkspaceDir()" title="Click to browse local filesystem and choose an existing or new project folder" style="display:none;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📁 Auto Sandbox</button>
+                  <button type="button" id="ucOvernightBtn" class="uc-bar-btn" onclick="window.ucLaunchAutonomousCrew()" title="Launch autonomous 12-employee 2D Game Studio (Ori/Hollow Knight craft bar, Lean Token Mode, dependency-only comms)" style="display:none;border-color:rgba(139,92,246,0.45);color:#ddd6fe;">🚀 Studio Crew (Lean)</button>
 
                   <input id="ucFileInput" type="file" accept="image/*,video/*" style="display:none;" onchange="window.ucHandleFileSelect(this)" />
                   <button type="button" class="uc-bar-btn" onclick="document.getElementById('ucFileInput').click()" title="Attach image or video for AI analysis">📎 Analyze Media</button>
@@ -5043,6 +5088,7 @@
                       <option value="grok">Grok</option>
                       <option value="qwen">Qwen Chat</option>
                       <option value="chatgpt">ChatGPT</option>
+                      <option value="antigravity">✨ Antigravity</option>
                       <option value="ollama">Ollama</option>
                     </select>
                     <button type="button" class="uc-bar-btn" onclick="window.ucAskSecondOpinion()">⚖️ 2nd Opinion</button>
@@ -5159,6 +5205,226 @@
               <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
                 <button type="button" class="uc-chip-btn" onclick="window.ucCloseThumbnailForm()">Cancel</button>
                 <button type="button" id="ucThumbSubmitBtn" class="uc-primary-sm" onclick="window.ucSubmitThumbnailForm()">✨ Analyze &amp; Generate</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Local Filesystem & Existing Projects Browser Modal -->
+        <div id="ucFsModal" class="uc-modal-backdrop" style="display:none;" onclick="if(event.target===this) window.ucCloseFsModal()">
+          <div class="uc-thumb-modal" style="width:min(620px,96vw);">
+            <div class="uc-drawer-head">
+              <div>
+                <div style="font-size:0.9rem;font-weight:700;color:#f1f5f9;">🗂️ Select Local Folder, Files, or Existing Project</div>
+                <div id="ucFsCurPath" style="font-size:0.7rem;color:#93c5fd;margin-top:2px;word-break:break-all;">Drives</div>
+              </div>
+              <button type="button" class="uc-chip-btn" onclick="window.ucCloseFsModal()">✕</button>
+            </div>
+            <div class="uc-drawer-body" style="gap:10px;">
+              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                <button type="button" class="uc-chip-btn" onclick="window.ucFsBrowse('')">💻 Drives</button>
+                <button type="button" class="uc-chip-btn" id="ucFsUpBtn" onclick="window.ucFsGoUp()">⬆ Up</button>
+                <button type="button" class="uc-chip-btn" onclick="window.ucFsNewFolder()">➕ New Folder</button>
+                <button type="button" class="uc-chip-btn" onclick="window.ucPickLocalFiles('all')">📎 Native File Picker…</button>
+                <button type="button" class="uc-primary-sm" style="margin-left:auto;" onclick="window.ucFsSelectCurrentDir()">✓ Use This Folder</button>
+              </div>
+              <div id="ucFsProjectsRow" style="display:none;flex-direction:column;gap:4px;">
+                <div style="font-size:0.7rem;font-weight:700;color:#a5b4fc;">Existing 2D Game Studio Projects</div>
+                <div id="ucFsProjectsList" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
+              </div>
+              <div id="ucFsEntries" class="uc-fs-list"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- AI Studio Settings Modal (Antigravity, OpenCode, SDK, Unified Key, Custom Providers, Crew Mode, MCP) -->
+        <div id="ucSettingsModal" class="uc-modal-backdrop" style="display:none;" onclick="if(event.target===this) window.ucCloseSettingsModal()">
+          <div class="uc-thumb-modal" style="width:min(680px,96vw);max-height:90vh;display:flex;flex-direction:column;">
+            <div class="uc-drawer-head">
+              <div>
+                <div style="font-size:0.94rem;font-weight:700;color:#f1f5f9;">⚙️ AI Studio Settings · Subscriptions, SDK, Free LLM &amp; Custom Keys</div>
+                <div id="ucSetCliBadge" style="font-size:0.7rem;color:#93c5fd;margin-top:2px;">Checking local CLIs &amp; providers…</div>
+              </div>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <button type="button" class="uc-chip-btn" style="border-color:rgba(34,197,94,0.45);color:#86efac;" onclick="window.ucAutoConfigure()" title="Auto-detect Antigravity, OpenCode &amp; Free LLM API on this PC">⚡ Auto-Detect</button>
+                <button type="button" class="uc-chip-btn" onclick="window.ucCloseSettingsModal()">✕</button>
+              </div>
+            </div>
+            <div class="uc-drawer-body" style="gap:12px;overflow-y:auto;">
+              <!-- 1. Antigravity Subscription -->
+              <div style="padding:10px 12px;border-radius:10px;background:rgba(99,102,241,0.1);border:1px solid rgba(129,140,248,0.28);display:flex;flex-direction:column;gap:8px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                  <span style="font-size:0.8rem;font-weight:700;color:#e0e7ff;">✨ Antigravity Subscription (<code>agy</code> CLI)</span>
+                  <button type="button" class="uc-chip-btn" onclick="window.ucCheckAntigravityUsage()">🔍 Refresh Status &amp; Quota</button>
+                </div>
+                <label style="display:flex;align-items:center;gap:8px;font-size:0.76rem;color:#e2e8f0;cursor:pointer;">
+                  <input type="checkbox" id="ucSetAgyEnabled" style="width:auto;cursor:pointer;" />
+                  <span>Enable signed-in Antigravity subscription in AI Studio &amp; Crew</span>
+                </label>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                  <label class="uc-field-lbl">Antigravity Model
+                    <select id="ucSetAgyModel" class="uc-input">
+                      <option value="gemini-4-hydrogen-high">Gemini 4 Hydrogen (High)</option>
+                      <option value="gemini-4-hydrogen-xhigh">Gemini 4 Hydrogen (XHigh)</option>
+                      <option value="gemini-4-hydrogen-medium">Gemini 4 Hydrogen (Medium)</option>
+                      <option value="gemini-4-hydrogen-low">Gemini 4 Hydrogen (Low)</option>
+                    </select>
+                  </label>
+                  <label class="uc-field-lbl">Reasoning Effort
+                    <select id="ucSetAgyEffort" class="uc-input">
+                      <option value="low">Low (Fastest / Least Quota)</option>
+                      <option value="medium" selected>Medium (Balanced)</option>
+                      <option value="high">High</option>
+                      <option value="xhigh">XHigh</option>
+                    </select>
+                  </label>
+                </div>
+                <pre id="ucSetUsageOut" style="display:none;margin:0;padding:8px;border-radius:7px;background:#090e1c;border:1px solid rgba(148,163,184,0.18);font-size:0.69rem;color:#cbd5e1;white-space:pre-wrap;max-height:110px;overflow-y:auto;"></pre>
+              </div>
+
+              <!-- 2. OpenCode Go / Zen Subscription & API Key -->
+              <div style="padding:10px 12px;border-radius:10px;background:rgba(14,165,233,0.08);border:1px solid rgba(56,189,248,0.28);display:flex;flex-direction:column;gap:8px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                  <span style="font-size:0.8rem;font-weight:700;color:#bae6fd;">⚡ OpenCode Go / Zen Subscription (<code>opencode</code> CLI)</span>
+                  <div style="display:flex;gap:6px;align-items:center;">
+                    <span id="ucSetOcBadge" style="font-size:0.69rem;color:#7dd3fc;">Checking opencode…</span>
+                    <button type="button" class="uc-chip-btn" onclick="window.ucRefreshOpenCodeCliModels()" title="Reload live opencode-go &amp; opencode models from CLI">🔄 Refresh</button>
+                  </div>
+                </div>
+                <label style="display:flex;align-items:center;gap:8px;font-size:0.76rem;color:#e2e8f0;cursor:pointer;">
+                  <input type="checkbox" id="ucSetOcEnabled" style="width:auto;cursor:pointer;" />
+                  <span>Enable OpenCode Go &amp; OpenCode Zen models in AI Studio &amp; Crew</span>
+                </label>
+                <label class="uc-field-lbl">Default OpenCode Model (<code>opencode-go/*</code> · <code>opencode/*</code>)
+                  <select id="ucSetOcModel" class="uc-input">
+                    <option value="opencode-go/gemini-4-argon">opencode-go/gemini-4-argon</option>
+                    <option value="opencode-go/deepseek-v4-pro">opencode-go/deepseek-v4-pro</option>
+                    <option value="opencode-go/deepseek-v4.1-flash">opencode-go/deepseek-v4.1-flash</option>
+                    <option value="opencode-go/qwen4-max">opencode-go/qwen4-max</option>
+                    <option value="opencode-go/glm-5.4">opencode-go/glm-5.4</option>
+                    <option value="opencode-go/kimi-k3.1-pro">opencode-go/kimi-k3.1-pro</option>
+                    <option value="opencode-go/grok-4.7">opencode-go/grok-4.7</option>
+                    <option value="opencode-go/claude-haiku-5-5">opencode-go/claude-haiku-5-5</option>
+                    <option value="opencode/big-pickle">opencode/big-pickle</option>
+                    <option value="opencode/deepseek-v4.1-flash-free">opencode/deepseek-v4.1-flash-free</option>
+                    <option value="claude-agent/sonnet">claude-agent/sonnet</option>
+                    <option value="claude-agent/opus">claude-agent/opus</option>
+                  </select>
+                </label>
+                <div style="display:flex;flex-direction:column;gap:5px;">
+                  <div style="display:flex;align-items:center;justify-content:space-between;">
+                    <span style="font-size:0.73rem;font-weight:700;color:#bae6fd;">OpenCode Go / Zen API Key (<code>OPENCODE_API_KEY</code>)</span>
+                    <span id="ucSetOcStatus" style="font-size:0.68rem;color:#94a3b8;">Optional if CLI signed in</span>
+                  </div>
+                  <div style="display:flex;gap:6px;align-items:center;">
+                    <input id="ucSetOcKey" type="password" autocomplete="off" class="uc-input" placeholder="OpenCode Go / Zen API key (write-only DPAPI encrypted)" />
+                    <button type="button" id="ucSetClearOcBtn" class="uc-chip-btn" onclick="window.ucClearOpenCodeKey()" style="display:none;">Clear</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 3. Unified Key + Free LLM API + Antigravity SDK -->
+              <div style="padding:10px 12px;border-radius:10px;background:rgba(16,185,129,0.08);border:1px solid rgba(52,211,153,0.28);display:flex;flex-direction:column;gap:8px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                  <span style="font-size:0.8rem;font-weight:700;color:#a7f3d0;">🔑 Unified Key &amp; Free LLM API Gateway</span>
+                  <span id="ucSetUnifiedStatus" style="font-size:0.68rem;color:#94a3b8;">Not stored</span>
+                </div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                  <label class="uc-field-lbl">Gateway Preset
+                    <select id="ucSetUnifiedPreset" class="uc-input" onchange="window.ucOnUnifiedPresetChange(this.value)">
+                      <option value="freellmapi_local">Free LLM API (Local :3001)</option>
+                      <option value="openrouter_free">OpenRouter (475+ Models)</option>
+                      <option value="opencode_go">OpenCode Go (opencode.ai/zen/go/v1)</option>
+                      <option value="groq_free">Groq (Fast Free Tier)</option>
+                      <option value="opencode_zen">OpenCode Zen Gateway</option>
+                      <option value="custom_openai">Custom OpenAI-Compatible</option>
+                    </select>
+                  </label>
+                  <label class="uc-field-lbl">Default Model
+                    <input id="ucSetUnifiedModel" type="text" class="uc-input" placeholder="openrouter/auto or gemini-4-argon" />
+                  </label>
+                </div>
+                <label class="uc-field-lbl">Endpoint URL
+                  <input id="ucSetUnifiedEndpoint" type="text" class="uc-input" placeholder="http://localhost:3001/v1" />
+                </label>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <input id="ucSetUnifiedKey" type="password" autocomplete="off" class="uc-input" placeholder="Unified / OpenRouter / OpenCode Go API key (DPAPI encrypted)" />
+                  <button type="button" class="uc-chip-btn" onclick="window.ucFetchPresetModels()" title="Fetch live model catalog from endpoint">🔄 Fetch Models</button>
+                  <button type="button" id="ucSetClearUnifiedBtn" class="uc-chip-btn" onclick="window.ucClearUnifiedKey()" style="display:none;">Clear</button>
+                </div>
+                <div id="ucSetFetchedModelsOut" style="display:none;font-size:0.69rem;color:#86efac;"></div>
+
+                <div style="border-top:1px solid rgba(148,163,184,0.16);padding-top:8px;display:flex;flex-direction:column;gap:6px;">
+                  <div style="display:flex;align-items:center;justify-content:space-between;">
+                    <span style="font-size:0.75rem;font-weight:700;color:#cbd5e1;">🧬 Antigravity / Gemini API SDK Key (<code>sdk:gemini</code> · optional if <code>agy</code> Sub ON)</span>
+                    <span id="ucSetSdkStatus" style="font-size:0.68rem;color:#94a3b8;">Not stored</span>
+                  </div>
+                  <div style="display:grid;grid-template-columns:1fr 140px auto;gap:6px;align-items:center;">
+                    <input id="ucSetSdkKey" type="password" autocomplete="off" class="uc-input" placeholder="AIza... (write-only DPAPI encrypted)" />
+                    <select id="ucSetSdkModel" class="uc-input">
+                      <option value="gemini-2.5-pro">gemini-2.5-pro</option>
+                      <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+                      <option value="gemini-3-pro-preview">gemini-3-pro-preview</option>
+                    </select>
+                    <button type="button" id="ucSetClearSdkBtn" class="uc-chip-btn" onclick="window.ucClearSdkKey()" style="display:none;">Clear</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 4. Custom & Free LLM Providers Manager -->
+              <div style="padding:10px 12px;border-radius:10px;background:rgba(15,23,42,0.75);border:1px solid rgba(148,163,184,0.2);display:flex;flex-direction:column;gap:8px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;">
+                  <span style="font-size:0.78rem;font-weight:700;color:#f1f5f9;">🌐 Configured Custom &amp; Free LLM Providers</span>
+                </div>
+                <div id="ucSetProvidersList" style="display:flex;flex-direction:column;gap:5px;"></div>
+                <div style="border-top:1px solid rgba(148,163,184,0.14);padding-top:8px;display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+                  <input id="ucSetCustId" type="text" class="uc-input" placeholder="Provider ID (e.g. my_free_api)" />
+                  <select id="ucSetCustKind" class="uc-input">
+                    <option value="openai_compatible">openai_compatible</option>
+                    <option value="openrouter">openrouter</option>
+                    <option value="gemini">gemini</option>
+                    <option value="anthropic">anthropic</option>
+                  </select>
+                  <input id="ucSetCustEndpoint" type="text" class="uc-input" placeholder="https://.../v1 or http://localhost:3001/v1" />
+                  <input id="ucSetCustModels" type="text" class="uc-input" placeholder="Models (comma-separated, e.g. auto,fusion)" />
+                  <input id="ucSetCustKey" type="password" autocomplete="off" class="uc-input" placeholder="Provider API Key (write-only)" />
+                  <button type="button" class="uc-chip-btn" style="justify-self:start;" onclick="window.ucAddCustomProvider()">➕ Add / Update Provider</button>
+                </div>
+              </div>
+
+              <!-- 5. Crew Brain Routing & Per-Agent Model Configuration -->
+              <div style="padding:10px 12px;border-radius:10px;background:rgba(168,85,247,0.08);border:1px solid rgba(192,132,252,0.28);display:flex;flex-direction:column;gap:8px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                  <span style="font-size:0.8rem;font-weight:700;color:#e9d5ff;">🧠 Crew Agent Models &amp; Smart Task Auto-Router</span>
+                  <button type="button" class="uc-chip-btn" onclick="window.ucResetAgentRoutesAuto()" title="Set all crew roles back to Smart Auto token saving">Reset All to Smart Auto</button>
+                </div>
+                <label style="display:flex;align-items:center;gap:8px;font-size:0.76rem;color:#e2e8f0;cursor:pointer;">
+                  <input type="checkbox" id="ucSetSmartRouting" style="width:auto;cursor:pointer;" checked />
+                  <span>Auto-switch models per task difficulty to save tokens (Q&amp;A / QA checks → Free/Flash · Architecture &amp; Coding → Frontier)</span>
+                </label>
+                <label class="uc-field-lbl">Default Crew Brain Mode
+                  <select id="ucSetBrainMode" class="uc-input">
+                    <option value="lean_company">Lean Company (Lowest Tokens — Local/Free T1 + Frontier/Agy T3)</option>
+                    <option value="antigravity">Antigravity Subscription Primary (agy CLI across crew)</option>
+                    <option value="opencode">OpenCode Subscription Primary (opencode CLI across crew)</option>
+                    <option value="sdk">Antigravity SDK Primary (Gemini API Key)</option>
+                    <option value="frontier_all">Web Bridge &amp; Gateways Frontier All</option>
+                    <option value="local_only">Local Ollama Only ($0 Offline)</option>
+                  </select>
+                </label>
+                <div style="font-size:0.71rem;color:#cbd5e1;margin-top:2px;">Per-Agent Crew Routing (pick a specific Provider + Model, or leave on <b>🧠 Smart Auto</b>):</div>
+                <div id="ucSetCrewAgentsList" style="display:flex;flex-direction:column;gap:6px;max-height:220px;overflow-y:auto;padding-right:2px;"></div>
+              </div>
+
+              <!-- 6. MCP Servers -->
+              <div style="display:flex;flex-direction:column;gap:6px;">
+                <div style="font-size:0.75rem;font-weight:700;color:#cbd5e1;">Desktop &amp; Computer-Use MCP Servers</div>
+                <div id="ucSetMcpList" style="display:flex;flex-direction:column;gap:5px;"></div>
+              </div>
+
+              <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;position:sticky;bottom:0;background:rgba(15,23,42,0.95);padding-top:6px;">
+                <button type="button" class="uc-chip-btn" onclick="window.ucCloseSettingsModal()">Close</button>
+                <button type="button" class="uc-primary-sm" onclick="window.ucSaveSettings()">Save All Settings</button>
               </div>
             </div>
           </div>
@@ -6243,6 +6509,18 @@
 
     // Apply header elements for single unified bar
     function _initUnifiedHeader() {
+      const _isStandaloneAiStudio = _urlParams.get('standalone') === '1';
+      if (_isStandaloneAiStudio) {
+        document.body.dataset.standalone = '1';
+        const navTabs = document.querySelector('header .nav-tabs:not(#ucHeaderProfiles)');
+        const headerStatus = document.querySelector('header .header-status');
+        const profBar = document.getElementById('ucHeaderProfiles');
+        const profActs = document.getElementById('ucHeaderActions');
+        if (navTabs) navTabs.style.display = 'none';
+        if (headerStatus) headerStatus.style.display = 'none';
+        if (profBar) profBar.style.display = 'flex';
+        if (profActs) profActs.style.display = 'flex';
+      }
       if (_isEmbedded) {
         const backBtn = document.getElementById('btnBackToDashboard');
         if (backBtn) backBtn.style.display = 'inline-flex';

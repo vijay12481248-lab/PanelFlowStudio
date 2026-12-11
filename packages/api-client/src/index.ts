@@ -1134,13 +1134,97 @@ export class PanelFlowApiClient {
 
   async detectPanels(
     projectId: string,
-    readingDirection: "ltr" | "rtl" = "ltr",
-    minAreaRatio: number = 0.02
+    readingDirection: "ltr" | "rtl" | "vertical" = "ltr",
+    minAreaRatio: number = 0.02,
+    options?: { engine?: "legacy" | "cie"; detector?: "auto" | "classical" | "rtdetr"; replace?: boolean }
   ): Promise<{ job_id: string; message: string }> {
     return this.request<{ job_id: string; message: string }>(`/api/projects/${projectId}/detect-panels`, {
       method: "POST",
-      body: JSON.stringify({ reading_direction: readingDirection, min_area_ratio: minAreaRatio }),
+      body: JSON.stringify({ reading_direction: readingDirection, min_area_ratio: minAreaRatio, ...options }),
     });
+  }
+
+  // --- Comic Intelligence Engine -------------------------------------------------
+  async detectCiePage(
+    projectId: string,
+    pageId: string,
+    options?: { detector?: "auto" | "classical" | "rtdetr"; reading_mode?: "vertical" | "ltr" | "rtl"; replace?: boolean }
+  ): Promise<{ job_id: string; page_id: string }> {
+    return this.request(`/api/comic-intelligence/${projectId}/pages/${pageId}/detect`, {
+      method: "POST", body: JSON.stringify(options ?? {}),
+    });
+  }
+
+  async getCiePage(projectId: string, pageId: string): Promise<import("@panelflow/shared-types").CiePageAnalysis> {
+    return this.request(`/api/comic-intelligence/${projectId}/pages/${pageId}`);
+  }
+
+  async getCieQa(projectId: string, pageId: string): Promise<NonNullable<import("@panelflow/shared-types").CiePageAnalysis["qa"]>> {
+    return this.request(`/api/comic-intelligence/${projectId}/pages/${pageId}/qa`);
+  }
+
+  async validateCiePage(projectId: string, pageId: string, detector: "auto" | "classical" | "rtdetr" = "classical") {
+    return this.request(`/api/comic-intelligence/${projectId}/pages/${pageId}/validate?detector=${detector}`, { method: "POST" });
+  }
+
+  async extractCiePanels(
+    projectId: string,
+    pageId: string,
+    options?: { panel_ids?: string[]; padding?: number; include_canvas?: boolean; canvas_width?: number; canvas_height?: number }
+  ): Promise<{ page_id: string; panels: Array<{ panel_id: string; extracts: Record<string, any> }> }> {
+    return this.request(`/api/comic-intelligence/${projectId}/pages/${pageId}/extract`, {
+      method: "POST", body: JSON.stringify(options ?? {}),
+    });
+  }
+
+  getCieExtractUrl(projectId: string, pageId: string, panelId: string, mode: "rect" | "polygon" | "canvas"): string {
+    return this.resourceUrl(`/api/comic-intelligence/${encodeURIComponent(projectId)}/pages/${encodeURIComponent(pageId)}/extracts/${encodeURIComponent(panelId)}/${mode}`);
+  }
+
+  async approveCiePanel(projectId: string, panelId: string, state: "APPROVED" | "REJECTED" | "NEEDS_REVIEW" | "DETECTED" = "APPROVED") {
+    return this.request(`/api/comic-intelligence/${projectId}/panels/${panelId}/approval`, {
+      method: "POST", body: JSON.stringify({ state }),
+    });
+  }
+
+  async getCieAnnotations(projectId: string, pageId: string): Promise<{ page_id: string; events: any[] }> {
+    return this.request(`/api/comic-intelligence/${projectId}/pages/${pageId}/annotations`);
+  }
+
+  async exportCieAnnotations(projectId: string): Promise<{ project_id: string; records: any[]; count: number }> {
+    return this.request(`/api/comic-intelligence/${projectId}/annotations/export`, { method: "POST" });
+  }
+
+  async detectCieRegion(
+    projectId: string, pageId: string,
+    region: { x: number; y: number; width: number; height: number; detector?: "auto" | "classical" | "rtdetr"; create?: boolean }
+  ): Promise<{ page_id: string; candidates: any[]; created?: string[] }> {
+    return this.request(`/api/comic-intelligence/${projectId}/pages/${pageId}/detect-region`, {
+      method: "POST", body: JSON.stringify(region),
+    });
+  }
+
+  async listCieAssets(projectId: string, approvedOnly = true): Promise<{ assets: import("@panelflow/shared-types").CieAsset[]; count: number }> {
+    return this.request(`/api/comic-intelligence/${projectId}/assets?approved_only=${approvedOnly}`);
+  }
+
+  getCieAssetUrl(projectId: string, panelId: string): string {
+    return this.resourceUrl(`/api/comic-intelligence/${encodeURIComponent(projectId)}/panels/${encodeURIComponent(panelId)}/asset`);
+  }
+
+  /** Boundary + polygon edit, journaled by the engine's history (undo/redo safe). */
+  async updatePanelShape(
+    projectId: string,
+    panelId: string,
+    shape: { x: number; y: number; width: number; height: number; polygon_json?: string | null; status?: string; panel_type?: string }
+  ): Promise<Panel> {
+    await this.executeProjectHistoryCommand(projectId, {
+      type: "panel.shape", version: 1, label: "Edit panel boundary",
+      input: { panel_id: panelId, ...shape },
+    });
+    const panel = (await this.listPanels(projectId)).find((candidate) => candidate.id === panelId);
+    if (!panel) throw new Error("Panel was not returned after its boundary was updated");
+    return panel;
   }
 
   async listPanels(projectId: string, pageId?: string): Promise<Panel[]> {
@@ -3748,7 +3832,22 @@ export class PanelFlowApiClient {
   teamTestProvider(id: string): Promise<{ ok: boolean; latency_ms: number; error: string | null }> {
     return this.request(`/api/team/providers/${encodeURIComponent(id)}/test`, { method: "POST", body: "{}" });
   }
-  teamProfiles(): Promise<TeamProfile[]> { return this.request<TeamProfile[]>("/api/team/profiles"); }
+  teamSdkKeyStatus(): Promise<{ has_key: boolean }> { return this.request<{ has_key: boolean }>("/api/team/sdk-key"); }
+  teamPutSdkKey(apiKey: string): Promise<{ has_key: boolean }> {
+    return this.request<{ has_key: boolean }>("/api/team/sdk-key", { method: "PUT", body: JSON.stringify({ api_key: apiKey }) });
+  }
+  teamDeleteSdkKey(): Promise<{ has_key: boolean }> { return this.request<{ has_key: boolean }>("/api/team/sdk-key", { method: "DELETE" }); }
+  teamSettings(): Promise<{ agy_enabled: boolean }> { return this.request<{ agy_enabled: boolean }>("/api/team/settings"); }
+  teamPutSettings(agyEnabled: boolean): Promise<{ agy_enabled: boolean }> {
+    return this.request<{ agy_enabled: boolean }>("/api/team/settings", { method: "PUT", body: JSON.stringify({ agy_enabled: agyEnabled }) });
+  }
+  teamCrews(): Promise<Array<{ crew_id: string; roles: string[] }>> {
+    return this.request<Array<{ crew_id: string; roles: string[] }>>("/api/team/crews");
+  }
+  teamProfiles(crew?: string): Promise<TeamProfile[]> {
+    const q = crew ? `?crew=${encodeURIComponent(crew)}` : "";
+    return this.request<TeamProfile[]>(`/api/team/profiles${q}`);
+  }
   teamPutProfile(profile: TeamProfile): Promise<TeamProfile> {
     return this.request<TeamProfile>(`/api/team/profiles/${encodeURIComponent(profile.agent_id)}`, { method: "PUT", body: JSON.stringify(profile) });
   }
@@ -3760,6 +3859,131 @@ export class PanelFlowApiClient {
   }
   teamFrontierStatus(): Promise<FrontierStatusResponse> {
     return this.request<FrontierStatusResponse>("/api/team/autonomous/frontier-status");
+  }
+
+  // --- 2D Game Studio ---
+
+  gameStudioCrew(): Promise<GameStudioCrewResponse> {
+    return this.request<GameStudioCrewResponse>("/api/game-studio/crew");
+  }
+  gameStudioProjects(): Promise<GameStudioProject[]> {
+    return this.request<GameStudioProject[]>("/api/game-studio/projects");
+  }
+  gameStudioCreateProject(body: {
+    title: string; target_dir?: string; genre?: string; theme?: string;
+    style_preset?: string; platforms?: string[]; monetization?: string; seed_brief?: string;
+  }): Promise<GameStudioProject> {
+    return this.request<GameStudioProject>("/api/game-studio/projects", { method: "POST", body: JSON.stringify(body) });
+  }
+  gameStudioProject(projectId: string): Promise<GameStudioProjectDetail> {
+    return this.request<GameStudioProjectDetail>(`/api/game-studio/projects/${encodeURIComponent(projectId)}`);
+  }
+  gameStudioLaunch(projectId: string, body: { prefer_frontier?: boolean; budget_usd?: number } = {}): Promise<{ work_order_id: string; job_id: string | null; project_id: string; template: string }> {
+    return this.request(`/api/game-studio/projects/${encodeURIComponent(projectId)}/launch`, { method: "POST", body: JSON.stringify(body) });
+  }
+  gameStudioOpenEditor(projectId: string): Promise<{ launched: boolean; pid: number; project_dir: string }> {
+    return this.request(`/api/game-studio/projects/${encodeURIComponent(projectId)}/open-editor`, { method: "POST", body: "{}" });
+  }
+  gameStudioVerify(projectId: string): Promise<{ ok: boolean; parse: GameCheckResult; gut: GameCheckResult; toolkit: GameCheckResult }> {
+    return this.request(`/api/game-studio/projects/${encodeURIComponent(projectId)}/verify`, { method: "POST", body: "{}" });
+  }
+  gameStudioPrompts(params: { q?: string; category?: string; genre?: string } = {}): Promise<{ categories: string[]; templates: GamePromptTemplate[] }> {
+    const qs = new URLSearchParams();
+    if (params.q) qs.set("q", params.q);
+    if (params.category) qs.set("category", params.category);
+    if (params.genre) qs.set("genre", params.genre);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.request(`/api/game-studio/prompts${suffix}`);
+  }
+  gameStudioPromptDetail(slugOrId: string): Promise<GamePromptTemplate> {
+    return this.request<GamePromptTemplate>(`/api/game-studio/prompts/${encodeURIComponent(slugOrId)}`);
+  }
+  gameStudioSavePrompt(body: {
+    slug: string; title: string; category: string; prompt_text: string;
+    genre?: string; style_preset?: string; negative_prompt?: string; notes?: string;
+    approved?: boolean; activate?: boolean;
+  }): Promise<GamePromptTemplate> {
+    return this.request<GamePromptTemplate>("/api/game-studio/prompts", { method: "POST", body: JSON.stringify(body) });
+  }
+  gameStudioApprovePrompt(slugOrId: string, version: number, activate: boolean = true): Promise<GamePromptTemplate> {
+    return this.request<GamePromptTemplate>(`/api/game-studio/prompts/${encodeURIComponent(slugOrId)}/approve`, {
+      method: "POST",
+      body: JSON.stringify({ version, activate }),
+    });
+  }
+  gameStudioLineage(projectId?: string): Promise<GameAssetLineage[]> {
+    const q = projectId ? `?project_id=${encodeURIComponent(projectId)}` : "";
+    return this.request<GameAssetLineage[]>(`/api/game-studio/lineage${q}`);
+  }
+  gameStudioScreenshotUrl(projectId: string, filename: string): string {
+    return this.resourceUrl(`/api/game-studio/projects/${encodeURIComponent(projectId)}/screenshots/${encodeURIComponent(filename)}`);
+  }
+  gameStudioAssets(projectId: string, qaStatus?: string): Promise<GameAssetLineage[]> {
+    const q = qaStatus ? `?qa_status=${encodeURIComponent(qaStatus)}` : "";
+    return this.request<GameAssetLineage[]>(`/api/game-studio/projects/${encodeURIComponent(projectId)}/assets${q}`);
+  }
+  gameStudioStageAsset(projectId: string, body: {
+    asset_kind: "sprite" | "tileset" | "parallax" | "bgm";
+    prompt: string; target_rel_path: string; style?: string; seed?: number; template_id?: string; bpm?: number; duration_sec?: number;
+  }): Promise<GameAssetLineage> {
+    return this.request<GameAssetLineage>(`/api/game-studio/projects/${encodeURIComponent(projectId)}/assets/generate`, {
+      method: "POST", body: JSON.stringify(body),
+    });
+  }
+  gameStudioDecideAsset(lineageId: string, body: {
+    decision: "accept" | "reject"; reason?: string; target_rel_path?: string;
+    improved_prompt?: string; save_prompt_slug?: string; run_diagnosis?: boolean;
+  }): Promise<{ asset: GameAssetLineage; diagnosis: { findings: string[]; suggestions: string[]; metrics: Record<string, unknown> } | null }> {
+    return this.request(`/api/game-studio/assets/${encodeURIComponent(lineageId)}/decide`, {
+      method: "POST", body: JSON.stringify(body),
+    });
+  }
+  gameStudioAssetFileUrl(projectId: string, assetPath: string): string {
+    return this.resourceUrl(`/api/game-studio/projects/${encodeURIComponent(projectId)}/asset-file?path=${encodeURIComponent(assetPath)}`);
+  }
+
+  // --- AI Studio Profiles & Scoped Chat ---
+
+  aiStudioProfiles(): Promise<{ active_profile_id: string; profiles: AiStudioProfile[] }> {
+    return this.request("/api/ai-studio/profiles");
+  }
+  aiStudioCreateProfile(body: {
+    name: string; description?: string; crew_id?: "game_studio" | "video_crew" | "none";
+    default_template?: string; default_provider?: string; system_instructions?: string; activate?: boolean;
+  }): Promise<{ profile: AiStudioProfile; active_profile_id: string }> {
+    return this.request("/api/ai-studio/profiles", { method: "POST", body: JSON.stringify(body) });
+  }
+  aiStudioUpdateProfile(profileId: string, body: {
+    name?: string; description?: string; crew_id?: "game_studio" | "video_crew" | "none";
+    default_template?: string; default_provider?: string; system_instructions?: string;
+  }): Promise<AiStudioProfile> {
+    return this.request<AiStudioProfile>(`/api/ai-studio/profiles/${encodeURIComponent(profileId)}`, {
+      method: "PUT", body: JSON.stringify(body),
+    });
+  }
+  aiStudioActivateProfile(profileId: string): Promise<{ profile: AiStudioProfile; active_profile_id: string }> {
+    return this.request(`/api/ai-studio/profiles/${encodeURIComponent(profileId)}/activate`, { method: "POST", body: "{}" });
+  }
+  aiStudioDeleteProfile(profileId: string): Promise<{ deleted: boolean; active_profile_id: string }> {
+    return this.request(`/api/ai-studio/profiles/${encodeURIComponent(profileId)}`, { method: "DELETE" });
+  }
+  chatThreads(projectId: string): Promise<{ threads: ChatThreadRow[] }> {
+    return this.request(`/api/chat/threads?project_id=${encodeURIComponent(projectId)}`);
+  }
+  chatCreateThread(body: { title: string; project_id: string; active_provider: string; objective?: string }): Promise<{ thread: ChatThreadRow }> {
+    return this.request("/api/chat/threads", { method: "POST", body: JSON.stringify(body) });
+  }
+  chatThread(threadId: string): Promise<{ thread: ChatThreadRow; turns: ChatTurnRow[]; decisions: Array<{ id: string; title: string; detail: string; kind: string }> }> {
+    return this.request(`/api/chat/threads/${encodeURIComponent(threadId)}`);
+  }
+  chatDeleteThread(threadId: string): Promise<{ deleted: boolean; thread_id: string }> {
+    return this.request(`/api/chat/threads/${encodeURIComponent(threadId)}`, { method: "DELETE" });
+  }
+  chatSendMessage(threadId: string, body: { prompt: string; provider_id?: string; modality?: string }): Promise<Record<string, unknown>> {
+    return this.request(`/api/chat/threads/${encodeURIComponent(threadId)}/send`, { method: "POST", body: JSON.stringify(body) });
+  }
+  chatSearchMemory(q: string, projectId: string): Promise<{ results: Array<{ seq: number; thread_id: string; provider_id: string; role: string; content: string }> }> {
+    return this.request(`/api/chat/search?q=${encodeURIComponent(q)}&project_id=${encodeURIComponent(projectId)}`);
   }
 }
 
@@ -4099,6 +4323,60 @@ export interface FrontierStatusResponse {
     sdk_configured: boolean; agy_enabled: boolean; ready: boolean;
   };
   local_gpu: { backend: string; model: string; ready: boolean };
+}
+
+// --- 2D Game Studio types ---
+export interface GameStudioRole {
+  role: string; title: string; job: string; tier: string; max_steps: number | null;
+  tools: string[]; handoff_to: string[]; allow_cloud: boolean;
+  brain: { backend: string; model: string } | null;
+}
+export interface GameStudioCrewResponse { crew_id: string; roles: GameStudioRole[] }
+export interface GameStudioProject {
+  id: string; title: string; slug: string; root_dir: string; genre: string; theme: string;
+  style_preset: string; platforms: string[]; monetization: string; toolkit_source: string;
+  seed_brief: string; latest_work_order_id: string | null; status: string; created_at: number; updated_at: number;
+}
+export interface GameCheckResult { ok: boolean; returncode: number; duration_ms: number; stdout: string; stderr: string }
+export interface GameStudioProjectDetail {
+  project: GameStudioProject;
+  files: string[];
+  screenshots: string[];
+  work_order: { id: string; status: string; error: string | null; stages: TeamStage[] } | null;
+  messages: ViralDialogueMessage[];
+  stage_reports: Record<string, unknown>;
+}
+export interface GamePromptVersion {
+  id: number; template_id: string; version: number; prompt_text: string;
+  negative_prompt: string; system_prompt: string; default_params: Record<string, unknown>;
+  notes: string; approved: boolean; created_by: string; created_at: number;
+}
+export interface GamePromptTemplate {
+  id: string; slug: string; title: string; category: string; description: string;
+  genre: string; style_preset: string; variables: string[]; tags: string[];
+  active_version: number; active: GamePromptVersion | null; version_count: number;
+  versions?: GamePromptVersion[]; created_at: number; updated_at: number;
+}
+export interface GameAssetLineage {
+  id: string; project_id: string; work_order_id: string | null; stage_key: string | null;
+  role_id: string; asset_path: string; asset_kind: string; template_id: string | null;
+  template_version: number | null; rendered_prompt: string; negative_prompt: string;
+  backend: string; model: string; seed: number | null; params: Record<string, unknown>;
+  qa_status: string; approved_by_owner: boolean; created_at: number;
+}
+export interface AiStudioProfile {
+  id: string; name: string; description: string; crew_id: "game_studio" | "video_crew" | "none";
+  default_template: string; chat_scope_id: string; default_provider: string;
+  system_instructions: string; is_builtin: boolean; is_active: boolean;
+  created_at: number; updated_at: number;
+}
+export interface ChatThreadRow {
+  id: string; project_id: string; title: string; active_provider: string;
+  status: string; created_at: string; updated_at: string;
+}
+export interface ChatTurnRow {
+  id: string; seq: number; role: string; provider_id: string; model_label: string;
+  content: string; status: string; created_at: string;
 }
 
 export const api = new PanelFlowApiClient();

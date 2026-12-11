@@ -26,7 +26,7 @@ from .collab_db import (
     ensure_collab_tables,
     run_in_session,
 )
-from .defaults import ROLE_IDS
+from .defaults import all_role_ids
 from .tools import ToolArgError, cap_result, validate_args
 
 log = logging.getLogger("panelflow.studio_team.workorders")
@@ -94,7 +94,7 @@ class Template:
         if len(set(keys)) != len(keys) or not keys:
             raise TemplateError(f"{self.name}: stage keys must be unique and non-empty")
         for s in self.stages:
-            if s.role not in ROLE_IDS:
+            if s.role not in all_role_ids():
                 raise TemplateError(f"{self.name}: stage {s.key!r} has unknown role {s.role!r}")
             missing = [d for d in s.depends_on if d not in keys]
             if missing or s.key in s.depends_on:
@@ -148,6 +148,11 @@ def get_template(name: str) -> Template:
         from .viral.crew import register_viral_handlers  # noqa: PLC0415
 
         register_viral_handlers()
+        tpl = TEMPLATES.get(name) or _EXTRA_TEMPLATES.get(name)
+    if tpl is None and name.startswith("game_"):
+        from engine.game_studio.crew import register_game_studio_crew  # noqa: PLC0415
+
+        register_game_studio_crew()
         tpl = TEMPLATES.get(name) or _EXTRA_TEMPLATES.get(name)
     if tpl is None:
         known = sorted(set(TEMPLATES) | set(_EXTRA_TEMPLATES))

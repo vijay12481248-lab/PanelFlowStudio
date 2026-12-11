@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -30,6 +31,11 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from engine.studio_team.json_extract import extract_json, strip_think
+from engine.studio_team.process_cancel import (
+    ProcessCancelledError,
+    get_active_cancel_scope,
+    run_cancellable_subprocess,
+)
 from engine.studio_team.schemas import (
     Backend,
     BackendDisabled,
@@ -47,14 +53,34 @@ MAX_PROMPT_CHARS = 20_000  # one argv element; Windows allows about 32,000 chara
 _SYSTEM_HEADER = "System instructions:\n"
 _USER_HEADER = "\n\nTask:\n"
 _STATUS_OK = re.compile(r"[A-Z][A-Z_]{1,30}")
+_MODEL_EFFORT_SUFFIX = re.compile(r"-(low|medium|high|xhigh|max)$", re.IGNORECASE)
 _SUBPROCESS_MARGIN_SECONDS = 15
 
 Runner = Callable[[list, int, str], tuple]  # (args, timeout_seconds, cwd) -> (returncode, stdout, stderr)
 
 
+def _resolve_agy_binary(binary: str = "agy") -> Optional[str]:
+    found = shutil.which(binary)
+    if found:
+        return found
+    if os.name == "nt":
+        for candidate in (
+            Path.home() / ".local" / "bin" / "agy.EXE",
+            Path.home() / ".local" / "bin" / "agy.exe",
+        ):
+            if candidate.exists():
+                return str(candidate)
+    return None
+
+
 def _default_runner(args: list, timeout: int, cwd: str) -> tuple:
+    resolved_bin = _resolve_agy_binary(args[0]) or args[0]
+    cmd = [resolved_bin, *args[1:]]
+    scope = get_active_cancel_scope()
+    if scope:
+        return run_cancellable_subprocess(cmd, timeout=timeout, cwd=cwd, scope_id=scope)
     done = subprocess.run(
-        args,
+        cmd,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -66,10 +92,66 @@ def _default_runner(args: list, timeout: int, cwd: str) -> tuple:
     return done.returncode, done.stdout, done.stderr
 
 
+DEFAULT_AGY_MODELS = [
+    {"id": "gemini-4-hydrogen-high", "label": "Gemini 4 Hydrogen (High)"},
+    {"id": "gemini-4-hydrogen-xhigh", "label": "Gemini 4 Hydrogen (XHigh)"},
+    {"id": "gemini-4-hydrogen-medium", "label": "Gemini 4 Hydrogen (Medium)"},
+    {"id": "gemini-4-hydrogen-low", "label": "Gemini 4 Hydrogen (Low)"},
+]
+
+
+def inspect_agy_cli(*, include_models: bool = False, include_usage: bool = False, binary: str = "agy") -> dict:
+    """Return local Antigravity CLI installation & subscription login readiness (read-only)."""
+    exe = _resolve_agy_binary(binary)
+    profile_dir = Path.home() / ".gemini" / "antigravity"
+    cli_dir = Path.home() / ".gemini" / "antigravity-cli"
+    models = list(DEFAULT_AGY_MODELS)
+    usage_text = ""
+
+    if exe and include_models:
+        try:
+            done = subprocess.run(
+                [exe, "models"], capture_output=True, text=True, encoding="utf-8", errors="replace", shell=False, timeout=10
+            )
+            parsed = []
+            for ln in (done.stdout or "").splitlines():
+                parts = ln.strip().split("\t", 1)
+                if len(parts) == 2 and parts[0] and not parts[0].startswith("Fetching"):
+                    parsed.append({"id": parts[0].strip(), "label": parts[1].strip()})
+            if parsed:
+                models = parsed
+        except Exception:
+            pass
+
+    if exe and include_usage:
+        try:
+            done = subprocess.run(
+                [exe, "usage"], capture_output=True, text=True, encoding="utf-8", errors="replace", shell=False, timeout=12
+            )
+            usage_text = (done.stdout or done.stderr or "").strip()[:1200]
+        except Exception as exc:
+            usage_text = f"Unable to check usage ({type(exc).__name__})"
+
+    return {
+        "installed": bool(exe),
+        "binary_path": exe or "",
+        "signed_in_profile": profile_dir.is_dir() or cli_dir.is_dir(),
+        "models": models,
+        "usage_text": usage_text,
+    }
+
+
 def _combined_prompt(req: BrainRequest) -> str:
+    body = req.prompt
+    if req.output_schema is not None:
+        body = (
+            f"{body}\n\n"
+            "IMPORTANT: Reply ONLY with one valid JSON object matching the JSON schema. "
+            "Do NOT invoke Antigravity/CLI bash, shell, file, or IDE tools directly."
+        )
     if req.system:
-        return f"{_SYSTEM_HEADER}{req.system}{_USER_HEADER}{req.prompt}"
-    return req.prompt
+        return f"{_SYSTEM_HEADER}{req.system}{_USER_HEADER}{body}"
+    return body
 
 
 class AgyBackend:
@@ -91,7 +173,7 @@ class AgyBackend:
             "--sandbox",
             "--print-timeout", f"{req.timeout_seconds}s",
         ]
-        if target.effort:
+        if target.effort and not _MODEL_EFFORT_SUFFIX.search(target.model or ""):
             args += ["--effort", target.effort]
         if schema_path is not None:
             args += ["--json-schema", str(schema_path)]
@@ -119,6 +201,8 @@ class AgyBackend:
             returncode, stdout, _stderr = await asyncio.to_thread(
                 self._runner, args, req.timeout_seconds + _SUBPROCESS_MARGIN_SECONDS, workspace
             )
+        except ProcessCancelledError:
+            failure = "Stopped by user (cancelled)"
         except subprocess.TimeoutExpired:
             failure = f"agy timed out after {req.timeout_seconds}s"
         except Exception as exc:  # includes OSError when the binary is missing
@@ -129,9 +213,55 @@ class AgyBackend:
         if failure is not None:
             raise BrainError(failure)
         if returncode != 0:
+            diag = (f"{stdout}\n{_stderr or ''}").lower()
+            if "invalid model" in diag or "conflicts with --effort" in diag:
+                raise BrainError(f"agy exited with code {returncode} (invalid model or effort flag)")
+            if "not logged in" in diag or "sign in" in diag or "unauthenticated" in diag:
+                raise BrainError(f"agy exited with code {returncode} (Antigravity CLI login required)")
+            if "quota" in diag or "rate limit" in diag or "resource_exhausted" in diag:
+                raise BrainError(f"agy exited with code {returncode} (Antigravity quota/rate limited)")
             raise BrainError(f"agy exited with code {returncode}")
 
-        return self._parse(stdout, target, req, int((time.monotonic() - started) * 1000))
+        try:
+            return self._parse(stdout, target, req, int((time.monotonic() - started) * 1000))
+        except BrainError as exc:
+            # If agy attempted a denied headless CLI/Bash tool call and returned empty response,
+            # retry once cleanly with explicit non-tool system instructions and slash commands disabled.
+            if str(exc) != "empty completion":
+                raise
+            try:
+                raw_payload = json.loads(stdout)
+            except ValueError:
+                raw_payload = None
+            if not isinstance(raw_payload, dict) or not raw_payload.get("denied_actions"):
+                raise
+            guard_note = (
+                "IMPORTANT: Reply directly in plain text or Markdown (or JSON only if requested). "
+                "Do NOT invoke any CLI, shell, Bash, file, or IDE tools; everything needed is already in the prompt."
+            )
+            guarded_sys = f"{req.system}\n\n{guard_note}" if req.system else guard_note
+            retry_req = req.model_copy(update={"system": guarded_sys}) if hasattr(req, "model_copy") else req
+            retry_ws: Optional[str] = None
+            try:
+                retry_ws = tempfile.mkdtemp(prefix="panelflow-agy-retry-")
+                r_schema: Optional[Path] = None
+                if retry_req.output_schema is not None:
+                    r_schema = Path(retry_ws) / "schema.json"
+                    r_schema.write_text(json.dumps(retry_req.output_schema), encoding="utf-8")
+                retry_args = self.build_args(target, retry_req, r_schema)
+                if "--disable-slash-commands" not in retry_args:
+                    retry_args.append("--disable-slash-commands")
+                rc2, out2, _err2 = await asyncio.to_thread(
+                    self._runner, retry_args, retry_req.timeout_seconds + _SUBPROCESS_MARGIN_SECONDS, retry_ws
+                )
+            except Exception:
+                rc2, out2 = 1, ""
+            finally:
+                if retry_ws is not None:
+                    shutil.rmtree(retry_ws, ignore_errors=True)
+            if rc2 != 0 or not out2:
+                raise exc
+            return self._parse(out2, target, retry_req, int((time.monotonic() - started) * 1000))
 
     @staticmethod
     def _parse(stdout: str, target: BrainTarget, req: BrainRequest, latency_ms: int) -> BrainResult:

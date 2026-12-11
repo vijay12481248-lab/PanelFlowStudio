@@ -15,7 +15,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional
 from urllib.parse import quote, urlencode
 
 from .bus import MessageBus
-from .defaults import ROLE_IDS
+from .defaults import ROLE_IDS, all_role_ids, crew_role_ids
 
 NAME_RE = re.compile(r"[a-z][a-z0-9_]{1,40}")
 FORBIDDEN_NAME_PARTS = (
@@ -27,6 +27,7 @@ AGENT_HEADER = "X-PanelFlow-Agent"
 # An engine tool may never point at an approval / inbox route, whatever the tool is called.
 FORBIDDEN_PATH_RE = re.compile(r"approv|decid|reject|inbox|sign_?off|sanction|upload|publish|redo|overrid|/api/team/(?:briefs|channels)", re.IGNORECASE)
 MAX_STRING_CHARS = 4000
+MAX_EXPLICIT_STRING_CHARS = 100_000
 MAX_DEPTH = 4
 
 
@@ -70,7 +71,8 @@ def _check(value: Any, schema: dict, path: str, depth: int) -> None:
     if kind == "string":
         if not isinstance(value, str):
             raise ToolArgError(f"{path}: must be a string")
-        if len(value) > min(schema.get("maxLength", MAX_STRING_CHARS), MAX_STRING_CHARS):
+        max_len = min(int(schema["maxLength"]), MAX_EXPLICIT_STRING_CHARS) if "maxLength" in schema else MAX_STRING_CHARS
+        if len(value) > max_len:
             raise ToolArgError(f"{path}: too long")
         if len(value) < schema.get("minLength", 0):
             raise ToolArgError(f"{path}: too short")
@@ -107,8 +109,9 @@ def _check_object(value: Any, schema: dict, path: str, depth: int) -> None:
     if not isinstance(value, dict):
         raise ToolArgError(f"{path}: must be an object")
     props = schema.get("properties", {})
+    allow_extra = schema.get("additionalProperties") is True
     extra = [k for k in value if k not in props]
-    if extra:
+    if extra and not allow_extra:
         raise ToolArgError(f"{path}: unknown argument(s): {', '.join(sorted(map(str, extra))[:5])}")
     missing = [k for k in schema.get("required", []) if k not in value]
     if missing:
@@ -116,6 +119,15 @@ def _check_object(value: Any, schema: dict, path: str, depth: int) -> None:
     for key, sub in props.items():
         if key in value:
             _check(value[key], sub, f"{path}.{key}" if path else key, depth + 1)
+    if allow_extra:
+        if len(value) > 40:
+            raise ToolArgError(f"{path}: too many keys")
+        for key in extra:
+            val = value[key]
+            if isinstance(val, str) and len(val) > MAX_EXPLICIT_STRING_CHARS:
+                raise ToolArgError(f"{path}.{key}: too long")
+            elif isinstance(val, (dict, list)) and depth + 1 > MAX_DEPTH:
+                raise ToolArgError(f"{path}.{key}: nested too deeply")
 
 
 def validate_args(schema: dict, args: Any) -> dict:
@@ -177,6 +189,18 @@ class ToolRegistry:
             lines.append(f"- {name}({args}): {spec.description}")
         return "\n".join(lines)
 
+    def compact_catalog(self, names: Iterable[str]) -> str:
+        """Ultra-compact single-line tool signatures to minimize per-step prompt tokens."""
+        lines = []
+        for name in names:
+            spec = self._tools[name]
+            props = spec.params.get("properties", {})
+            required = set(spec.params.get("required", []))
+            args = ",".join(f"{k}{'' if k in required else '?'}" for k in props)
+            short_desc = (spec.description or "").split(".")[0][:72]
+            lines.append(f"- {name}({args}): {short_desc}")
+        return "\n".join(lines)
+
 
 # ----- engine tools over HTTP -----
 
@@ -234,9 +258,16 @@ def engine_tool(
 SEND_KINDS = ("task", "result", "question", "handoff", "escalation", "alert")
 
 
-def build_default_registry(bus: MessageBus, *, bridge: Any = None, atlas_ask: Optional[Callable] = None) -> ToolRegistry:
+def build_default_registry(
+    bus: MessageBus,
+    *,
+    bridge: Any = None,
+    atlas_ask: Optional[Callable] = None,
+    crew_id: Optional[str] = "video_crew",
+) -> ToolRegistry:
     """``atlas_ask``, ``send_message``, ``read_inbox`` and ``atlas_status``. ``atlas_ask`` may be injected for tests."""
     registry = ToolRegistry()
+    allowed_roles = list(crew_role_ids(crew_id)) if crew_id else list(all_role_ids())
 
     async def atlas_ask_tool(ctx: ToolContext, question: str, k: int = 3) -> dict:
         fn = atlas_ask
@@ -274,7 +305,7 @@ def build_default_registry(bus: MessageBus, *, bridge: Any = None, atlas_ask: Op
         "send_message",
         "Send a typed message to another crew role (task, result, question, handoff, escalation, alert).",
         {"type": "object", "required": ["to", "kind", "subject"], "properties": {
-            "to": {"type": "string", "enum": list(ROLE_IDS)},
+            "to": {"type": "string", "enum": allowed_roles},
             "kind": {"type": "string", "enum": list(SEND_KINDS)},
             "subject": {"type": "string", "minLength": 1, "maxLength": 200},
             "body": {"type": "string", "maxLength": 3000},

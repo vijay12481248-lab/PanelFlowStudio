@@ -460,7 +460,7 @@ if __name__ == "__main__":
         "--workflow",
         type=str,
         default="zimage_turbo",
-        choices=["zimage_turbo", "hidream_i1_fast"],
+        choices=["zimage_turbo"],
     )
     parser.add_argument(
         "--out",

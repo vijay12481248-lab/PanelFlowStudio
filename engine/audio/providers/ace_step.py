@@ -43,7 +43,25 @@ DEFAULT_ACE_STEP_URL = os.environ.get("ACESTEP_API_URL", "http://127.0.0.1:8001"
 TOOLS_ROOT = Path(os.environ.get("PANELFLOW_LOCAL_TOOLS_ROOT", r"D:\Tools"))
 ACE_STEP_DIR = TOOLS_ROOT / "ACE-Step-1.5"
 ACE_STEP_PYTHON = ACE_STEP_DIR / ".venv" / "Scripts" / "python.exe"
+LORA_OUTPUT_DIR = ACE_STEP_DIR / "lora_output"
 TARGET_SR = 48000
+
+GAME_LORA_PROFILES: Dict[str, Dict[str, Any]] = {
+    "gamedev_music": {
+        "adapter_name": "gamedev_music",
+        "dir_name": "gamedev_music_sft",
+        "default_scale": 0.75,
+        "compatible_models": ("acestep-v15-sft",),
+        "label": "Game Music, Boss, Ambience & Choral (SFT LoRA)",
+    },
+    "gamedev_sfx": {
+        "adapter_name": "gamedev_sfx",
+        "dir_name": "gamedev_sfx_sft",
+        "default_scale": 0.95,
+        "compatible_models": ("acestep-v15-sft",),
+        "label": "Game SFX, Foley & UI (SFT LoRA)",
+    },
+}
 
 
 class ACEStepProvider:
@@ -52,6 +70,121 @@ class ACEStepProvider:
     def __init__(self, base_url: str = DEFAULT_ACE_STEP_URL):
         self.base_url = base_url.rstrip("/")
         self._daemon_process: Optional[subprocess.Popen] = None
+        self._loaded_lora_key: Optional[str] = None
+
+    def list_lora_profiles(self) -> List[Dict[str, Any]]:
+        """Discover installed game-audio LoRA adapters under D:\\Tools\\ACE-Step-1.5\\lora_output."""
+        profiles: List[Dict[str, Any]] = []
+        for key, meta in GAME_LORA_PROFILES.items():
+            final_dir = LORA_OUTPUT_DIR / meta["dir_name"] / "final"
+            cfg = final_dir / "adapter_config.json"
+            weights = final_dir / "adapter_model.safetensors"
+            available = cfg.is_file() and weights.is_file()
+            profiles.append({
+                "id": key,
+                "adapter_name": meta["adapter_name"],
+                "label": meta["label"],
+                "path": str(final_dir),
+                "default_scale": meta["default_scale"],
+                "compatible_models": list(meta["compatible_models"]),
+                "available": available,
+            })
+        return profiles
+
+    def get_lora_status(self, timeout: float = 2.0) -> Dict[str, Any]:
+        """Query currently loaded LoRA adapter state on the ACE-Step server."""
+        try:
+            req = urllib.request.Request(f"{self.base_url}/v1/lora/status")
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            return data.get("data", {}) or {}
+        except Exception:
+            return {}
+
+    def _post_json(self, path: str, payload: Dict[str, Any], timeout: float = 60.0) -> Dict[str, Any]:
+        req = urllib.request.Request(
+            f"{self.base_url}{path}",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    def ensure_model_initialized(self, model: str = "acestep-v15-sft", *, init_llm: bool = True) -> None:
+        """Ensure the requested DiT model (and 5Hz LM if requested) is initialized on ACE-Step."""
+        health = self.check_health(timeout=2.0)
+        if not health.get("available"):
+            return
+        already_ok = (
+            health.get("models_initialized")
+            and health.get("loaded_model") == model
+            and (not init_llm or health.get("llm_initialized"))
+        )
+        if already_ok:
+            return
+        self._post_json(
+            "/v1/init",
+            {
+                "model": model,
+                "init_llm": bool(init_llm),
+                "lm_model_path": os.environ.get("ACESTEP_LM_MODEL_PATH", "acestep-5Hz-lm-1.7B"),
+            },
+            timeout=180.0,
+        )
+        self._loaded_lora_key = None
+
+    def resolve_lora_profile(self, lora_profile: Optional[str], *, prompt: str = "", cue_id: str = "", model: str = "acestep-v15-sft") -> Optional[str]:
+        """Resolve 'auto' into gamedev_sfx vs gamedev_music (only for compatible SFT model)."""
+        req = (lora_profile or "auto").strip().lower()
+        if req in ("none", "off", "disabled", "base"):
+            return None
+        if model not in ("acestep-v15-sft",):
+            return None
+        if req == "auto":
+            low = f"{cue_id} {prompt}".lower()
+            if cue_id.lower().startswith("sfx_") or any(t in low for t in ("[sfx]", "[foley]", "[one-shot]", "sound effect")):
+                req = "gamedev_sfx"
+            else:
+                req = "gamedev_music"
+        meta = GAME_LORA_PROFILES.get(req)
+        if not meta:
+            return None
+        final_dir = LORA_OUTPUT_DIR / meta["dir_name"] / "final"
+        if (final_dir / "adapter_config.json").is_file() and (final_dir / "adapter_model.safetensors").is_file():
+            return req
+        return None
+
+    def ensure_lora_loaded(self, lora_profile: Optional[str], *, lora_scale: Optional[float] = None) -> Dict[str, Any]:
+        """Load/unload/scale the requested game-audio LoRA adapter cleanly on ACE-Step."""
+        if not lora_profile:
+            status = self.get_lora_status(timeout=1.5)
+            if status.get("lora_loaded") and status.get("use_lora"):
+                try:
+                    self._post_json("/v1/lora/toggle", {"use_lora": False}, timeout=10.0)
+                except Exception:
+                    pass
+            return {"lora_profile": "none", "lora_scale": 0.0, "active": False}
+
+        meta = GAME_LORA_PROFILES[lora_profile]
+        adapter_name = meta["adapter_name"]
+        final_dir = str((LORA_OUTPUT_DIR / meta["dir_name"] / "final").resolve())
+        scale = float(meta["default_scale"] if lora_scale is None else max(0.0, min(1.0, lora_scale)))
+
+        status = self.get_lora_status(timeout=2.0)
+        if status.get("lora_loaded") and status.get("active_adapter") != adapter_name:
+            try:
+                self._post_json("/v1/lora/unload", {}, timeout=30.0)
+                status = {}
+            except Exception as exc:
+                logger.warning(f"LoRA unload before switch failed: {exc}")
+
+        if not status.get("lora_loaded") or status.get("active_adapter") != adapter_name:
+            self._post_json("/v1/lora/load", {"lora_path": final_dir, "adapter_name": adapter_name}, timeout=60.0)
+            self._loaded_lora_key = lora_profile
+
+        self._post_json("/v1/lora/toggle", {"use_lora": True}, timeout=10.0)
+        self._post_json("/v1/lora/scale", {"scale": scale, "adapter_name": adapter_name}, timeout=10.0)
+        return {"lora_profile": lora_profile, "adapter_name": adapter_name, "lora_scale": scale, "active": True}
 
     def check_health(self, timeout: float = 2.0) -> Dict[str, Any]:
         """Checks whether the ACE-Step API daemon is responding."""
@@ -60,12 +193,17 @@ class ACEStepProvider:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             health_data = data.get("data", {})
+            lora_info = self.get_lora_status(timeout=min(timeout, 1.5)) if health_data.get("models_initialized") else {}
             return {
                 "available": True,
                 "status": health_data.get("status", "ok"),
                 "service": health_data.get("service", "ACE-Step API"),
                 "models_initialized": health_data.get("models_initialized", False),
-                "loaded_model": health_data.get("loaded_model", "acestep-v15-turbo"),
+                "llm_initialized": health_data.get("llm_initialized", False),
+                "loaded_model": health_data.get("loaded_model", "acestep-v15-sft"),
+                "loaded_lm_model": health_data.get("loaded_lm_model"),
+                "lora_status": lora_info,
+                "available_loras": self.list_lora_profiles(),
                 "base_url": self.base_url,
             }
         except Exception as e:
@@ -73,10 +211,11 @@ class ACEStepProvider:
                 "available": False,
                 "status": "offline",
                 "error": str(e),
+                "available_loras": self.list_lora_profiles(),
                 "base_url": self.base_url,
             }
 
-    def ensure_service_running(self, *, init_llm: bool = False) -> bool:
+    def ensure_service_running(self, *, init_llm: bool = True) -> bool:
         """Verifies the service is up; if not, attempts to launch it once."""
         health = self.check_health(timeout=1.5)
         if health["available"]:
@@ -97,8 +236,15 @@ class ACEStepProvider:
         try:
             env = os.environ.copy()
             env["PYTHONPATH"] = str(ACE_STEP_DIR)
-            # Default false protects 16GB VRAM when thinking=False; opt-in enables 5Hz LM planning.
+            # Default to high-quality ACE-Step 1.5 SFT model + 5Hz LM composer while allowing on-demand turbo drafts.
+            env.setdefault("ACESTEP_CONFIG_PATH", "acestep-v15-sft")
+            env.setdefault("ACESTEP_LM_MODEL_PATH", "acestep-5Hz-lm-1.7B")
+            if os.name == "nt":
+                env.setdefault("ACESTEP_LM_BACKEND", "pt")
+            env.setdefault("ACESTEP_ON_DEMAND_MODEL_LOAD", "true")
+            # 16GB GPU tier supports 5Hz LM (acestep-5Hz-lm-1.7B) with offload_to_cpu=True for coherent musical planning.
             env.setdefault("ACESTEP_INIT_LLM", "true" if init_llm else "false")
+            env.setdefault("ACESTEP_OFFLOAD_TO_CPU", "true")
             env.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
             creationflags = 0
             if os.name == "nt":
@@ -198,13 +344,14 @@ class ACEStepProvider:
         time_signature: str = "4/4",
         seed: Optional[int] = None,
         use_random_seed: bool = True,
-        inference_steps: int = 8,
-        guidance_scale: float = 7.0,
-        model: str = "acestep-v15-turbo",
+        inference_steps: int = 50,
+        guidance_scale: float = 7.5,
+        model: str = "acestep-v15-sft",
         take_index: int = 1,
         progress_cb: Optional[Callable[[float, str], None]] = None,
         cancel_check: Optional[Callable[[], bool]] = None,
-        thinking: bool = False,
+        thinking: bool = True,
+        lyrics: str = "[Instrumental]",
         task_type: str = "text2music",
         reference_audio_path: Optional[str] = None,
         src_audio_path: Optional[str] = None,
@@ -215,12 +362,14 @@ class ACEStepProvider:
         repaint_strength: float = 0.5,
         lm_negative_prompt: str = "",
         batch_size: int = 1,
-        use_adg: bool = False,
+        use_adg: bool = True,
         infer_method: str = "ode",
-        shift: float = 3.0,
+        shift: Optional[float] = None,
         trim_silence: bool = True,
         seamless_loop: bool = False,
         loop_crossfade_sec: float = 1.5,
+        lora_profile: str = "auto",
+        lora_scale: Optional[float] = None,
     ) -> MusicTakeRecord:
         """Submits, polls, downloads, postprocesses, QA-checks, and persists a music take."""
         records = self.generate_music_candidates(
@@ -241,6 +390,7 @@ class ACEStepProvider:
             progress_cb=progress_cb,
             cancel_check=cancel_check,
             thinking=thinking,
+            lyrics=lyrics,
             task_type=task_type,
             reference_audio_path=reference_audio_path,
             src_audio_path=src_audio_path,
@@ -257,6 +407,8 @@ class ACEStepProvider:
             trim_silence=trim_silence,
             seamless_loop=seamless_loop,
             loop_crossfade_sec=loop_crossfade_sec,
+            lora_profile=lora_profile,
+            lora_scale=lora_scale,
         )
         return records[0]
 
@@ -273,13 +425,14 @@ class ACEStepProvider:
         time_signature: str = "4/4",
         seed: Optional[int] = None,
         use_random_seed: bool = True,
-        inference_steps: int = 8,
-        guidance_scale: float = 7.0,
-        model: str = "acestep-v15-turbo",
+        inference_steps: int = 50,
+        guidance_scale: float = 7.5,
+        model: str = "acestep-v15-sft",
         take_index_start: int = 1,
         progress_cb: Optional[Callable[[float, str], None]] = None,
         cancel_check: Optional[Callable[[], bool]] = None,
-        thinking: bool = False,
+        thinking: bool = True,
+        lyrics: str = "[Instrumental]",
         task_type: str = "text2music",
         reference_audio_path: Optional[str] = None,
         src_audio_path: Optional[str] = None,
@@ -290,12 +443,14 @@ class ACEStepProvider:
         repaint_strength: float = 0.5,
         lm_negative_prompt: str = "",
         batch_size: int = 1,
-        use_adg: bool = False,
+        use_adg: bool = True,
         infer_method: str = "ode",
-        shift: float = 3.0,
+        shift: Optional[float] = None,
         trim_silence: bool = True,
         seamless_loop: bool = False,
         loop_crossfade_sec: float = 1.5,
+        lora_profile: str = "auto",
+        lora_scale: Optional[float] = None,
     ) -> List[MusicTakeRecord]:
         """Generate 1..4 music candidate takes with full ACE-Step 1.5 control and acoustic QA."""
         start_wall_time = time.time()
@@ -320,6 +475,20 @@ class ACEStepProvider:
         if cancel_check and cancel_check():
             raise asyncio.CancelledError("Music generation cancelled by user before submission")
 
+        selected_model = (model or "acestep-v15-sft").strip()
+        is_turbo = "turbo" in selected_model.lower()
+        effective_shift = float(shift) if shift is not None else (3.0 if is_turbo else 1.0)
+        if not is_turbo and shift == 3.0:
+            # SFT/Base expects shift=1.0; guard against legacy callers passing turbo's 3.0 default
+            effective_shift = 1.0
+        effective_steps = int(inference_steps)
+        if not is_turbo and effective_steps <= 12:
+            effective_steps = 50
+
+        self.ensure_model_initialized(selected_model, init_llm=bool(thinking))
+        resolved_lora = self.resolve_lora_profile(lora_profile, prompt=prompt, cue_id=cue_id, model=selected_model)
+        lora_applied = self.ensure_lora_loaded(resolved_lora, lora_scale=lora_scale)
+
         final_seed = (
             seed
             if (seed is not None and not use_random_seed)
@@ -331,23 +500,26 @@ class ACEStepProvider:
 
         payload: Dict[str, Any] = {
             "prompt": prompt.strip(),
-            "lyrics": "[Instrumental]",
+            "lyrics": (lyrics or "").strip() or "[Instrumental]",
             "audio_duration": clamped_duration,
-            "bpm": int(bpm),
-            "key_scale": key_scale.strip() or "D Minor",
-            "time_signature": time_signature.strip() or "4/4",
+            "bpm": int(bpm) if bpm else None,
+            "key_scale": (key_scale or "").strip(),
+            "time_signature": (time_signature or "").strip(),
             "audio_format": "wav",
             "batch_size": safe_batch,
             "thinking": bool(thinking),
+            "use_cot_caption": bool(thinking),
+            "use_cot_language": bool(thinking),
+            "lm_backend": "pt" if os.name == "nt" else "vllm",
             "task_type": task_type or "text2music",
-            "inference_steps": int(inference_steps),
+            "inference_steps": effective_steps,
             "guidance_scale": float(guidance_scale),
             "seed": final_seed,
             "use_random_seed": False,
-            "model": model or "acestep-v15-turbo",
-            "use_adg": bool(use_adg),
+            "model": selected_model,
+            "use_adg": bool(use_adg) if not is_turbo else False,
             "infer_method": infer_method or "ode",
-            "shift": float(shift),
+            "shift": effective_shift,
             "use_tiled_decode": True,
         }
         if lm_negative_prompt.strip():
@@ -518,6 +690,9 @@ class ACEStepProvider:
                 data_np, sr = sf.read(str(target_path), dtype="float32", always_2d=True)
 
             qa = analyze_audio_quality(target_path)
+            qa["lora_profile"] = lora_applied.get("lora_profile", "none")
+            qa["lora_scale"] = lora_applied.get("lora_scale", 0.0)
+            qa["shift"] = effective_shift
             waveform_peaks = self._compute_waveform_peaks(data_np, points=100)
             file_sha256 = hashlib.sha256(normalized_bytes).hexdigest()
             duration_sec = round(len(data_np) / float(sr), 3)

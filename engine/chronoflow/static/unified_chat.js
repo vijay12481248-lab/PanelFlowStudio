@@ -5,6 +5,13 @@
  */
 (() => {
   const PROVIDERS = [
+    { id: "auto", label: "Smart Auto", color: "#fbbf24" },
+    { id: "antigravity", label: "Antigravity (Sub)", color: "#a78bfa" },
+    { id: "opencode", label: "OpenCode (Sub)", color: "#38bdf8" },
+    { id: "opencode_go", label: "OpenCode Go", color: "#f472b6" },
+    { id: "openrouter", label: "OpenRouter", color: "#22d3ee" },
+    { id: "sdk", label: "Antigravity (SDK/Sub)", color: "#c084fc" },
+    { id: "freellmapi", label: "Free LLM API", color: "#34d399" },
     { id: "zimage_turbo", label: "Z-Image Turbo", color: "#22c55e" },
     { id: "chatgpt", label: "ChatGPT", color: "#10a37f" },
     { id: "claude", label: "Claude", color: "#d97757" },
@@ -20,6 +27,10 @@
 
   const state = {
     initialized: false,
+    profiles: [],
+    activeProfile: null,
+    activeAgent: null,
+    liveAgent: null,
     threads: [],
     activeThreadId: null,
     activeDetail: null,
@@ -31,8 +42,13 @@
     liveTone: "info",
     drawerOpen: false,
     broadcastOpen: false,
-    mode: "text", // text | image | video
+    mode: "text", // text | agent | image | video
+    workspaceDir: "",
     attachment: null, // { kind: 'image'|'video', media_id?, asset_id?, url, filename }
+    contextItems: [], // [{ id, kind: 'audio'|'image'|'video'|'file'|'folder'|'project', path, name }]
+    fsBrowsePath: "",
+    fsParentPath: "",
+    agyStatus: null,
   };
 
   function setSendingState(isSending) {
@@ -127,6 +143,13 @@
         overflow: hidden;
         font-family: Inter, system-ui, -apple-system, sans-serif;
         color: #e2e8f0;
+      }
+      body[data-standalone="1"] .uc-shell {
+        height: calc(100vh - 54px);
+        min-height: 0;
+        border: none;
+        border-top: 1px solid rgba(148,163,184,0.12);
+        border-radius: 0;
       }
       .uc-sidebar {
         width: 256px;
@@ -244,7 +267,9 @@
       .uc-row-assistant { display: flex; flex-direction: column; gap: 7px; padding: 4px 2px; }
       .uc-row-assistant.sys-err { background: rgba(127,29,29,0.22); border: 1px solid rgba(239,68,68,0.35); border-radius: 10px; padding: 10px 12px; }
       .uc-asst-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-      .uc-asst-id { display: flex; align-items: center; gap: 7px; font-size: 0.76rem; font-weight: 700; color: #f1f5f9; }
+      .uc-asst-id { display: flex; align-items: center; gap: 7px; font-size: 0.76rem; font-weight: 700; color: #f1f5f9; flex-wrap: wrap; }
+      .uc-agent-pill { display: inline-flex; align-items: center; gap: 4px; font-size: 0.67rem; font-weight: 600; color: #a5b4fc; background: rgba(99,102,241,0.14); border: 1px solid rgba(99,102,241,0.3); border-radius: 999px; padding: 1px 8px; }
+      .uc-agent-pill.is-working { color: #86efac; background: rgba(34,197,94,0.14); border-color: rgba(34,197,94,0.38); }
       .uc-asst-meta { font-size: 0.69rem; font-weight: 400; color: #64748b; }
       .uc-asst-actions { opacity: 0; transition: opacity 0.15s ease; display: flex; gap: 4px; }
       .uc-row-assistant:hover .uc-asst-actions { opacity: 1; }
@@ -697,6 +722,61 @@
         display: flex; align-items: center; justify-content: center; padding: 24px;
       }
       .uc-lightbox img { max-width: 92vw; max-height: 90vh; border-radius: 10px; box-shadow: 0 20px 60px rgba(0,0,0,0.6); }
+
+      /* Antigravity-style + Add Context Menu & Chips */
+      #ucShell .uc-composer-bar button.uc-plus-btn {
+        width: 30px !important; height: 30px !important;
+        min-width: 30px !important; min-height: 30px !important;
+        padding: 0 !important; border-radius: 50% !important;
+        aspect-ratio: 1 / 1;
+        border: 1px solid rgba(148,163,184,0.28);
+        background: rgba(255,255,255,0.06); color: #e2e8f0;
+        font-size: 1.05rem; font-weight: 500; line-height: 1;
+        display: inline-flex; align-items: center; justify-content: center;
+        cursor: pointer; flex-shrink: 0;
+        transition: background 0.14s ease, border-color 0.14s ease;
+      }
+      #ucShell .uc-composer-bar button.uc-plus-btn:hover,
+      #ucShell .uc-composer-bar button.uc-plus-btn.active { background: rgba(59,130,246,0.22); border-color: rgba(96,165,250,0.6); color: #fff; }
+      .uc-plus-menu {
+        position: absolute; bottom: 54px; left: 8px; z-index: 1200;
+        width: 268px; padding: 6px; border-radius: 13px;
+        background: #141824; border: 1px solid rgba(148,163,184,0.22);
+        box-shadow: 0 18px 44px rgba(0,0,0,0.68);
+        display: flex; flex-direction: column; gap: 2px;
+      }
+      .uc-plus-head { font-size: 0.7rem; font-weight: 700; color: #94a3b8; padding: 6px 10px 4px; }
+      .uc-plus-item {
+        width: 100%; border: none; background: transparent; color: #e2e8f0;
+        border-radius: 8px; padding: 7px 10px; font-size: 0.76rem; font-family: inherit;
+        display: flex; align-items: center; gap: 9px; cursor: pointer; text-align: left;
+      }
+      .uc-plus-item:hover { background: rgba(59,130,246,0.16); color: #fff; }
+      .uc-plus-arrow { margin-left: auto; color: #64748b; font-size: 0.85rem; }
+      .uc-plus-sep { height: 1px; background: rgba(148,163,184,0.14); margin: 4px 6px; }
+      .uc-plus-sub {
+        margin-top: 4px; padding: 6px; border-radius: 9px;
+        background: rgba(10,15,30,0.92); border: 1px solid rgba(96,165,250,0.22);
+        max-height: 200px; overflow-y: auto; display: flex; flex-direction: column; gap: 3px;
+      }
+      .uc-ctx-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 10px 2px; }
+      .uc-ctx-chip {
+        display: inline-flex; align-items: center; gap: 6px;
+        background: rgba(59,130,246,0.14); border: 1px solid rgba(96,165,250,0.34);
+        color: #dbeafe; border-radius: 8px; padding: 3px 8px; font-size: 0.71rem; max-width: 240px;
+      }
+      .uc-ctx-chip span.uc-ctx-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .uc-ctx-chip button { border: none; background: transparent; color: #93c5fd; cursor: pointer; font-size: 0.72rem; padding: 0 2px; }
+      .uc-fs-list {
+        max-height: 310px; overflow-y: auto; border: 1px solid rgba(148,163,184,0.18);
+        border-radius: 9px; background: #090e1c; padding: 4px; display: flex; flex-direction: column; gap: 2px;
+      }
+      .uc-fs-row {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        padding: 6px 9px; border-radius: 7px; font-size: 0.75rem; color: #e2e8f0;
+        cursor: pointer; border: none; background: transparent; text-align: left; width: 100%;
+      }
+      .uc-fs-row:hover { background: rgba(59,130,246,0.16); }
     `;
     document.head.appendChild(style);
   }
@@ -761,6 +841,7 @@
         state.liveStartedAt = 0;
         state.liveFrozenElapsed = "";
         state.liveKind = "text";
+        state.liveAgent = null;
       }
     } else if (!state.liveStartedAt) {
       state.liveFrozenElapsed = "";
@@ -773,7 +854,47 @@
         }
       }, 200);
     }
+    if (opts.agentTitle !== undefined) {
+      state.liveAgent = opts.agentTitle ? { role: opts.agentRole || null, title: opts.agentTitle, is_working: true } : null;
+    }
     renderLiveIndicator();
+    renderHeaderActiveAgent();
+  }
+
+  function _resolveFallbackAgentLabel() {
+    if (state.liveAgent?.title) return state.liveAgent.title;
+    if (state.activeAgent?.title) return state.activeAgent.title;
+    if (state.activeProfile?.crew_id === "game_studio") return "Game Director";
+    if (state.activeProfile?.crew_id === "video_crew") return "Creative Director";
+    return "";
+  }
+
+  function renderHeaderActiveAgent() {
+    const agentEl = el("ucHeaderActiveAgent");
+    if (!agentEl) return;
+    const live = state.sending && state.liveAgent?.title ? state.liveAgent : null;
+    const backendActive = state.activeAgent?.is_working && state.activeAgent?.title ? state.activeAgent : null;
+    const working = live || backendActive;
+    const standbyTitle = state.activeAgent?.title || _resolveFallbackAgentLabel();
+
+    if (working) {
+      agentEl.style.display = "inline-flex";
+      agentEl.style.color = "#86efac";
+      agentEl.style.background = "rgba(34,197,94,0.14)";
+      agentEl.style.borderColor = "rgba(34,197,94,0.38)";
+      agentEl.title = `Currently working: ${working.title}${working.stage_key ? ` (${working.stage_key})` : ""}`;
+      agentEl.innerHTML = `<span class="uc-pulse" style="width:6px;height:6px;background:#22c55e;"></span><span>Working: ${esc(working.title)}</span>`;
+    } else if (standbyTitle && state.activeProfile?.crew_id !== "none") {
+      agentEl.style.display = "inline-flex";
+      agentEl.style.color = "#a5b4fc";
+      agentEl.style.background = "rgba(99,102,241,0.14)";
+      agentEl.style.borderColor = "rgba(99,102,241,0.32)";
+      agentEl.title = `Active crew lead on standby: ${standbyTitle}`;
+      agentEl.innerHTML = `<span style="opacity:0.8;">Agent:</span><span>${esc(standbyTitle)}</span>`;
+    } else {
+      agentEl.style.display = "none";
+      agentEl.innerHTML = "";
+    }
   }
 
   function renderLiveIndicator() {
@@ -808,12 +929,14 @@
            </div>`
         : `<div class="uc-typing-dots"><span></span><span></span><span></span></div>
            <div class="uc-asst-body" style="color:#94a3b8;font-size:0.8rem;">${esc(state.liveStatus)}</div>`;
+      const liveAgentLabel = _resolveFallbackAgentLabel();
       div.className = "uc-row-assistant";
       div.innerHTML = `
         <div class="uc-asst-head">
           <div class="uc-asst-id">
             <span class="uc-dot" style="background:${pm.color};width:8px;height:8px;"></span>
             <span>${esc(pm.label)}</span>
+            ${liveAgentLabel ? `<span class="uc-agent-pill is-working">⚡ ${esc(liveAgentLabel)}</span>` : ""}
             <span id="ucLiveElapsed" class="uc-asst-meta">${elapsedText}</span>
           </div>
           <button type="button" class="uc-chip-btn" onclick="window.ucStopProcessing()" style="border-color:rgba(239,68,68,0.45);color:#fca5a5;">■ Stop</button>
@@ -909,6 +1032,998 @@
     } catch (err) { showToast(err.message); }
   };
 
+  function renderWorkspaceButton() {
+    const wsBtn = el("ucWorkspaceBtn");
+    if (wsBtn) {
+      const cur = (state.workspaceDir || state.activeProfile?.workspace_dir || "").trim();
+      const showWs = state.mode === "agent" || state.mode === "crew" || Boolean(cur) || state.activeProfile?.crew_id === "game_studio";
+      wsBtn.style.display = showWs ? "inline-flex" : "none";
+      if (cur) {
+        const parts = cur.replace(/\\/g, "/").split("/").filter(Boolean);
+        const leaf = parts[parts.length - 1] || cur;
+        wsBtn.textContent = `📁 ${leaf}`;
+        wsBtn.title = `Active folder: ${cur} (click to choose another folder)`;
+      } else {
+        wsBtn.textContent = "📁 Auto Sandbox";
+        wsBtn.title = "Click to open native Explorer and pick an existing or new project folder";
+      }
+    }
+    const ovBtn = el("ucOvernightBtn");
+    if (ovBtn) {
+      ovBtn.style.display = state.activeProfile?.crew_id === "game_studio" ? "inline-flex" : "none";
+    }
+  }
+
+  function renderContextChips() {
+    const box = el("ucContextChips");
+    if (!box) return;
+    if (!state.contextItems.length) {
+      box.style.display = "none";
+      box.innerHTML = "";
+      return;
+    }
+    const iconFor = (k) => (k === "audio" ? "🔊" : k === "image" ? "🖼️" : k === "video" ? "🎬" : k === "folder" || k === "project" ? "📁" : "📄");
+    box.style.display = "flex";
+    box.innerHTML = state.contextItems
+      .map(
+        (it) => `
+      <span class="uc-ctx-chip" title="${esc(it.path)}">
+        <span>${iconFor(it.kind)}</span>
+        <span class="uc-ctx-name">${esc(it.name)}</span>
+        <button type="button" onclick="window.ucRemoveContextItem('${esc(it.id)}')" title="Remove">✕</button>
+      </span>`
+      )
+      .join("");
+  }
+
+  window.ucAddContextItem = function (item) {
+    if (!item || !item.path) return;
+    const cleanPath = String(item.path).trim();
+    if (!cleanPath) return;
+    if (!state.contextItems.some((x) => x.path === cleanPath)) {
+      const leaf = cleanPath.replace(/\\/g, "/").split("/").filter(Boolean).pop() || cleanPath;
+      state.contextItems.push({
+        id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        kind: item.kind || "file",
+        path: cleanPath,
+        name: item.name || leaf,
+      });
+    }
+    renderContextChips();
+  };
+
+  window.ucRemoveContextItem = function (id) {
+    state.contextItems = state.contextItems.filter((x) => x.id !== id);
+    renderContextChips();
+  };
+
+  window.ucClearContextItems = function () {
+    state.contextItems = [];
+    renderContextChips();
+  };
+
+  async function _applySelectedWorkspaceDir(nextDir) {
+    state.workspaceDir = nextDir;
+    if (state.activeProfile?.id) {
+      try {
+        const upd = await apiJson(`/api/ai-studio/profiles/${encodeURIComponent(state.activeProfile.id)}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ workspace_dir: nextDir }),
+        });
+        state.activeProfile = upd;
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+    renderWorkspaceButton();
+    if (nextDir) {
+      window.ucAddContextItem({ kind: "folder", path: nextDir });
+    }
+    showToast(nextDir ? `Workspace: ${nextDir}` : "Workspace reset to profile sandbox");
+  }
+
+  window.ucPickLocalFiles = async function (filterKind = "all") {
+    window.ucCloseAddContextMenu();
+    const cur = (state.workspaceDir || state.activeProfile?.workspace_dir || "").trim();
+    try {
+      const res = await apiJson("/api/computer-use/fs/pick-files", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ initial_dir: cur, filter_kind: filterKind, multiselect: true }),
+      });
+      if (res.cancelled || !Array.isArray(res.files) || !res.files.length) return;
+      res.files.forEach((f) => window.ucAddContextItem({ kind: f.kind || "file", path: f.path, name: f.name }));
+      showToast(`Added ${res.files.length} file(s) to context`);
+      el("ucPromptInput")?.focus();
+    } catch (err) {
+      showToast(`File picker fallback: ${err.message}`);
+      window.ucOpenFsModal();
+    }
+  };
+
+  window.ucToggleAddContextMenu = function (force) {
+    const menu = el("ucAddContextMenu");
+    const btn = el("ucPlusBtn");
+    if (!menu) return;
+    const open = typeof force === "boolean" ? force : menu.style.display === "none";
+    menu.style.display = open ? "flex" : "none";
+    if (btn) btn.classList.toggle("active", open);
+    if (!open && el("ucPlusSubPane")) {
+      el("ucPlusSubPane").style.display = "none";
+    }
+  };
+
+  window.ucCloseAddContextMenu = function () {
+    window.ucToggleAddContextMenu(false);
+  };
+
+  window.ucTogglePlusSub = async function (kind) {
+    const pane = el("ucPlusSubPane");
+    if (!pane) return;
+    if (pane.dataset.kind === kind && pane.style.display !== "none") {
+      pane.style.display = "none";
+      return;
+    }
+    pane.dataset.kind = kind;
+    pane.style.display = "flex";
+    if (kind === "mentions") {
+      const roles = [
+        ["@game_director", "Game Director (CEO / Pillars)"],
+        ["@producer_pm", "Producer PM (Schedule / Blockers)"],
+        ["@godot_architect", "Godot Architect (TECH_SPEC / Toolkit)"],
+        ["@godot_gameplay_dev", "Gameplay Dev (Player FSM / Combat)"],
+        ["@godot_world_ai_dev", "World & Boss AI Dev"],
+        ["@audio_designer", "Audio Designer (-14 LUFS / ACE-Step)"],
+        ["@art_vfx_director", "2D Art & Shaders Director"],
+        ["@qa_verifier", "QA Verifier (GUT + Craft Audit)"],
+      ];
+      pane.innerHTML = roles
+        .map(
+          ([tag, desc]) =>
+            `<button type="button" class="uc-fs-row" onclick="window.ucInsertSnippet('${esc(tag)} ')"><b>${esc(tag)}</b><span style="color:#94a3b8;font-size:0.68rem;">${esc(desc)}</span></button>`
+        )
+        .join("");
+    } else if (kind === "actions") {
+      pane.innerHTML = `
+        <button type="button" class="uc-fs-row" onclick="window.ucCloseAddContextMenu();window.ucLaunchAutonomousCrew()"><span>🚀 Launch 12-Employee Crew (Lean)</span></button>
+        <button type="button" class="uc-fs-row" onclick="window.ucCloseAddContextMenu();window.ucInsertSnippet('Run panelflow_control studio_status and list_audio_capabilities. ')"><span>🎛️ PanelFlow Studio &amp; Audio Control</span></button>
+        <button type="button" class="uc-fs-row" onclick="window.ucCloseAddContextMenu();window.ucInsertSnippet('Run cu_list_windows and cu_inspect_ui on the target app window. ')"><span>🪟 Inspect Open Desktop Window (Low Token)</span></button>
+        <button type="button" class="uc-fs-row" onclick="window.ucCloseAddContextMenu();window.ucInsertSnippet('Run game_craft_audit on the attached Godot project folder. ')"><span>🎯 Ori/HK Craft Audit</span></button>
+      `;
+    } else if (kind === "browser") {
+      pane.innerHTML = `<div style="font-size:0.71rem;color:#94a3b8;padding:4px;">Checking connected browser tabs…</div>`;
+      try {
+        const res = await apiJson("/api/computer-use/panelflow-control", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "browser_bridge_tabs", params: {} }),
+        });
+        const tabs = res.tabs || [];
+        pane.innerHTML = tabs.length
+          ? tabs
+              .map(
+                (t) =>
+                  `<button type="button" class="uc-fs-row" onclick="window.ucInsertSnippet('[Browser Tab: ${esc(t.provider_id || t.url || "tab")}] ')"><span>🌐 ${esc(t.provider_id || "Tab")}</span><span style="color:#86efac;font-size:0.68rem;">connected</span></button>`
+              )
+              .join("")
+          : `<div style="font-size:0.71rem;color:#94a3b8;padding:4px;">No Chrome Web Bridge tabs attached right now.</div>`;
+      } catch {
+        pane.innerHTML = `<div style="font-size:0.71rem;color:#fca5a5;padding:4px;">Unable to query browser tabs.</div>`;
+      }
+    }
+  };
+
+  window.ucInsertSnippet = function (txt) {
+    const inp = el("ucPromptInput");
+    if (!inp) return;
+    inp.value = (inp.value ? inp.value + " " : "") + txt;
+    window.ucAutoResize(inp);
+    inp.focus();
+    window.ucCloseAddContextMenu();
+  };
+
+  window.ucOpenFsModal = async function () {
+    window.ucCloseAddContextMenu();
+    const modal = el("ucFsModal");
+    if (!modal) return;
+    modal.style.display = "flex";
+    const cur = (state.workspaceDir || state.activeProfile?.workspace_dir || "").trim();
+    await window.ucFsBrowse(cur);
+    const projRow = el("ucFsProjectsRow");
+    const projList = el("ucFsProjectsList");
+    if (projRow && projList) {
+      try {
+        const projects = await apiJson("/api/game-studio/projects");
+        if (Array.isArray(projects) && projects.length) {
+          projRow.style.display = "flex";
+          projList.innerHTML = projects
+            .slice(0, 8)
+            .map(
+              (p) =>
+                `<button type="button" class="uc-chip-btn" onclick="window.ucFsSelectProjectPath('${esc(p.root_dir)}')" title="${esc(p.root_dir)}">🎮 ${esc(p.title)}</button>`
+            )
+            .join("");
+        } else {
+          projRow.style.display = "none";
+        }
+      } catch {
+        projRow.style.display = "none";
+      }
+    }
+  };
+
+  window.ucCloseFsModal = function () {
+    const modal = el("ucFsModal");
+    if (modal) modal.style.display = "none";
+  };
+
+  window.ucFsBrowse = async function (pathStr) {
+    const box = el("ucFsEntries");
+    const lbl = el("ucFsCurPath");
+    if (box) box.innerHTML = `<div style="padding:10px;color:#94a3b8;font-size:0.75rem;">Loading…</div>`;
+    try {
+      const data = await apiJson(`/api/computer-use/fs/browse?path=${encodeURIComponent(pathStr || "")}`);
+      state.fsBrowsePath = data.path || "";
+      state.fsParentPath = data.parent || "";
+      if (lbl) lbl.textContent = data.path || "My Computer (Drives)";
+      if (box) {
+        const rows = data.entries || [];
+        box.innerHTML = rows.length
+          ? rows
+              .map((e) => {
+                if (e.is_dir) {
+                  const tag = e.is_godot_project ? `<span style="color:#86efac;font-size:0.68rem;">Godot Project</span>` : e.is_drive ? `<span style="color:#93c5fd;font-size:0.68rem;">Drive</span>` : "";
+                  return `<button type="button" class="uc-fs-row" onclick="window.ucFsBrowse('${esc(e.path)}')"><span>📁 ${esc(e.name)}</span>${tag}</button>`;
+                }
+                const icon = e.kind === "audio" ? "🔊" : e.kind === "image" ? "🖼️" : e.kind === "video" ? "🎬" : "📄";
+                return `<button type="button" class="uc-fs-row" onclick="window.ucFsPickModalFile('${esc(e.path)}','${esc(e.kind || "file")}','${esc(e.name)}')"><span>${icon} ${esc(e.name)}</span><span style="color:#64748b;font-size:0.68rem;">Attach</span></button>`;
+              })
+              .join("")
+          : `<div style="padding:12px;color:#64748b;font-size:0.75rem;">Folder is empty.</div>`;
+      }
+    } catch (err) {
+      if (box) box.innerHTML = `<div style="padding:12px;color:#fca5a5;font-size:0.75rem;">${esc(err.message)}</div>`;
+    }
+  };
+
+  window.ucFsGoUp = function () {
+    window.ucFsBrowse(state.fsParentPath || "");
+  };
+
+  window.ucFsPickModalFile = function (pathStr, kind, name) {
+    window.ucAddContextItem({ kind, path: pathStr, name });
+    showToast(`Attached ${name}`);
+  };
+
+  window.ucFsSelectProjectPath = async function (pathStr) {
+    await _applySelectedWorkspaceDir(pathStr);
+    window.ucCloseFsModal();
+  };
+
+  window.ucFsSelectCurrentDir = async function () {
+    if (!state.fsBrowsePath) {
+      showToast("Open a drive or folder first.");
+      return;
+    }
+    await _applySelectedWorkspaceDir(state.fsBrowsePath);
+    window.ucCloseFsModal();
+  };
+
+  async function _loadAiStudioSettings(includeUsage = false) {
+    try {
+      const s = await apiJson(`/api/ai-studio/settings${includeUsage ? "?include_usage=true" : ""}`);
+      state.agyStatus = s;
+      return s;
+    } catch {
+      return null;
+    }
+  }
+
+  function _syncCustomProviderSelectOptions() {
+    const sel = el("ucTargetProvider");
+    if (!sel) return;
+    const saved = Array.isArray(state.agyStatus?.providers) ? state.agyStatus.providers : [];
+    const curVal = sel.value;
+    Array.from(sel.querySelectorAll('option[data-custom-gw="1"]')).forEach((o) => o.remove());
+    for (const p of saved) {
+      if (!p || !p.provider_id || p.provider_id === "freellmapi") continue;
+      if (Array.from(sel.options).some((o) => o.value === p.provider_id)) continue;
+      const opt = document.createElement("option");
+      opt.value = p.provider_id;
+      opt.dataset.customGw = "1";
+      opt.textContent = `🔌 ${p.provider_id}${p.models?.[0] ? ` (${p.models[0]})` : ""}`;
+      sel.insertBefore(opt, sel.querySelector('option[value="zimage_turbo"]') || null);
+    }
+    if (curVal && Array.from(sel.options).some((o) => o.value === curVal)) sel.value = curVal;
+    _syncModelSelectOptions();
+  }
+
+  function _modelsForProvider(pid) {
+    if (!pid) return [];
+    state.fetchedModels = state.fetchedModels || {};
+    if (Array.isArray(state.fetchedModels[pid]) && state.fetchedModels[pid].length) {
+      return state.fetchedModels[pid];
+    }
+    if (pid === "antigravity" || pid === "agy" || (pid === "sdk" && !state.agyStatus?.sdk_has_key)) {
+      const ms = (state.agyStatus?.antigravity_cli?.models || []).map((m) => m.id || m);
+      return ms.length ? ms : ["gemini-4-hydrogen-high", "gemini-4-hydrogen-xhigh", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-low"];
+    }
+    if (pid === "sdk") {
+      return [state.agyStatus?.sdk_model || "gemini-2.5-pro", "gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-pro-preview"].filter((v, i, a) => a.indexOf(v) === i);
+    }
+    if (pid === "opencode") {
+      const ms = (state.agyStatus?.opencode_cli?.models || []).map((m) => m.id || m);
+      return ms.length ? ms : ["freellmapi/auto", "opencode-go/gemini-4-argon", "opencode/big-pickle", "claude-agent/sonnet"];
+    }
+    const saved = (state.agyStatus?.providers || []).find((x) => x.provider_id === pid);
+    if (saved && Array.isArray(saved.models) && saved.models.length) {
+      return saved.models;
+    }
+    const preset = (state.agyStatus?.provider_presets || []).find((x) => x.provider_id === pid);
+    if (preset && Array.isArray(preset.models) && preset.models.length) {
+      return preset.models;
+    }
+    return [];
+  }
+
+  function _syncModelSelectOptions() {
+    const provSel = el("ucTargetProvider");
+    const modSel = el("ucTargetModel");
+    const refBtn = el("ucRefreshModelsBtn");
+    if (!provSel || !modSel) return;
+    const pid = provSel.value;
+    const models = _modelsForProvider(pid);
+    const showRefresh = ["openrouter", "opencode_go", "opencode_zen", "freellmapi", "groq"].includes(pid) ||
+      (state.agyStatus?.providers || []).some((x) => x.provider_id === pid);
+    if (refBtn) refBtn.style.display = showRefresh ? "inline-flex" : "none";
+    if (!models.length) {
+      modSel.style.display = "none";
+      modSel.innerHTML = "";
+      return;
+    }
+    const prev = modSel.dataset[`last_${pid}`] || modSel.value;
+    modSel.innerHTML = models.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("");
+    if (prev && models.includes(prev)) {
+      modSel.value = prev;
+    } else if (pid === "antigravity" && state.agyStatus?.agy_model && models.includes(state.agyStatus.agy_model)) {
+      modSel.value = state.agyStatus.agy_model;
+    } else if (pid === "opencode" && state.agyStatus?.opencode_model && models.includes(state.agyStatus.opencode_model)) {
+      modSel.value = state.agyStatus.opencode_model;
+    }
+    modSel.style.display = "inline-block";
+    if (pid === "openrouter" && models.length <= 10 && !state._openrouterAutoFetched) {
+      state._openrouterAutoFetched = true;
+      void window.ucRefreshProviderModels("openrouter", { quiet: true });
+    }
+  }
+
+  function _populateSettingsModal(s) {
+    if (!s) return;
+    const cli = s.antigravity_cli || {};
+    const oc = s.opencode_cli || {};
+    const badge = el("ucSetCliBadge");
+    if (badge) {
+      const agyTxt = cli.installed
+        ? `agy ${cli.signed_in_profile ? "signed in" : "installed"}`
+        : "agy not installed";
+      const ocTxt = oc.installed
+        ? `opencode ${oc.auth_configured ? "authenticated" : "installed"}`
+        : "opencode not installed";
+      badge.textContent = `${agyTxt} · ${ocTxt}`;
+      badge.style.color = cli.installed || oc.installed ? "#86efac" : "#fca5a5";
+    }
+    if (el("ucSetAgyEnabled")) el("ucSetAgyEnabled").checked = Boolean(s.agy_enabled);
+    const modSel = el("ucSetAgyModel");
+    if (modSel && Array.isArray(cli.models) && cli.models.length) {
+      modSel.innerHTML = cli.models.map((m) => `<option value="${esc(m.id)}">${esc(m.label || m.id)}</option>`).join("");
+    }
+    if (modSel && s.agy_model) modSel.value = s.agy_model;
+    if (el("ucSetAgyEffort") && s.agy_effort) el("ucSetAgyEffort").value = s.agy_effort;
+
+    const ocBadge = el("ucSetOcBadge");
+    if (ocBadge) {
+      const plugins = Array.isArray(oc.plugins) && oc.plugins.length ? ` · plugins: ${oc.plugins.join(", ")}` : "";
+      ocBadge.textContent = oc.installed
+        ? `${oc.auth_configured ? "Auth ready" : "Installed"}${plugins}`
+        : "opencode CLI not found";
+      ocBadge.style.color = oc.installed ? "#7dd3fc" : "#fca5a5";
+    }
+    if (el("ucSetOcEnabled")) el("ucSetOcEnabled").checked = Boolean(s.opencode_enabled);
+    const ocSel = el("ucSetOcModel");
+    if (ocSel && Array.isArray(oc.models) && oc.models.length) {
+      ocSel.innerHTML = oc.models.map((m) => `<option value="${esc(m.id)}">${esc(m.label || m.id)}</option>`).join("");
+    }
+    if (ocSel && s.opencode_model && !String(s.opencode_model).startsWith("freellmapi/")) {
+      if (!Array.from(ocSel.options).some((o) => o.value === s.opencode_model)) {
+        ocSel.innerHTML += `<option value="${esc(s.opencode_model)}">${esc(s.opencode_model)}</option>`;
+      }
+      ocSel.value = s.opencode_model;
+    }
+    const ocStatus = el("ucSetOcStatus");
+    const ocClrBtn = el("ucSetClearOcBtn");
+    if (ocStatus) {
+      ocStatus.textContent = s.opencode_has_key
+        ? "Key stored (DPAPI encrypted)"
+        : (oc.auth_configured ? "CLI auth ready (key optional)" : "Not stored");
+      ocStatus.style.color = s.opencode_has_key || oc.auth_configured ? "#86efac" : "#94a3b8";
+    }
+    if (ocClrBtn) ocClrBtn.style.display = s.opencode_has_key ? "inline-flex" : "none";
+
+    if (el("ucSetSmartRouting")) el("ucSetSmartRouting").checked = s.smart_routing_enabled !== false;
+    if (el("ucSetBrainMode") && s.default_brain_mode) el("ucSetBrainMode").value = s.default_brain_mode;
+    _renderCrewAgentsConfig(s);
+
+    const uStatus = el("ucSetUnifiedStatus");
+    const uClrBtn = el("ucSetClearUnifiedBtn");
+    const hasUnified = Boolean(s.unified_has_key || s.cloud_llm?.has_api_key);
+    if (uStatus) {
+      uStatus.textContent = hasUnified ? "Stored / Active" : "Not stored";
+      uStatus.style.color = hasUnified ? "#86efac" : "#94a3b8";
+    }
+    if (uClrBtn) uClrBtn.style.display = s.unified_has_key ? "inline-flex" : "none";
+    if (el("ucSetUnifiedPreset") && s.unified_preset) el("ucSetUnifiedPreset").value = s.unified_preset;
+    const presetObj = (s.provider_presets || []).find((p) => p.id === (s.unified_preset || "freellmapi_local"));
+    if (el("ucSetUnifiedEndpoint")) {
+      el("ucSetUnifiedEndpoint").value = s.cloud_llm?.endpoint_url || presetObj?.endpoint || "http://localhost:3001/v1";
+    }
+    if (el("ucSetUnifiedModel")) {
+      el("ucSetUnifiedModel").value = s.cloud_llm?.model_name || presetObj?.default_model || "auto";
+    }
+
+    const sdkStatus = el("ucSetSdkStatus");
+    const clrBtn = el("ucSetClearSdkBtn");
+    if (sdkStatus) {
+      sdkStatus.textContent = s.sdk_has_key ? "Stored (DPAPI encrypted)" : "Not stored";
+      sdkStatus.style.color = s.sdk_has_key ? "#86efac" : "#94a3b8";
+    }
+    if (clrBtn) clrBtn.style.display = s.sdk_has_key ? "inline-flex" : "none";
+    if (el("ucSetSdkModel") && s.sdk_model) el("ucSetSdkModel").value = s.sdk_model;
+
+    const provHost = el("ucSetProvidersList");
+    if (provHost) {
+      const provs = Array.isArray(s.providers) ? s.providers : [];
+      provHost.innerHTML = provs.length
+        ? provs
+            .map(
+              (p) => `
+          <div class="uc-dec-item" style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <div style="min-width:0;">
+              <div style="font-weight:700;color:#e2e8f0;">${esc(p.provider_id)} <span style="font-weight:400;color:${p.has_key ? "#86efac" : "#94a3b8"};font-size:0.68rem;">· ${p.has_key ? "key stored" : "no key"} · ${p.local ? "local" : "cloud"} · ${(p.models || []).length} models</span></div>
+              <div style="font-size:0.66rem;color:#94a3b8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(p.endpoint)} · ${(p.models || []).slice(0, 4).join(", ") || "no models"}</div>
+            </div>
+            <div style="display:flex;gap:4px;flex-shrink:0;">
+              <button type="button" class="uc-chip-btn" onclick="window.ucRefreshProviderModels('${esc(p.provider_id)}')">🔄 Models</button>
+              <button type="button" class="uc-chip-btn" onclick="window.ucTestCustomProvider('${esc(p.provider_id)}')">Test</button>
+              <button type="button" class="uc-chip-btn" onclick="window.ucDeleteCustomProvider('${esc(p.provider_id)}')">✕</button>
+            </div>
+          </div>`
+            )
+            .join("")
+        : `<div style="font-size:0.71rem;color:#64748b;">No custom/free providers saved yet. Click ⚡ Auto-Detect or add one below.</div>`;
+    }
+    _syncCustomProviderSelectOptions();
+
+    const usageEl = el("ucSetUsageOut");
+    if (usageEl) {
+      if (cli.usage_text) {
+        usageEl.style.display = "block";
+        usageEl.textContent = cli.usage_text;
+      } else {
+        usageEl.style.display = "none";
+      }
+    }
+
+    const mcpHost = el("ucSetMcpList");
+    if (mcpHost) {
+      const configured = (s.mcp_servers || []).map((m) => ({ ...m, isConfigured: true }));
+      const presets = (s.mcp_presets || []).map((p) => ({ ...p, isConfigured: false, enabled: false }));
+      const all = [...configured, ...presets];
+      mcpHost.innerHTML = all.length
+        ? all
+            .map(
+              (m) => `
+          <div class="uc-dec-item" style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <div style="min-width:0;">
+              <div style="font-weight:700;color:#e2e8f0;">${esc(m.id)} <span style="font-weight:400;color:#94a3b8;font-size:0.68rem;">${esc(m.command || "")}</span></div>
+              <div style="font-size:0.67rem;color:#94a3b8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(m.description || "")}</div>
+            </div>
+            <button type="button" class="uc-chip-btn" onclick="window.ucToggleMcpPreset('${esc(m.id)}', ${m.isConfigured && m.enabled ? "false" : "true"})">${m.isConfigured && m.enabled ? "✓ Enabled" : "Enable"}</button>
+          </div>`
+            )
+            .join("")
+        : `<div style="font-size:0.72rem;color:#64748b;">No MCP presets available.</div>`;
+    }
+  }
+
+  window.ucOpenSettingsModal = async function () {
+    const modal = el("ucSettingsModal");
+    if (!modal) return;
+    modal.style.display = "flex";
+    const s = await _loadAiStudioSettings(true);
+    _populateSettingsModal(s);
+  };
+
+  window.ucCloseSettingsModal = function () {
+    const modal = el("ucSettingsModal");
+    if (modal) modal.style.display = "none";
+  };
+
+  window.ucAutoConfigure = async function () {
+    showToast("Detecting Antigravity, OpenCode & Free LLM API…");
+    try {
+      const res = await apiJson("/api/ai-studio/auto-configure", { method: "POST" });
+      if (res.settings) {
+        state.agyStatus = res.settings;
+        _populateSettingsModal(res.settings);
+      }
+      renderProviderHealth();
+      const chg = res.summary?.changes || [];
+      showToast(chg.length ? `Auto-configured: ${chg.join(" · ")}` : "All detected providers are already configured");
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  window.ucOnUnifiedPresetChange = function (presetId) {
+    const presets = state.agyStatus?.provider_presets || [];
+    const found = presets.find((p) => p.id === presetId);
+    if (!found) return;
+    if (el("ucSetUnifiedEndpoint")) el("ucSetUnifiedEndpoint").value = found.endpoint || "";
+    if (el("ucSetUnifiedModel")) el("ucSetUnifiedModel").value = found.default_model || "";
+  };
+
+  window.ucCheckAntigravityUsage = async function () {
+    const badge = el("ucSetCliBadge");
+    if (badge) badge.textContent = "Checking Antigravity CLI models & quota…";
+    try {
+      const s = await apiJson("/api/ai-studio/settings?include_usage=true");
+      state.agyStatus = s;
+      _populateSettingsModal(s);
+      showToast("Subscription status & models refreshed");
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  function _agentRouteProviderOptions() {
+    const base = [
+      { id: "auto", label: "🧠 Smart Auto (by task)" },
+      { id: "antigravity", label: "✨ Antigravity (Sub)" },
+      { id: "opencode", label: "⚡ OpenCode CLI (Go/Zen)" },
+      { id: "opencode_go", label: "🚀 OpenCode Go Gateway" },
+      { id: "openrouter", label: "🌐 OpenRouter" },
+      { id: "freellmapi", label: "🆓 Free LLM API" },
+      { id: "sdk", label: "🧬 Antigravity SDK" },
+      { id: "ollama", label: "🦙 Ollama Local" },
+    ];
+    for (const p of state.agyStatus?.providers || []) {
+      if (p?.provider_id && !base.some((b) => b.id === p.provider_id)) {
+        base.push({ id: p.provider_id, label: `🔌 ${p.provider_id}` });
+      }
+    }
+    return base;
+  }
+
+  function _renderCrewAgentsConfig(s) {
+    const host = el("ucSetCrewAgentsList");
+    if (!host) return;
+    const roles = Array.isArray(s?.crew_agents) ? s.crew_agents : [];
+    const routes = s?.agent_routes || {};
+    const provOpts = _agentRouteProviderOptions();
+    host.innerHTML = roles
+      .map((r) => {
+        const cur = routes[r.id] || { strategy: "auto", provider_id: "auto", model: "" };
+        const selPid = cur.strategy === "fixed" && cur.provider_id ? cur.provider_id : "auto";
+        const models = selPid === "auto" ? [] : _modelsForProvider(selPid);
+        const selMdl = cur.model || "";
+        const optHtml = provOpts
+          .map((o) => `<option value="${esc(o.id)}"${o.id === selPid ? " selected" : ""}>${esc(o.label)}</option>`)
+          .join("");
+        const mdlOpts = selPid === "auto"
+          ? `<option value="">Auto-pick (${esc(r.default_tier || "smart")})</option>`
+          : (models.includes(selMdl) || !selMdl ? models : [selMdl, ...models])
+              .map((m) => `<option value="${esc(m)}"${m === selMdl ? " selected" : ""}>${esc(m)}</option>`)
+              .join("") || `<option value="${esc(selMdl)}">${esc(selMdl || "default")}</option>`;
+        return `
+          <div class="uc-dec-item" data-agent-route-row="${esc(r.id)}" style="display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:6px;align-items:center;">
+            <div style="min-width:0;">
+              <div style="font-size:0.73rem;font-weight:700;color:#f1f5f9;">${esc(r.title)} <span style="font-weight:400;color:#94a3b8;font-size:0.65rem;">(${esc(r.crew)})</span></div>
+              <div style="font-size:0.64rem;color:#94a3b8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(r.purpose || "")}</div>
+            </div>
+            <select class="uc-input uc-ar-provider" data-role="${esc(r.id)}" onchange="window.ucOnAgentRouteProviderChange('${esc(r.id)}', this.value)">${optHtml}</select>
+            <select class="uc-input uc-ar-model" data-role="${esc(r.id)}" ${selPid === "auto" ? "disabled" : ""}>${mdlOpts}</select>
+          </div>`;
+      })
+      .join("");
+  }
+
+  window.ucOnAgentRouteProviderChange = function (roleId, pid) {
+    const mdlSel = document.querySelector(`.uc-ar-model[data-role="${roleId}"]`);
+    if (!mdlSel) return;
+    if (!pid || pid === "auto") {
+      mdlSel.innerHTML = `<option value="">Auto-pick by task</option>`;
+      mdlSel.disabled = true;
+      return;
+    }
+    const models = _modelsForProvider(pid);
+    mdlSel.disabled = false;
+    mdlSel.innerHTML = models.length
+      ? models.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("")
+      : `<option value="auto">default</option>`;
+  };
+
+  window.ucResetAgentRoutesAuto = function () {
+    document.querySelectorAll(".uc-ar-provider").forEach((s) => {
+      s.value = "auto";
+      window.ucOnAgentRouteProviderChange(s.dataset.role, "auto");
+    });
+    if (el("ucSetSmartRouting")) el("ucSetSmartRouting").checked = true;
+    showToast("All crew agents reset to Smart Auto token saving");
+  };
+
+  window.ucRefreshOpenCodeCliModels = async function () {
+    showToast("Refreshing OpenCode Go / Zen models…");
+    try {
+      const res = await apiJson("/api/ai-studio/opencode/status?include_models=true");
+      if (state.agyStatus) {
+        state.agyStatus.opencode_cli = res;
+        state.agyStatus.opencode_has_key = res.opencode_has_key;
+      }
+      const ocSel = el("ucSetOcModel");
+      if (ocSel && Array.isArray(res.models) && res.models.length) {
+        ocSel.innerHTML = res.models.map((m) => `<option value="${esc(m.id)}">${esc(m.label || m.id)}</option>`).join("");
+      }
+      showToast(`Loaded ${(res.models || []).length} OpenCode Go/Zen models`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  window.ucSaveSettings = async function () {
+    const agentRoutes = {};
+    document.querySelectorAll(".uc-ar-provider").forEach((provEl) => {
+      const roleId = provEl.dataset.role;
+      if (!roleId) return;
+      const pid = provEl.value || "auto";
+      const mdlEl = document.querySelector(`.uc-ar-model[data-role="${roleId}"]`);
+      const mdl = mdlEl && !mdlEl.disabled ? (mdlEl.value || "") : "";
+      if (pid === "auto") {
+        agentRoutes[roleId] = { strategy: "auto", provider_id: "auto", model: "" };
+      } else {
+        agentRoutes[roleId] = { strategy: "fixed", provider_id: pid, model: mdl };
+      }
+    });
+    const body = {
+      agy_enabled: Boolean(el("ucSetAgyEnabled")?.checked),
+      agy_model: el("ucSetAgyModel")?.value || "gemini-4-hydrogen-high",
+      agy_effort: el("ucSetAgyEffort")?.value || "medium",
+      opencode_enabled: Boolean(el("ucSetOcEnabled")?.checked),
+      opencode_model: el("ucSetOcModel")?.value || "opencode-go/gemini-4-argon",
+      sdk_model: el("ucSetSdkModel")?.value || "gemini-2.5-pro",
+      default_brain_mode: el("ucSetBrainMode")?.value || "lean_company",
+      smart_routing_enabled: Boolean(el("ucSetSmartRouting")?.checked),
+      agent_routes: agentRoutes,
+      unified_preset: el("ucSetUnifiedPreset")?.value || "freellmapi_local",
+      unified_endpoint: (el("ucSetUnifiedEndpoint")?.value || "").trim() || undefined,
+      unified_model: (el("ucSetUnifiedModel")?.value || "").trim() || undefined,
+    };
+    const keyVal = (el("ucSetSdkKey")?.value || "").trim();
+    if (keyVal) body.sdk_key = keyVal;
+    const ocKeyVal = (el("ucSetOcKey")?.value || "").trim();
+    if (ocKeyVal) body.opencode_key = ocKeyVal;
+    const uKeyVal = (el("ucSetUnifiedKey")?.value || "").trim();
+    if (uKeyVal) body.unified_key = uKeyVal;
+    try {
+      const updated = await apiJson("/api/ai-studio/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (el("ucSetSdkKey")) el("ucSetSdkKey").value = "";
+      if (el("ucSetOcKey")) el("ucSetOcKey").value = "";
+      if (el("ucSetUnifiedKey")) el("ucSetUnifiedKey").value = "";
+      state.agyStatus = updated;
+      _populateSettingsModal(updated);
+      renderProviderHealth();
+      showToast("All AI Studio & Provider settings saved");
+      window.ucCloseSettingsModal();
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  window.ucClearOpenCodeKey = async function () {
+    try {
+      const updated = await apiJson("/api/ai-studio/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clear_opencode_key: true }),
+      });
+      state.agyStatus = updated;
+      _populateSettingsModal(updated);
+      renderProviderHealth();
+      showToast("OpenCode API key cleared");
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  window.ucClearSdkKey = async function () {
+    try {
+      const updated = await apiJson("/api/ai-studio/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clear_sdk_key: true }),
+      });
+      state.agyStatus = updated;
+      _populateSettingsModal(updated);
+      renderProviderHealth();
+      showToast("SDK key cleared");
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  window.ucClearUnifiedKey = async function () {
+    try {
+      const updated = await apiJson("/api/ai-studio/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clear_unified_key: true }),
+      });
+      state.agyStatus = updated;
+      _populateSettingsModal(updated);
+      showToast("Unified key cleared");
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  window.ucAddCustomProvider = async function () {
+    const pid = (el("ucSetCustId")?.value || "").trim();
+    const kind = el("ucSetCustKind")?.value || "openai_compatible";
+    const endpoint = (el("ucSetCustEndpoint")?.value || "").trim();
+    const models = (el("ucSetCustModels")?.value || "")
+      .split(",")
+      .map((x) => x.trim())
+      .filter(Boolean);
+    const api_key = (el("ucSetCustKey")?.value || "").trim() || undefined;
+    if (!pid || !endpoint) {
+      showToast("Enter Provider ID and Endpoint URL");
+      return;
+    }
+    try {
+      await apiJson(`/api/ai-studio/providers/${encodeURIComponent(pid)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind, endpoint, models, local: /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/i.test(endpoint), api_key, set_as_global_cloud: false }),
+      });
+      if (el("ucSetCustId")) el("ucSetCustId").value = "";
+      if (el("ucSetCustEndpoint")) el("ucSetCustEndpoint").value = "";
+      if (el("ucSetCustModels")) el("ucSetCustModels").value = "";
+      if (el("ucSetCustKey")) el("ucSetCustKey").value = "";
+      const refreshed = await _loadAiStudioSettings(false);
+      _populateSettingsModal(refreshed);
+      renderProviderHealth();
+      showToast(`Saved provider '${pid}'`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  window.ucTestCustomProvider = async function (pid) {
+    showToast(`Testing ${pid}…`);
+    try {
+      const res = await apiJson(`/api/ai-studio/providers/${encodeURIComponent(pid)}/test`, { method: "POST" });
+      showToast(res.ok ? `${pid} connected (${res.latency_ms} ms)` : `${pid} failed: ${res.error || "error"}`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  window.ucRefreshProviderModels = async function (pid, opts = {}) {
+    if (!pid) return;
+    if (!opts.quiet) showToast(`Fetching live models for ${pid}…`);
+    try {
+      const payload = {
+        save: opts.save !== false,
+        limit: 250,
+      };
+      if (opts.endpoint) payload.endpoint = opts.endpoint;
+      if (opts.api_key) payload.api_key = opts.api_key;
+      const res = await apiJson(`/api/ai-studio/providers/${encodeURIComponent(pid)}/refresh-models`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok && Array.isArray(res.models) && res.models.length) {
+        state.fetchedModels = state.fetchedModels || {};
+        state.fetchedModels[pid] = res.models;
+        const refreshed = await _loadAiStudioSettings(false);
+        _populateSettingsModal(refreshed);
+        renderProviderHealth();
+        _syncModelSelectOptions();
+        if (!opts.quiet) showToast(`Loaded ${res.models.length} of ${res.total || res.models.length} models for ${pid}`);
+      } else if (!opts.quiet) {
+        showToast(res.error || `No models returned for ${pid}`);
+      }
+      return res;
+    } catch (err) {
+      if (!opts.quiet) showToast(err.message);
+      return null;
+    }
+  };
+
+  window.ucRefreshActiveModels = async function () {
+    const pid = el("ucTargetProvider")?.value;
+    if (pid) await window.ucRefreshProviderModels(pid);
+  };
+
+  window.ucFetchPresetModels = async function () {
+    const presetId = el("ucSetUnifiedPreset")?.value || "openrouter_free";
+    const preset = (state.agyStatus?.provider_presets || []).find((p) => p.id === presetId);
+    const pid = preset?.provider_id || "openrouter";
+    const endpoint = (el("ucSetUnifiedEndpoint")?.value || preset?.endpoint || "").trim();
+    const api_key = (el("ucSetUnifiedKey")?.value || "").trim() || undefined;
+    const outEl = el("ucSetFetchedModelsOut");
+    if (outEl) {
+      outEl.style.display = "block";
+      outEl.style.color = "#7dd3fc";
+      outEl.textContent = `Fetching live models from ${endpoint}…`;
+    }
+    const res = await window.ucRefreshProviderModels(pid, { endpoint, api_key, save: true, quiet: true });
+    if (outEl) {
+      if (res?.ok && res.models?.length) {
+        outEl.style.color = "#86efac";
+        outEl.textContent = `Loaded ${res.models.length} models (total ${res.total || res.models.length}). Sample: ${res.models.slice(0, 6).join(", ")}`;
+        if (el("ucSetUnifiedModel") && !el("ucSetUnifiedModel").value.trim()) {
+          el("ucSetUnifiedModel").value = res.models[0];
+        }
+      } else {
+        outEl.style.color = "#fca5a5";
+        outEl.textContent = res?.error || "Could not fetch /models from endpoint.";
+      }
+    }
+  };
+
+  window.ucDeleteCustomProvider = async function (pid) {
+    if (!window.confirm(`Remove provider '${pid}' and its stored key?`)) return;
+    try {
+      await apiJson(`/api/ai-studio/providers/${encodeURIComponent(pid)}`, { method: "DELETE" });
+      const refreshed = await _loadAiStudioSettings(false);
+      _populateSettingsModal(refreshed);
+      renderProviderHealth();
+      showToast(`Removed provider '${pid}'`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  window.ucToggleMcpPreset = async function (serverId, enable) {
+    const cur = await _loadAiStudioSettings(false);
+    const all = [...(cur?.mcp_servers || []), ...(cur?.mcp_presets || [])];
+    const target = all.find((x) => x.id === serverId);
+    if (!target) return;
+    try {
+      await apiJson(`/api/ai-studio/mcp-servers/${encodeURIComponent(serverId)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          command: target.command,
+          args: target.args || [],
+          env: target.env || {},
+          description: target.description || "",
+          enabled: Boolean(enable),
+        }),
+      });
+      const refreshed = await _loadAiStudioSettings(false);
+      _populateSettingsModal(refreshed);
+      showToast(`MCP ${serverId} ${enable ? "enabled" : "disabled"}`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  window.ucFsNewFolder = async function () {
+    if (!state.fsBrowsePath) {
+      showToast("Navigate into a drive (e.g. D:\\ or E:\\) first.");
+      return;
+    }
+    const name = window.prompt(`Create new folder inside ${state.fsBrowsePath}:`, "");
+    if (!name || !name.trim()) return;
+    try {
+      const res = await apiJson("/api/computer-use/fs/mkdir", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ parent_path: state.fsBrowsePath, folder_name: name.trim() }),
+      });
+      showToast(`Created folder: ${res.name}`);
+      await window.ucFsBrowse(res.path);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  window.ucLaunchAutonomousCrew = window.ucLaunchOvernightCrew = async function () {
+    const inp = el("ucPromptInput");
+    let brief = (inp?.value || "").trim();
+    if (!brief) {
+      const entered = window.prompt(
+        "Describe the 2D game brief or inspiration (non-copying research -> Ori/Hollow-Knight craft -> Godot 4.7+ build -> Auto-Rework QA -> Delivery Report):",
+        "Research atmospheric precision-platformer pacing & combat feel (no copying), build an original 2D metroidvania vertical slice with crisp movement and -14 LUFS audio."
+      );
+      if (!entered || !entered.trim()) return;
+      brief = entered.trim();
+    }
+    try {
+      setLiveStatus("Dispatching 12-Employee 2D Game Studio (Lean Token Mode -> Autonomous Build)...", "info", {
+        kind: "text",
+        provider: "game_director",
+        agentRole: "game_director",
+        agentTitle: "Game Director (CEO)",
+      });
+      const res = await apiJson("/api/game-studio/launch-autonomous", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          brief,
+          target_dir: (state.workspaceDir || state.activeProfile?.workspace_dir || "").trim(),
+          prefer_frontier: true,
+          brain_mode: "lean_company",
+          lean_tokens: true,
+        }),
+      });
+      setLiveStatus("");
+      if (inp) { inp.value = ""; window.ucAutoResize(inp); }
+      if (res.project?.root_dir) {
+        state.workspaceDir = res.project.root_dir;
+        renderWorkspaceButton();
+      }
+      showToast(`🚀 Studio Crew launched (Lean Mode): ${res.project?.title || "Project"} (WO ${res.work_order_id})`);
+      const col = el("ucMsgCol");
+      if (col) {
+        const notice = document.createElement("div");
+        notice.className = "uc-row-assistant";
+        notice.innerHTML = `
+          <div class="uc-asst-head">
+            <div class="uc-asst-id">
+              <span class="uc-dot" style="background:#8b5cf6;width:8px;height:8px;"></span>
+              <span>12-Employee 2D Game Studio</span>
+              <span class="uc-agent-pill is-working">⚡ Lean Token Mode (${esc(res.brain_mode || "lean_company")})</span>
+            </div>
+          </div>
+          <div class="uc-asst-body">
+            <b>Launched autonomous company pipeline (<code>${esc(res.template)}</code>)</b><br/>
+            • <b>Project:</b> ${esc(res.project?.title || "")} (<code>${esc(res.project_id)}</code>)<br/>
+            • <b>Work Order:</b> <code>${esc(res.work_order_id)}</code> · <b>Job:</b> <code>${esc(res.job_id)}</code><br/>
+            • <b>Workspace:</b> <code>${esc(res.project?.root_dir || "")}</code><br/>
+            • Pipeline: 0-token pre-scaffold → silent independent work (dependency-only comms) → Craft Audit + Auto-Rework QA → <code>docs/DELIVERY_REPORT.md</code>
+          </div>`;
+        col.appendChild(notice);
+      }
+    } catch (err) {
+      setLiveStatus(`Studio Crew launch error: ${err.message}`, "err");
+    }
+  };
+
+  window.ucPickWorkspaceDir = async function () {
+    window.ucCloseAddContextMenu();
+    const cur = (state.workspaceDir || state.activeProfile?.workspace_dir || "").trim();
+    try {
+      const res = await apiJson("/api/computer-use/fs/pick-folder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ initial_dir: cur, title: "Choose Existing or New Project Folder" }),
+      });
+      if (res.cancelled || !res.path) return;
+      await _applySelectedWorkspaceDir(String(res.path).trim());
+    } catch (err) {
+      showToast(`Opening in-app folder browser (${err.message})`);
+      window.ucOpenFsModal();
+    }
+  };
+
   window.ucSetMode = function (mode) {
     state.mode = mode;
     document.querySelectorAll("#ucModePills .uc-mode-pill").forEach((b) => {
@@ -920,16 +2035,21 @@
       sel.value = "zimage_turbo";
     } else if (mode === "video" && sel) {
       sel.value = "google_flow";
-    } else if (mode === "text" && sel && (sel.value === "google_flow" || sel.value === "zimage_turbo")) {
-      sel.value = "chatgpt";
+    } else if ((mode === "text" || mode === "agent" || mode === "crew") && sel && (sel.value === "google_flow" || sel.value === "zimage_turbo")) {
+      sel.value = state.activeProfile?.default_provider || "antigravity";
     }
     syncFlowOptionsVisibility();
+    renderWorkspaceButton();
     if (inp) {
       inp.placeholder =
         mode === "image"
           ? "Describe an image to generate locally with Z-Image Turbo..."
           : mode === "video"
           ? "Describe a video scene to render via Google Flow..."
+          : mode === "crew"
+          ? "Give CrewAI a full project/game goal — Director, Architect, Devs & QA will collaborate, share knowledge & build files..."
+          : mode === "agent"
+          ? "Instruct active agent to create folders/files, edit code, search, run commands, or use MCP..."
           : "Message AI, paste an image, or drop a video... (Enter to send)";
     }
   };
@@ -1047,10 +2167,21 @@
 
   async function refreshBridgeHealth() {
     try {
-      const data = await apiJson("/api/browser-bridge/status");
+      const [data, agentRes, setRes] = await Promise.all([
+        apiJson("/api/browser-bridge/status"),
+        apiJson("/api/ai-studio/active-agent").catch(() => null),
+        apiJson("/api/ai-studio/settings").catch(() => null),
+      ]);
       state.bridgeProviders = data.providers || {};
+      if (agentRes && "active_agent" in agentRes) {
+        state.activeAgent = agentRes.active_agent || null;
+      }
+      if (setRes) {
+        state.agyStatus = setRes;
+      }
     } catch {}
     renderProviderHealth();
+    renderHeaderActiveAgent();
   }
 
   function renderProviderHealth() {
@@ -1065,7 +2196,56 @@
       let dot = "#475569";
       let tip = "Click to open tab";
       let cooled = false;
-      if (p.id === "ollama") {
+      if (p.id === "auto") {
+        const srOn = state.agyStatus?.smart_routing_enabled !== false;
+        dot = srOn ? "#fbbf24" : "#64748b";
+        tip = srOn
+          ? "Smart Auto (Token Saver ON) — routes easy Q&A to free/flash & hard coding to Frontier"
+          : "Smart Auto (OFF in Settings) — click to use adaptive routing";
+      } else if (p.id === "antigravity") {
+        const agyOn = Boolean(state.agyStatus?.agy_enabled);
+        const agyInstalled = Boolean(state.agyStatus?.antigravity_cli?.installed);
+        dot = agyOn && agyInstalled ? "#22c55e" : "#a78bfa";
+        tip = agyOn
+          ? `Antigravity Subscription ON (${state.agyStatus?.agy_model || "gemini-4-hydrogen-high"}) — click to select`
+          : "Antigravity Subscription OFF — click to enable in ⚙️ Settings";
+      } else if (p.id === "opencode") {
+        const ocOn = Boolean(state.agyStatus?.opencode_enabled);
+        const ocInst = Boolean(state.agyStatus?.opencode_cli?.installed);
+        dot = ocOn && ocInst ? "#22c55e" : "#38bdf8";
+        tip = ocOn
+          ? `OpenCode ON (${state.agyStatus?.opencode_model || "freellmapi/auto"}) — click to select`
+          : "OpenCode OFF — click to enable in ⚙️ Settings";
+      } else if (p.id === "opencode_go") {
+        const hasGo = (state.agyStatus?.providers || []).some((x) => x.provider_id === "opencode_go") || Boolean(state.agyStatus?.opencode_has_key);
+        dot = hasGo ? "#22c55e" : "#f472b6";
+        tip = hasGo
+          ? "OpenCode Go ready (opencode.ai/zen/go/v1) — click to select & pick models"
+          : "OpenCode Go not configured — add OpenCode API key in ⚙️ Settings";
+      } else if (p.id === "openrouter") {
+        const orProv = (state.agyStatus?.providers || []).find((x) => x.provider_id === "openrouter");
+        const hasOr = Boolean(orProv?.has_key) || Boolean(state.agyStatus?.cloud_llm?.provider_type === "openrouter" && state.agyStatus?.cloud_llm?.has_api_key);
+        dot = hasOr ? "#22c55e" : "#22d3ee";
+        tip = hasOr
+          ? `OpenRouter ready (${(orProv?.models || []).length || "live"} models) — click to select`
+          : "OpenRouter not configured — click to add OpenRouter API key in ⚙️ Settings";
+      } else if (p.id === "sdk") {
+        const hasSdk = Boolean(state.agyStatus?.sdk_has_key);
+        const hasAgySub = Boolean(state.agyStatus?.agy_enabled && state.agyStatus?.antigravity_cli?.installed);
+        dot = (hasSdk || hasAgySub) ? "#22c55e" : "#c084fc";
+        tip = hasSdk
+          ? `Antigravity SDK Ready (${state.agyStatus?.sdk_model || "gemini-2.5-pro"}) — click to select`
+          : hasAgySub
+          ? `Antigravity Subscription Ready (${state.agyStatus?.agy_model || "gemini-4-hydrogen-high"} via agy, no API key needed) — click to select`
+          : "Antigravity SDK needs a Gemini API key OR Antigravity Subscription ON — click to configure in ⚙️ Settings";
+      } else if (p.id === "freellmapi") {
+        const pList = state.agyStatus?.providers || [];
+        const hasFree = pList.some((x) => x.provider_id === "freellmapi") || Boolean(state.agyStatus?.cloud_llm?.provider_type === "freellmapi");
+        dot = hasFree ? "#22c55e" : "#34d399";
+        tip = hasFree
+          ? "Free LLM API configured — click to select"
+          : "Free LLM API not configured — click to set up in ⚙️ Settings";
+      } else if (p.id === "ollama") {
         dot = "#a855f7";
         tip = "Local fallback + Vision ready";
       } else if ((bp?.cooldownUntil && bp.cooldownUntil > nowSec) || (cur?.cooldown_until && Date.parse(cur.cooldown_until) > Date.now())) {
@@ -1078,6 +2258,7 @@
       }
       return `<button type="button" class="uc-prov-pill" style="cursor:pointer;" onclick="window.ucClickProviderPill('${esc(p.id)}', ${cooled ? "true" : "false"})" title="${esc(tip)}"><span class="uc-dot" style="background:${dot};"></span>${esc(p.label)}</button>`;
     }).join("");
+    _syncCustomProviderSelectOptions();
   }
 
   function renderThreads() {
@@ -1359,6 +2540,7 @@
           }
           const isSys = turn.role === "system";
           const pm = providerMeta(turn.provider_id);
+          const agentLabel = meta.agent_title || (!isSys ? _resolveFallbackAgentLabel() : "");
           const mode = meta.compile_mode ? ` · ${meta.compile_mode}` : "";
           const lat = turn.latency_ms ? ` · ${(turn.latency_ms / 1000).toFixed(1)}s` : "";
           return `
@@ -1367,6 +2549,7 @@
                 <div class="uc-asst-id">
                   <span class="uc-dot" style="background:${pm.color};width:8px;height:8px;"></span>
                   <span>${esc(pm.label)}</span>
+                  ${agentLabel ? `<span class="uc-agent-pill">${esc(agentLabel)}</span>` : ""}
                   <span class="uc-asst-meta">#${turn.seq}${esc(mode)}${esc(lat)}</span>
                 </div>
                 ${!isSys ? `
@@ -1428,8 +2611,181 @@
     try { await navigator.clipboard.writeText(turn.content || ""); showToast("Copied"); } catch {}
   };
 
+  function _routeForProfile(profile) {
+    if (!profile) return null;
+    if (profile.crew_id === "game_studio" || profile.id === "game_studio") return "/create/game-studio";
+    if (profile.id === "video_longform") return "/create/chronoflow";
+    if (profile.crew_id === "video_crew" || profile.id === "reels_shorts") return "/team";
+    return null;
+  }
+
+  function _navigateParent(to) {
+    if (!to) return false;
+    try {
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({ type: "panelflow_navigate", to }, "*");
+        return true;
+      }
+    } catch {}
+    return false;
+  }
+
+  function _renderProfileSelect() {
+    const bar = el("ucHeaderProfiles");
+    const list = state.profiles || [];
+    if (bar && list.length) {
+      bar.innerHTML =
+        list
+          .map((p) => {
+            const active = state.activeProfile && p.id === state.activeProfile.id;
+            return `<button type="button" role="tab" aria-selected="${active ? "true" : "false"}" class="nav-tab${active ? " active" : ""}" onclick="window.ucSwitchProfile('${esc(p.id)}')" title="${esc(p.description || p.name)}">${esc(p.name)}</button>`;
+          })
+          .join("") +
+        `<button type="button" class="nav-tab" onclick="window.ucPromptNewProfile()" title="Create a new AI Studio Profile">＋</button>`;
+    }
+    const badge = el("ucHeaderCrewBadge");
+    const openBtn = el("ucOpenExtBtn");
+    if (state.activeProfile) {
+      if (badge) {
+        badge.textContent =
+          state.activeProfile.crew_id === "game_studio"
+            ? "12 Godot Agents"
+            : state.activeProfile.crew_id === "video_crew"
+              ? "9 Studio Agents"
+              : "Chat Only";
+      }
+      if (openBtn) {
+        const route = _routeForProfile(state.activeProfile);
+        openBtn.style.display = route ? "inline-flex" : "none";
+        openBtn.textContent = `↗ Open ${state.activeProfile.name}`;
+      }
+      if (el("ucNewProject")) el("ucNewProject").value = state.activeProfile.chat_scope_id || "default";
+      if (el("ucNewProvider") && state.activeProfile.default_provider) {
+        el("ucNewProvider").value = state.activeProfile.default_provider;
+      }
+      const targetSel = el("ucTargetProvider");
+      if (targetSel && !targetSel.dataset.userLocked && state.activeProfile.default_provider) {
+        targetSel.value = state.activeProfile.default_provider;
+      }
+      state.workspaceDir = state.activeProfile.workspace_dir || "";
+    }
+    renderHeaderActiveAgent();
+    renderWorkspaceButton();
+  }
+
+  async function loadProfiles() {
+    try {
+      const data = await apiJson("/api/ai-studio/profiles");
+      state.profiles = data.profiles || [];
+      state.activeProfile =
+        state.profiles.find((p) => p.id === data.active_profile_id) ||
+        state.profiles.find((p) => p.is_active) ||
+        state.profiles[0] ||
+        null;
+      if ("active_agent" in data) state.activeAgent = data.active_agent || null;
+      _renderProfileSelect();
+    } catch {}
+  }
+
+  window.ucSwitchProfile = async function (profileId) {
+    if (!profileId) return;
+    try {
+      const res = await apiJson(`/api/ai-studio/profiles/${encodeURIComponent(profileId)}/activate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      state.activeProfile = res.profile || state.profiles.find((p) => p.id === profileId) || null;
+      state.activeThreadId = null;
+      state.activeDetail = null;
+      if (el("ucTargetProvider")) delete el("ucTargetProvider").dataset.userLocked;
+      _renderProfileSelect();
+      await Promise.all([loadThreads(), refreshBridgeHealth()]);
+      showToast(`Profile: ${state.activeProfile?.name || profileId}`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  window.ucPromptNewProfile = async function () {
+    const name = window.prompt("New Studio Profile name (e.g. Pixel Roguelike, Anime Shorts):", "");
+    if (!name || !name.trim()) return;
+    const crew = window.prompt("Extension crew (game_studio, video_crew, or none):", "game_studio");
+    if (crew === null) return;
+    const crewNorm = ["game_studio", "video_crew", "none"].includes(crew.trim()) ? crew.trim() : "none";
+    try {
+      await apiJson("/api/ai-studio/profiles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: name.trim(), crew_id: crewNorm, activate: true }),
+      });
+      state.activeThreadId = null;
+      state.activeDetail = null;
+      await loadProfiles();
+      await loadThreads();
+      showToast(`Created profile: ${name.trim()}`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  window.ucOpenActiveExtension = function () {
+    const route = _routeForProfile(state.activeProfile);
+    if (!route) {
+      showToast("This profile has no external extension screen (chat-only).");
+      return;
+    }
+    _navigateParent(route);
+  };
+
+  async function _tryHandleAgentExtensionCommand(prompt) {
+    const m = prompt.match(/^(?:please\s+)?(?:open|launch|go\s+to|switch\s+to|show)\s+(?:the\s+)?(.+?)(?:\s+please)?[.!]?$/i);
+    if (!m) return false;
+    const target = m[1].trim().toLowerCase();
+    const openOnly = !/^switch\s+to/i.test(prompt);
+    if (/(?:2d\s+)?game\s*studio|godot/.test(target)) {
+      await window.ucSwitchProfile("game_studio");
+      if (openOnly) _navigateParent("/create/game-studio");
+      return true;
+    }
+    if (/reels?(?:\s*(?:&|and)\s*shorts?)?|viral\s*shorts?|shorts?\s*studio/.test(target)) {
+      await window.ucSwitchProfile("reels_shorts");
+      if (openOnly) _navigateParent("/team");
+      return true;
+    }
+    if (/video\s*(?:&|and)?\s*long\s*form|long\s*form|video\s*studio|chronoflow/.test(target)) {
+      await window.ucSwitchProfile("video_longform");
+      if (openOnly) _navigateParent("/create/chronoflow");
+      return true;
+    }
+    if (/image\s*studio/.test(target)) {
+      if (openOnly) _navigateParent("/create/image");
+      return true;
+    }
+    if (/audio\s*studio|music\s*studio/.test(target)) {
+      if (openOnly) _navigateParent("/library/audio");
+      return true;
+    }
+    if (/general\s*(?:ai)?/.test(target)) {
+      await window.ucSwitchProfile("general_ai");
+      return true;
+    }
+    const matched = (state.profiles || []).find((p) => p.name.toLowerCase() === target || p.id.toLowerCase() === target);
+    if (matched) {
+      await window.ucSwitchProfile(matched.id);
+      if (openOnly) {
+        const r = _routeForProfile(matched);
+        if (r) _navigateParent(r);
+      }
+      return true;
+    }
+    return false;
+  }
+
   async function loadThreads(selectId = null) {
-    const data = await apiJson("/api/chat/threads");
+    const scope = state.activeProfile?.chat_scope_id || "";
+    const url = scope ? `/api/chat/threads?project_id=${encodeURIComponent(scope)}` : "/api/chat/threads";
+    const data = await apiJson(url);
     state.threads = data.threads || [];
     if (selectId) state.activeThreadId = selectId;
     else if (!state.activeThreadId && state.threads.length) state.activeThreadId = state.threads[0].id;
@@ -1454,19 +2810,30 @@
     } catch (err) { showToast(err.message); }
   };
 
-  window.ucCreateThread = async function () {
+  window.ucCreateThread = async function (explicitProvider = null) {
     const title = (el("ucNewTitle")?.value || "").trim() || "New Conversation";
-    const project_id = (el("ucNewProject")?.value || "").trim() || "default";
-    const active_provider = el("ucNewProvider")?.value || "chatgpt";
+    const project_id = (el("ucNewProject")?.value || "").trim() || state.activeProfile?.chat_scope_id || "default";
+    const targetSel = el("ucTargetProvider");
+    const active_provider =
+      explicitProvider ||
+      (targetSel?.dataset.userLocked ? targetSel.value : "") ||
+      el("ucNewProvider")?.value ||
+      state.activeProfile?.default_provider ||
+      "antigravity";
+    const objective = state.activeProfile?.system_instructions || "";
     try {
       const data = await apiJson("/api/chat/threads", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title, project_id, active_provider, auto_failover: true }),
+        body: JSON.stringify({ title, project_id, active_provider, auto_failover: true, objective }),
       });
       if (el("ucNewTitle")) el("ucNewTitle").value = "";
       window.ucToggleNewPopover(false);
       await loadThreads(data.thread.id);
+      if (targetSel && active_provider && Array.from(targetSel.options).some((o) => o.value === active_provider)) {
+        targetSel.value = active_provider;
+        targetSel.dataset.userLocked = "1";
+      }
     } catch (err) { showToast(err.message); }
   };
 
@@ -1474,7 +2841,17 @@
     const hadActive = Boolean(state.sending || state.abortCtrl || state.liveStatus || state._liveTimer);
     if (!hadActive) return;
     const wasSending = Boolean(state.sending || state.abortCtrl);
+    const tid = state.activeThreadId;
     state.userCancelled = true;
+    if (wasSending && tid) {
+      try {
+        await fetch(`/api/chat/threads/${encodeURIComponent(tid)}/cancel`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          keepalive: true,
+        });
+      } catch {}
+    }
     if (state.abortCtrl) {
       try { state.abortCtrl.abort(); } catch {}
       state.abortCtrl = null;
@@ -1483,19 +2860,11 @@
     state._liveTimer = null;
     state.liveStartedAt = 0;
     state.liveFrozenElapsed = "";
-    const tid = state.activeThreadId;
     setSendingState(false);
     setLiveStatus("");
     if (wasSending) {
-      showToast("Stopped generation");
+      showToast("Stopped active request");
       if (tid) {
-        try {
-          await fetch(`/api/chat/threads/${encodeURIComponent(tid)}/cancel`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            keepalive: true,
-          });
-        } catch {}
         try { await loadThreadDetail(tid); } catch {}
       }
     }
@@ -1534,9 +2903,38 @@
           if (evt.event === "user_turn_saved") {
             if (clearInput && promptEl) { promptEl.value = ""; window.ucAutoResize(promptEl); }
             window.ucClearAttachment();
+            window.ucClearContextItems();
             await loadThreadDetail(state.activeThreadId);
           } else if (evt.event === "dispatching") {
-            setLiveStatus(`Running ${evt.compile_mode} on ${providerMeta(evt.provider_id).label}...`, "info", { kind: state.liveKind, provider: evt.provider_id });
+            const stageTag = evt.stages_total ? ` [${evt.stage_index}/${evt.stages_total}] ${evt.agent_title || evt.agent_role}` : evt.compile_mode;
+            setLiveStatus(`Running ${stageTag} on ${providerMeta(evt.provider_id).label}...`, "info", {
+              kind: state.liveKind,
+              provider: evt.provider_id,
+              agentRole: evt.agent_role,
+              agentTitle: evt.agent_title,
+            });
+          } else if (evt.event === "agent_comm") {
+            setLiveStatus(`🤝 ${evt.from} → ${evt.to}: ${evt.subject || evt.body || ""}`, "info", {
+              kind: "text",
+              provider: evt.from,
+              agentRole: evt.from,
+              agentTitle: `${evt.from} → ${evt.to}`,
+            });
+          } else if (evt.event === "knowledge_shared") {
+            setLiveStatus(`📚 [${evt.from}] Shared Knowledge: ${evt.topic || ""}`, "info", {
+              kind: "text",
+              provider: evt.from,
+              agentRole: evt.from,
+              agentTitle: `Shared Knowledge`,
+            });
+          } else if (evt.event === "agent_step") {
+            const label = evt.tool ? `${evt.tool}${evt.ok === false ? " (err)" : ""}` : evt.action;
+            setLiveStatus(`Step ${evt.step}/${evt.max_steps}: ${label} — ${evt.call || ""}`, "info", {
+              kind: "text",
+              provider: evt.provider_id,
+              agentRole: evt.agent_role,
+              agentTitle: evt.agent_title,
+            });
           } else if (evt.event === "failover") {
             setLiveStatus(
               `${providerMeta(evt.from_provider).label} ${evt.rate_limited ? "hit rate limit" : "unavailable"} — handing off Capsule to ${providerMeta(evt.to_provider).label}...`,
@@ -1546,6 +2944,7 @@
           } else if (evt.event === "completed") {
             setLiveStatus("");
             showToast(`Replied via ${providerMeta(evt.provider_used).label}`);
+            await loadThreadDetail(state.activeThreadId);
           } else if (evt.event === "cancelled") {
             setLiveStatus("");
             showToast("Stopped generation");
@@ -1712,20 +3111,61 @@
     if (state.sending) {
       return window.ucStopProcessing();
     }
-    if (!state.activeThreadId) {
-      await window.ucCreateThread();
-      if (!state.activeThreadId) return;
-    }
     const promptEl = el("ucPromptInput");
     const prompt = (promptEl?.value || "").trim();
     if (!prompt) return;
 
-    const provider_id = el("ucTargetProvider")?.value || null;
+    if (await _tryHandleAgentExtensionCommand(prompt)) {
+      if (promptEl) promptEl.value = "";
+      return;
+    }
+
+    const lockedPid = el("ucTargetProvider")?.value || null;
+    if (!state.activeThreadId) {
+      await window.ucCreateThread(lockedPid);
+      if (!state.activeThreadId) return;
+    }
+
+    const provider_id = lockedPid || el("ucTargetProvider")?.value || null;
+    if (el("ucTargetProvider") && provider_id) {
+      el("ucTargetProvider").value = provider_id;
+      el("ucTargetProvider").dataset.userLocked = "1";
+    }
+    const dedicatedPids = new Set(["antigravity", "agy", "opencode", "opencode_go", "opencode_zen", "openrouter", "groq", "sdk", "antigravity_sdk", "freellmapi", "cloud_llm", "ollama"]);
+    const allowFailover = !(provider_id && (dedicatedPids.has(provider_id) || provider_id.startsWith("opencode:") || provider_id.startsWith("gateway:")));
+    const modSel = el("ucTargetModel");
+    const selectedModel = modSel && modSel.style.display !== "none" && modSel.value ? modSel.value : null;
+    const folderItem = state.contextItems.find((x) => x.kind === "folder" || x.kind === "project");
+    const effWorkspaceDir = (folderItem?.path || state.workspaceDir || state.activeProfile?.workspace_dir || "").trim() || null;
+    const wantsCrewBuild =
+      !state.attachment &&
+      (state.mode === "text" || state.mode === "agent") &&
+      state.activeProfile?.crew_id === "game_studio" &&
+      Boolean(effWorkspaceDir) &&
+      /\b(end[- ]to[- ]end game|complete game|full game|crew|overnight|autonomous)\b/i.test(prompt);
+    const wantsWorkspaceAction =
+      !state.attachment &&
+      state.mode === "text" &&
+      Boolean(effWorkspaceDir) &&
+      (Boolean(folderItem) ||
+        (state.activeProfile?.crew_id === "game_studio" &&
+          /\b(create|build|generate|write|scaffold|implement|start creating)\b.*\b(files?|folders?|directories?|scripts?|scenes?|project|game)\b/i.test(prompt)));
+    if (wantsCrewBuild) {
+      window.ucSetMode("crew");
+    } else if (wantsWorkspaceAction) {
+      window.ucSetMode("agent");
+    }
+    const isCrewMode = !state.attachment && state.mode === "crew";
+    const isAgentMode = !state.attachment && (state.mode === "agent" || isCrewMode);
     const effModality = state.attachment
       ? state.attachment.kind === "video" ? "video_analysis" : "image_analysis"
-      : state.mode;
+      : isAgentMode ? "text" : state.mode;
     const media_id = state.attachment?.media_id || null;
     const asset_id = state.attachment?.asset_id || null;
+    const ctxLines = state.contextItems.map((c) => `- [${c.kind}] ${c.path}`);
+    const finalPrompt = ctxLines.length
+      ? `[Attached Local Files & Folders]\n${ctxLines.join("\n")}\n\n${prompt}`
+      : prompt;
 
     // When user asks for a thumbnail referencing an above/recent video, open the interactive Thumbnail Form pre-filled with that video
     if (!state.attachment && effModality !== "video" && /\bthumbnail(s)?\b/i.test(prompt)) {
@@ -1772,15 +3212,28 @@
       }
     }
 
-    const looksLikeImg = effModality === "image" || /\b(generate|create|draw|make)\b.{0,24}\b(image|picture|photo|art|illustration)\b/i.test(prompt);
+    const looksLikeImg = effModality === "image" || (!isAgentMode && /\b(generate|create|draw|make)\b.{0,24}\b(image|picture|photo|art|illustration)\b/i.test(prompt));
     const liveKind = effModality === "video" ? "video" : looksLikeImg ? "image" : "text";
-    setLiveStatus(`Sending (${effModality}) to ${providerMeta(provider_id).label}...`, "info", { kind: liveKind, provider: provider_id });
+    setLiveStatus(
+      isCrewMode
+        ? `Launching Multi-Agent Crew on ${providerMeta(provider_id).label}...`
+        : isAgentMode
+        ? `Running Agent Mode on ${providerMeta(provider_id).label}...`
+        : `Sending (${effModality}) to ${providerMeta(provider_id).label}...`,
+      "info",
+      { kind: liveKind, provider: provider_id }
+    );
     await _consumeChatSseStream(
       `/api/chat/threads/${encodeURIComponent(state.activeThreadId)}/send-stream`,
       {
-        prompt,
+        prompt: finalPrompt,
         provider_id,
+        model: selectedModel,
+        auto_failover: allowFailover,
         modality: effModality,
+        agent_mode: isAgentMode,
+        crew_mode: isCrewMode,
+        workspace_dir: effWorkspaceDir,
         media_id,
         asset_id,
         aspect_ratio,
@@ -1862,7 +3315,62 @@
   };
 
   window.ucClickProviderPill = async function (pid, isCooled) {
-    if (pid === "ollama") return;
+    const sel = el("ucTargetProvider");
+    const selectProvider = (id, label) => {
+      if (sel) {
+        if (!Array.from(sel.options).some((o) => o.value === id)) {
+          sel.innerHTML += `<option value="${esc(id)}">${esc(label || id)}</option>`;
+        }
+        sel.value = id;
+        sel.dataset.userLocked = "1";
+        _syncModelSelectOptions();
+      }
+      showToast(`Selected ${label || providerMeta(id).label}`);
+    };
+    if (pid === "auto") {
+      return selectProvider("auto", "Smart Auto (Token Saver)");
+    }
+    if (pid === "antigravity") {
+      if (state.agyStatus?.agy_enabled && state.agyStatus?.antigravity_cli?.installed) {
+        return selectProvider("antigravity", "Antigravity (Sub)");
+      }
+      return window.ucOpenSettingsModal();
+    }
+    if (pid === "opencode") {
+      if (state.agyStatus?.opencode_enabled && state.agyStatus?.opencode_cli?.installed) {
+        return selectProvider("opencode", "OpenCode (Sub)");
+      }
+      return window.ucOpenSettingsModal();
+    }
+    if (pid === "opencode_go") {
+      const hasGo = (state.agyStatus?.providers || []).some((x) => x.provider_id === "opencode_go") || Boolean(state.agyStatus?.opencode_has_key);
+      if (hasGo) {
+        return selectProvider("opencode_go", "OpenCode Go");
+      }
+      return window.ucOpenSettingsModal();
+    }
+    if (pid === "openrouter") {
+      const orProv = (state.agyStatus?.providers || []).find((x) => x.provider_id === "openrouter");
+      const hasOr = Boolean(orProv?.has_key) || Boolean(state.agyStatus?.cloud_llm?.provider_type === "openrouter" && state.agyStatus?.cloud_llm?.has_api_key);
+      if (hasOr) {
+        return selectProvider("openrouter", "OpenRouter");
+      }
+      return window.ucOpenSettingsModal();
+    }
+    if (pid === "sdk") {
+      if (state.agyStatus?.sdk_has_key || (state.agyStatus?.agy_enabled && state.agyStatus?.antigravity_cli?.installed)) {
+        return selectProvider("sdk", "Antigravity (SDK/Sub)");
+      }
+      return window.ucOpenSettingsModal();
+    }
+    if (pid === "freellmapi") {
+      const hasFree = (state.agyStatus?.providers || []).some((x) => x.provider_id === "freellmapi");
+      if (hasFree) {
+        return selectProvider("freellmapi", "Free LLM API");
+      }
+      return window.ucOpenSettingsModal();
+    }
+    if (pid === "ollama") return selectProvider("ollama", "Ollama Local");
     if (isCooled) {
       try {
         await apiJson(`/api/chat/providers/${encodeURIComponent(pid)}/reset-cooldown`, { method: "POST" });
@@ -2028,7 +3536,7 @@
     if (!out) return;
     if (!q) { out.innerHTML = ""; return; }
     try {
-      const proj = state.activeDetail?.thread?.project_id || "";
+      const proj = state.activeProfile?.chat_scope_id || state.activeDetail?.thread?.project_id || "";
       const params = new URLSearchParams({ q, limit: "6" });
       if (proj) params.set("project_id", proj);
       const data = await apiJson(`/api/chat/search?${params.toString()}`);
@@ -2099,9 +3607,24 @@
         sel.addEventListener("change", () => {
           sel.dataset.userLocked = "1";
           syncFlowOptionsVisibility();
+          _syncModelSelectOptions();
+        });
+      }
+      const modSel = el("ucTargetModel");
+      if (modSel) {
+        modSel.addEventListener("change", () => {
+          const pid = el("ucTargetProvider")?.value;
+          if (pid) modSel.dataset[`last_${pid}`] = modSel.value;
         });
       }
       syncFlowOptionsVisibility();
+      document.addEventListener("click", (e) => {
+        const menu = el("ucAddContextMenu");
+        const plus = el("ucPlusBtn");
+        if (menu && menu.style.display !== "none" && !menu.contains(e.target) && (!plus || !plus.contains(e.target))) {
+          window.ucCloseAddContextMenu();
+        }
+      });
       document.addEventListener("keydown", (e) => {
         if (e.key === "Escape" && (state.sending || state.liveStatus || state._liveTimer) && document.body.dataset.tab === "unified-chat") {
           e.preventDefault();
@@ -2112,6 +3635,7 @@
         if (document.body.dataset.tab === "unified-chat") refreshBridgeHealth();
       }, 4000);
     }
+    await loadProfiles();
     await Promise.all([loadThreads(), refreshBridgeHealth()]);
   };
 })();

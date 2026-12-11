@@ -138,20 +138,27 @@ export class MetaAIAdapter extends BaseProviderAdapter {
   checkAuthStatus(doc: Document): AuthState {
     const loginIndicators = [
       'a[href*="/login"]',
-      'button:has-text("Log In")',
-      'button:has-text("Sign Up")',
       'a[href*="facebook.com/login"]',
     ];
 
     for (const selector of loginIndicators) {
       try {
-        const el = doc.querySelector(selector);
-        if (el && (el as HTMLElement).offsetParent !== null) {
+        const el = doc.querySelector<HTMLElement>(selector);
+        if (el && this.isVisibleElement(el)) {
           return "unauthenticated";
         }
       } catch {
         // Continue
       }
+    }
+
+    const loginBtn = Array.from(doc.querySelectorAll<HTMLElement>("button, a")).find((el) => {
+      if (!this.isVisibleElement(el)) return false;
+      const txt = (el.textContent || "").trim().toLowerCase();
+      return txt === "log in" || txt === "sign up" || txt === "sign in";
+    });
+    if (loginBtn) {
+      return "unauthenticated";
     }
 
     const authIndicators = [

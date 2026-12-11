@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 import json
+from pathlib import Path
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from PIL import Image, ImageDraw
@@ -109,6 +110,20 @@ class PanelGeometryStrategy:
         page = db.get(PageRecord, panel.page_id)
         if page is None:
             raise HistoryFault("CONFLICT", "Panel source page was removed outside history", 409)
+        if panel.polygon_json:
+            # Keep an approved polygon attached to its pixels when the box moves
+            # or resizes: map old box -> new box in both directions so undo is exact.
+            previous = payload["before" if forward else "after"]
+            target = payload["after" if forward else "before"]
+            try:
+                points = json.loads(panel.polygon_json)
+                sx = target["width"] / float(max(1, previous["width"]))
+                sy = target["height"] / float(max(1, previous["height"]))
+                mapped = [[round((px - previous["x"]) * sx + target["x"]),
+                           round((py - previous["y"]) * sy + target["y"])] for px, py in points]
+                panel.polygon_json = json.dumps(mapped)
+            except (ValueError, TypeError):
+                panel.polygon_json = None
         for field, value in values.items():
             setattr(panel, field, value)
         panel.normalized_x = round(panel.x / float(page.width), 4)
@@ -134,6 +149,114 @@ class PanelGeometryStrategy:
 
     def compensate(self, project, payload, *, forward):
         RetainedAssetStore(project.workspace_path).restore(payload["operation_id"], "before" if forward else "after")
+
+class PanelShapeStrategy:
+    """Reversible boundary edit that also carries an approved polygon.
+
+    The crop is regenerated from the untouched page with the CIE extractor, so a
+    polygon edit never leaves a stale rectangle behind and undo restores the
+    exact previous pixels.
+    """
+
+    _fields = ("x", "y", "width", "height", "polygon_json", "panel_type", "status", "crop_filename")
+
+    def prepare(self, db, project, input):
+        if not isinstance(input, dict) or not isinstance(input.get("panel_id"), str) or not isinstance(input.get("_history_operation_id"), str):
+            raise HistoryFault("VALIDATION", "Panel and history operation are required", 422)
+        panel = db.query(PanelRecord).filter(PanelRecord.id == input["panel_id"], PanelRecord.project_id == project.id).first()
+        if panel is None:
+            raise HistoryFault("NOT_FOUND", "Panel not found", 404)
+        page = db.get(PageRecord, panel.page_id)
+        if page is None:
+            raise HistoryFault("NOT_FOUND", "Page not found", 404)
+        x = input.get("x", panel.x)
+        y = input.get("y", panel.y)
+        width = input.get("width", panel.width)
+        height = input.get("height", panel.height)
+        polygon_json = input.get("polygon_json", panel.polygon_json)
+        if polygon_json is not None and not isinstance(polygon_json, str):
+            raise HistoryFault("VALIDATION", "Polygon must be JSON text", 422)
+        if polygon_json:
+            try:
+                points = json.loads(polygon_json)
+            except ValueError as error:
+                raise HistoryFault("VALIDATION", "Polygon is not valid JSON", 422) from error
+            if (not isinstance(points, list) or len(points) < 3
+                    or any(not isinstance(p, (list, tuple)) or len(p) != 2
+                           or not all(isinstance(v, (int, float)) for v in p)
+                           or not (0 <= p[0] < page.width and 0 <= p[1] < page.height) for p in points)):
+                raise HistoryFault("VALIDATION", "Polygon points must lie on the page", 422)
+        if (not all(type(v) is int for v in (x, y, width, height))
+                or x < 0 or y < 0 or width < 1 or height < 1
+                or x + width > page.width or y + height > page.height):
+            raise HistoryFault("VALIDATION", "Panel geometry must remain within its source page", 422)
+        after = {
+            "x": x, "y": y, "width": width, "height": height,
+            "polygon_json": polygon_json,
+            "panel_type": input.get("panel_type", panel.panel_type),
+            "status": input.get("status", panel.status),
+            "crop_filename": (f"{Path(panel.crop_filename).stem}.png" if polygon_json else panel.crop_filename),
+        }
+        if any(after[field] is not None and not isinstance(after[field], str) for field in ("panel_type", "status", "crop_filename")):
+            raise HistoryFault("VALIDATION", "Invalid panel fields", 422)
+        before = {field: getattr(panel, field) for field in self._fields}
+        if before == after:
+            return None
+        operation_id = input["_history_operation_id"]
+        paths = [f"panels/{before['crop_filename']}", "panels/panels.json"]
+        if after["crop_filename"] != before["crop_filename"]:
+            paths.append(f"panels/{after['crop_filename']}")
+        RetainedAssetStore(project.workspace_path).capture_before(operation_id, paths)
+        return {"panel_id": panel.id, "before": before, "after": after, "operation_id": operation_id}
+
+    def validate(self, payload):
+        return (isinstance(payload, dict) and set(payload) == {"panel_id", "before", "after", "operation_id"}
+                and isinstance(payload["panel_id"], str) and isinstance(payload["operation_id"], str)
+                and all(isinstance(payload[phase], dict) and set(payload[phase]) == set(self._fields)
+                        for phase in ("before", "after")))
+
+    def apply(self, db, project, payload, *, forward):
+        panel = db.query(PanelRecord).filter(PanelRecord.id == payload["panel_id"], PanelRecord.project_id == project.id).first()
+        if panel is None:
+            raise HistoryFault("CONFLICT", "Panel was removed outside history", 409)
+        values = payload["after" if forward else "before"]
+        page = db.get(PageRecord, panel.page_id)
+        if page is None:
+            raise HistoryFault("CONFLICT", "Panel source page was removed outside history", 409)
+        for field, value in values.items():
+            setattr(panel, field, value)
+        panel.normalized_x = round(panel.x / float(page.width or 1), 4)
+        panel.normalized_y = round(panel.y / float(page.height or 1), 4)
+        panel.normalized_width = round(panel.width / float(page.width or 1), 4)
+        panel.normalized_height = round(panel.height / float(page.height or 1), 4)
+        panel.manually_modified = True
+        panel.updated_at = utc_now()
+        store = RetainedAssetStore(project.workspace_path)
+        if forward:
+            if store.is_complete(payload["operation_id"]):
+                store.restore(payload["operation_id"], "after")
+                return
+            source = project_path(project.workspace_path, "normalized", f"page_{page.sequence:04d}.jpg")
+            if not source.is_file():
+                source = project_path(project.workspace_path, "source", page.filename)
+            from engine.comic_intelligence.extraction import extract_polygon, extract_rect
+            from engine.comic_intelligence.ingest import load_page
+            page_image = load_page(source, root=project.workspace_path)
+            target = project_path(project.workspace_path, "panels", panel.crop_filename)
+            box = (panel.x, panel.y, panel.width, panel.height)
+            polygon = json.loads(panel.polygon_json) if panel.polygon_json else None
+            if polygon:
+                extract_polygon(page_image, box, [(int(px), int(py)) for px, py in polygon], target)
+            else:
+                extract_rect(page_image, box, target)
+            project_service._sync_panels_json(db, project.id)
+            store.capture_after(payload["operation_id"])
+        else:
+            store.restore(payload["operation_id"], "before")
+
+    def compensate(self, project, payload, *, forward):
+        RetainedAssetStore(project.workspace_path).restore(payload["operation_id"], "before" if forward else "after")
+
 
 class PanelCreateStrategy:
     """Create a manually drawn panel without leaving an unjournaled crop file."""
@@ -415,6 +538,7 @@ class PanelSplitStrategy:
         if payload["split_type"] == "horizontal": first_box, second_box = (panel.x, panel.y, panel.width, first), (panel.x, panel.y + first, panel.width, panel.height - first)
         else: first_box, second_box = (panel.x, panel.y, first, panel.height), (panel.x + first, panel.y, panel.width - first, panel.height)
         panel.x, panel.y, panel.width, panel.height = first_box
+        panel.polygon_json = None  # the approved polygon belonged to the whole panel
         panel.normalized_x, panel.normalized_y = panel.x / page.width, panel.y / page.height
         panel.normalized_width, panel.normalized_height = panel.width / page.width, panel.height / page.height
         panel.manually_modified, panel.updated_at = True, utc_now()
@@ -482,6 +606,7 @@ class PanelMergeStrategy:
         x, y = min(panel.x for panel in panels), min(panel.y for panel in panels)
         width, height = max(panel.x + panel.width for panel in panels) - x, max(panel.y + panel.height for panel in panels) - y
         primary.x, primary.y, primary.width, primary.height = x, y, width, height
+        primary.polygon_json = None  # the union has no single approved polygon
         primary.normalized_x, primary.normalized_y = x / page.width, y / page.height
         primary.normalized_width, primary.normalized_height = width / page.width, height / page.height
         primary.status, primary.detection_method, primary.manually_modified, primary.confidence, primary.updated_at = "MANUAL", "MANUAL", True, 1.0, utc_now()

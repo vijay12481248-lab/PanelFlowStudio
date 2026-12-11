@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-IMG_WORKFLOWS = ("zimage_turbo", "hidream_i1_fast")
+IMG_WORKFLOWS = ("zimage_turbo",)
 CLIP_MODES = ("turbo4", "fast8")
 
 # name -> ("enum", allowed values) | ("int", lo, hi) | ("float", lo, hi) | ("bool",)

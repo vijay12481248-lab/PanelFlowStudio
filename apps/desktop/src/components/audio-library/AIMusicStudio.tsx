@@ -38,11 +38,13 @@ export const AIMusicStudio: React.FC<AIMusicStudioProps> = ({
   const [keyScale, setKeyScale] = useState<string>("D Minor");
   const [timeSignature, setTimeSignature] = useState<string>("4/4");
   const [durationSec, setDurationSec] = useState<number>(60.0);
-  const [modelId, setModelId] = useState<string>("acestep-v15-turbo");
+  const [modelId, setModelId] = useState<string>("acestep-v15-sft");
   const [thinking, setThinking] = useState<boolean>(true);
   const [taskType, setTaskType] = useState<"text2music" | "cover" | "repaint">("text2music");
-  const [inferenceSteps, setInferenceSteps] = useState<number>(8);
-  const [guidanceScale, setGuidanceScale] = useState<number>(7.0);
+  const [inferenceSteps, setInferenceSteps] = useState<number>(50);
+  const [guidanceScale, setGuidanceScale] = useState<number>(7.5);
+  const [loraProfile, setLoraProfile] = useState<string>("auto");
+  const [loraScale, setLoraScale] = useState<number>(0.75);
   const [batchSize, setBatchSize] = useState<number>(1);
   const [trimSilence, setTrimSilence] = useState<boolean>(true);
   const [seamlessLoop, setSeamlessLoop] = useState<boolean>(true);
@@ -268,9 +270,13 @@ export const AIMusicStudio: React.FC<AIMusicStudioProps> = ({
         task_type: taskType,
         lm_negative_prompt: negativePrompt.trim(),
         batch_size: batchSize,
+        use_adg: modelId === "acestep-v15-sft",
+        shift: modelId === "acestep-v15-sft" ? 1.0 : 3.0,
         trim_silence: trimSilence,
         seamless_loop: seamlessLoop,
         loop_crossfade_sec: loopCrossfadeSec,
+        lora_profile: loraProfile,
+        lora_scale: loraScale,
       };
 
       const takeRecord = await api.generateMusic(projectId, req);
@@ -548,6 +554,47 @@ export const AIMusicStudio: React.FC<AIMusicStudioProps> = ({
                 </label>
               </div>
 
+              <div className="grid grid-cols-2 gap-3 p-3 rounded-lg bg-navy border border-edge text-xs">
+                <div>
+                  <label className="text-[10px] text-fg-dim block uppercase font-mono mb-1">Game Audio LoRA</label>
+                  <select
+                    value={loraProfile}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setLoraProfile(next);
+                      if (next === "gamedev_sfx") {
+                        setLoraScale(0.95);
+                        setSeamlessLoop(false);
+                      } else if (next === "gamedev_music") {
+                        setLoraScale(0.75);
+                      }
+                    }}
+                    className="w-full bg-flat border border-edge rounded px-2 py-1 text-xs text-fg"
+                  >
+                    <option value="auto">Auto (Music / SFX by Cue)</option>
+                    <option value="gamedev_music">Game Music & Ambience (SFT LoRA)</option>
+                    <option value="gamedev_sfx">Game SFX & Foley (SFT LoRA)</option>
+                    <option value="none">Base SFT (No LoRA)</option>
+                  </select>
+                </div>
+                <div>
+                  <div className="flex items-center justify-between text-[10px] text-fg-dim uppercase font-mono mb-1">
+                    <span>LoRA Strength</span>
+                    <span className="text-fg">{loraProfile === "none" ? "OFF" : loraScale.toFixed(2)}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    disabled={loraProfile === "none" || modelId !== "acestep-v15-sft"}
+                    value={loraScale}
+                    onChange={(e) => setLoraScale(Number(e.target.value))}
+                    className="w-full accent-accent"
+                  />
+                </div>
+              </div>
+
               <div>
                 <button
                   type="button"
@@ -563,11 +610,15 @@ export const AIMusicStudio: React.FC<AIMusicStudioProps> = ({
                         <label className="text-[10px] text-fg-dim block mb-1">Model</label>
                         <select
                           value={modelId}
-                          onChange={(e) => setModelId(e.target.value)}
+                          onChange={(e) => {
+                            const nextModel = e.target.value;
+                            setModelId(nextModel);
+                            setInferenceSteps(nextModel === "acestep-v15-sft" ? 50 : 8);
+                          }}
                           className="w-full bg-flat border border-edge rounded px-2 py-1 text-xs"
                         >
-                          <option value="acestep-v15-turbo">acestep-v15-turbo</option>
-                          <option value="acestep-v15-sft">acestep-v15-sft</option>
+                          <option value="acestep-v15-sft">acestep-v15-sft (Studio Quality)</option>
+                          <option value="acestep-v15-turbo">acestep-v15-turbo (Fast Draft)</option>
                         </select>
                       </div>
                       <div>

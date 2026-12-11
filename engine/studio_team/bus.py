@@ -14,19 +14,19 @@ from typing import Any, List, Optional
 from sqlalchemy import select
 
 from .collab_db import StudioMessageRecord, ensure_collab_tables, run_in_session
-from .defaults import ROLE_IDS
+from .defaults import all_role_ids
 
 log = logging.getLogger("panelflow.studio_team.bus")
 
 KINDS = ("task", "result", "question", "handoff", "escalation", "alert")
 SPECIAL_PARTIES = ("manager", "system")
-READ_ALL = ("producer", "manager", "system")
+READ_ALL = ("producer", "producer_pm", "game_director", "manager", "system")
 MAX_SUBJECT_CHARS = 200
 MAX_BODY_CHARS = 8000
 
 
 def _party(value: str, what: str) -> str:
-    if value not in ROLE_IDS and value not in SPECIAL_PARTIES:
+    if value not in all_role_ids() and value not in SPECIAL_PARTIES:
         raise ValueError(f"unknown {what} {value!r}")
     return value
 

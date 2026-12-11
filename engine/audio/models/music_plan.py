@@ -30,11 +30,11 @@ class MusicTakeRecord(BaseModel):
     bpm: int = 85
     key_scale: str = "D Minor"
     time_signature: str = "4/4"
-    model_id: str = "acestep-v15-turbo"
-    inference_steps: int = 8
-    guidance_scale: float = 7.0
+    model_id: str = "acestep-v15-sft"
+    inference_steps: int = 50
+    guidance_scale: float = 7.5
     task_type: str = "text2music"
-    thinking: bool = False
+    thinking: bool = True
     is_loopable: bool = False
     measured_peak_dbfs: float = -1.0
     measured_rms_dbfs: float = -18.0
@@ -105,10 +105,10 @@ class MusicGenerationRequest(BaseModel):
     time_signature: str = "4/4"
     seed: Optional[int] = None
     use_random_seed: bool = True
-    inference_steps: int = 8
-    guidance_scale: float = 7.0
-    model: str = "acestep-v15-turbo"
-    thinking: bool = False
+    inference_steps: int = 50
+    guidance_scale: float = 7.5
+    model: str = "acestep-v15-sft"
+    thinking: bool = True
     task_type: Literal["text2music", "cover", "repaint"] = "text2music"
     reference_audio_path: Optional[str] = None
     src_audio_path: Optional[str] = None
@@ -119,12 +119,14 @@ class MusicGenerationRequest(BaseModel):
     repaint_strength: float = 0.5
     lm_negative_prompt: str = ""
     batch_size: int = Field(default=1, ge=1, le=4)
-    use_adg: bool = False
+    use_adg: bool = True
     infer_method: Literal["ode", "sde"] = "ode"
-    shift: float = 3.0
+    shift: float = 1.0
     trim_silence: bool = True
     seamless_loop: bool = False
     loop_crossfade_sec: float = 1.5
+    lora_profile: str = "auto"
+    lora_scale: Optional[float] = None
 
 
 class MusicGenerationJob(BaseModel):

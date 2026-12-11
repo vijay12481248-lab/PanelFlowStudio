@@ -17,11 +17,26 @@ import numpy as np
 from PIL import Image
 
 STYLE_PRESETS: dict[str, str] = {
-    "fantasy_handpainted": "rich painterly 2D fantasy illustration, clean dark ink silhouette contour, warm rim highlights, crisp hand-crafted detail",
-    "cel_anime": "crisp cel-shaded 2D action RPG anime sprite art, clean linework, vibrant high-contrast shading, readable silhouette",
-    "pixel_art": "crisp high-craft 16-bit 2D pixel art sprite, clean palette, clear pixel silhouette",
-    "gothic_ink": "dark fantasy hand-inked 2D illustration, dramatic rim lighting, gothic silhouette clarity",
-    "watercolor": "ethereal fantasy storybook watercolor and ink illustration, soft atmospheric washes, distinct foreground edges",
+    "fantasy_handpainted": (
+        "intricate high-craft painterly 2D fantasy illustration, ornate engraved filigree and layered armor/garment construction, "
+        "fine leather straps, belt pouches, metal rivets, rich material textures, warm rim highlights, multi-tone cel-painted shading, clean dark ink contour"
+    ),
+    "cel_anime": (
+        "intricate high-detail cel-shaded 2D action RPG anime sprite art, layered armor plates, ornate trim, flowing sash ribbons and accessories, "
+        "crisp variable-weight dark ink linework, vibrant high-contrast shading, luminous specular highlights"
+    ),
+    "pixel_art": (
+        "intricate high-craft 16-bit 2D pixel art sprite, rich multi-hue shading and dithered metal/cloth texture, detailed belt gear and trim, "
+        "vibrant full-color palette, clean dark pixel outlines"
+    ),
+    "gothic_ink": (
+        "intricate dark fantasy hand-inked 2D illustration, ornate baroque armor engravings, weathered tattered cloth, chained accessories, "
+        "dramatic rim lighting, crisp cross-hatched dark ink linework"
+    ),
+    "watercolor": (
+        "intricate fantasy storybook watercolor and ink illustration, layered ornamental fabrics, glowing runes, delicate botanical and brass accents, "
+        "rich pigment washes, distinct dark foreground ink edges"
+    ),
 }
 
 ANIMATION_ACTION_PRESETS: dict[str, str] = {
@@ -95,6 +110,18 @@ GAME_ASSET_PRESETS: dict[str, dict[str, Any]] = {
         "chroma_hex": "#00FF00",
         "framing": "ornate RPG inventory icon artifact centered cleanly with generous margin",
     },
+    "sprite_sheet": {
+        "width": 768,
+        "height": 768,
+        "chroma_hex": "#00FF00",
+        "framing": "gamedev_art, sprite_sheet, multi-frame aligned character animation sprite sheet grid, vibrant full-color detailed character design across every frame, crisp dark outlines, game-ready 2d asset",
+    },
+    "platform_tileset": {
+        "width": 768,
+        "height": 768,
+        "chroma_hex": "#00FF00",
+        "framing": "gamedev_art, platform_tileset, modular 2d game terrain and platforms, vibrant full-color artwork, crisp dark outlines, game-ready 2d asset",
+    },
 }
 
 _NEGATIVE_WORD_RE = re.compile(
@@ -113,7 +140,7 @@ def list_presets() -> dict[str, Any]:
 
 
 def _clean_positive(text: str) -> str:
-    """CFG=1 models (HiDream/Z-Image) turn negations like 'no text' into drawings; keep positive framing."""
+    """CFG=1 models (Z-Image) turn negations like 'no text' into drawings; keep positive framing."""
     return _NEGATIVE_WORD_RE.sub("", text).strip(" ,.")
 
 
@@ -137,10 +164,27 @@ def compose_game_asset_prompt(
     preset = GAME_ASSET_PRESETS.get(asset_type, GAME_ASSET_PRESETS["prop"])
     style_desc = STYLE_PRESETS.get(style, STYLE_PRESETS["fantasy_handpainted"])
     effective_chroma = chroma_hex if chroma_hex is not None else preset.get("chroma_hex")
-    parts = [_clean_positive(subject), style_desc, preset["framing"]]
+    if isinstance(effective_chroma, str) and not effective_chroma.strip():
+        effective_chroma = None
+    framing = preset["framing"]
     if effective_chroma:
-        rgb_name = "pure flat unlit chroma green (#00FF00)" if effective_chroma.upper() == "#00FF00" else f"pure flat unlit uniform chroma color {effective_chroma.upper()}"
-        parts.append(f"isolated on a solid {rgb_name} backdrop filling every corner evenly, crisp outer contour")
+        framing = re.sub(r",?\s*isolated on a solid light gray background", "", framing, flags=re.I)
+    detail_mandate = (
+        "highly detailed ornate equipment and accessories, fine surface micro-textures, layered garments, "
+        "weathered metal patina and specular highlights, intricate multi-part craftsmanship"
+    )
+    parts = [_clean_positive(subject), style_desc, detail_mandate, framing]
+    if effective_chroma:
+        hx = effective_chroma.strip().upper()
+        if hx == "#00FF00":
+            bg_phrase = "flat solid bright neon green #00FF00 chroma key greenscreen background filling every corner evenly"
+        elif hx == "#0000FF":
+            bg_phrase = "flat solid bright blue #0000FF chroma key bluescreen background filling every corner evenly"
+        else:
+            bg_phrase = f"flat solid uniform matte chroma color {hx} background filling every corner evenly"
+        parts.append(f"isolated on a {bg_phrase}, vibrant full-color artwork, crisp dark ink outlines")
+    elif asset_type in ("sprite_sheet", "platform_tileset"):
+        parts.append("isolated on a solid light gray background, vibrant full-color artwork, crisp dark ink outlines")
     return ". ".join(p.rstrip(".") for p in parts if p) + ".", effective_chroma
 
 
@@ -279,7 +323,7 @@ def generate_game_still(
     make_seamless: bool = False,
 ) -> dict[str, Any]:
     """Generate a still game asset through PanelFlow ArtEngine with preset composition & optional seamless crop."""
-    from engine.comfyui.art import ArtEngine, EDIT_WORKFLOW_ID
+    from engine.comfyui.art import ArtEngine, EDIT_WORKFLOW_ID, GAME_SPRITE_WORKFLOW_ID
 
     preset = GAME_ASSET_PRESETS.get(asset_type, GAME_ASSET_PRESETS["prop"])
     w = int(width or preset["width"])
@@ -287,6 +331,10 @@ def generate_game_still(
     prompt, effective_chroma = compose_game_asset_prompt(
         subject, asset_type=asset_type, style=style, chroma_hex=chroma_hex
     )
+    if workflow_id == "zimage_turbo" and asset_type in ("sprite_sheet", "platform_tileset"):
+        workflow_id = GAME_SPRITE_WORKFLOW_ID
+    if workflow_id.startswith("zimage_gamedev_") and "gamedev_art" not in prompt:
+        prompt = f"gamedev_art, {prompt}"
 
     _prepare_vram("comfyui", min_free_mb=8000.0)
     engine = ArtEngine()
@@ -404,24 +452,29 @@ def generate_game_music(
     out_wav: Path | str,
     prompt: str,
     *,
-    duration_sec: float = 28.0,
+    duration_sec: float = 48.0,
     bpm: int = 96,
     key_scale: str = "D Minor",
     seed: int = 777,
     make_loopable: bool = True,
-    crossfade_sec: float = 1.2,
-    model: str = "acestep-v15-turbo",
-    thinking: bool = False,
+    crossfade_sec: float = 0.85,
+    model: str = "acestep-v15-sft",
+    thinking: bool = True,
+    lyrics: str = "[Instrumental]",
+    use_adg: bool = True,
     task_type: str = "text2music",
     reference_audio_path: str | None = None,
     src_audio_path: str | None = None,
     audio_cover_strength: float = 0.75,
-    inference_steps: int = 8,
-    guidance_scale: float = 7.0,
+    inference_steps: int = 50,
+    guidance_scale: float = 7.5,
     lm_negative_prompt: str = "",
     trim_silence: bool = True,
+    lora_profile: str = "gamedev_music",
+    lora_scale: float | None = None,
+    shift: float = 1.0,
 ) -> dict[str, Any]:
-    """Generate real local ACE-Step 1.5 game music directly to a loop-ready, QA-verified WAV file."""
+    """Generate real local ACE-Step 1.5 SFT (`acestep-v15-sft`, 50 steps + ADG + 5Hz LM CoT + Game LoRA) game music."""
     from engine.audio.providers.ace_step import local_music_provider
     from engine.audio.studio.loop import analyze_audio_quality
     import shutil
@@ -444,6 +497,8 @@ def generate_game_music(
         use_random_seed=False,
         model=model,
         thinking=thinking,
+        lyrics=lyrics,
+        use_adg=use_adg,
         task_type=task_type,
         reference_audio_path=reference_audio_path,
         src_audio_path=src_audio_path,
@@ -453,6 +508,9 @@ def generate_game_music(
         lm_negative_prompt=lm_negative_prompt,
         trim_silence=trim_silence,
         seamless_loop=False,
+        shift=shift,
+        lora_profile=lora_profile,
+        lora_scale=lora_scale,
     )
     shutil.copyfile(take.audio_file_path, dst)
     if make_loopable:
@@ -467,9 +525,435 @@ def generate_game_music(
         "key_scale": key_scale,
         "seed": take.seed,
         "model": take.model_id,
+        "lora_profile": qa.get("lora_profile") or take.qa_metrics.get("lora_profile"),
         "loopable": make_loopable,
         "qa": qa,
     }
+
+
+def generate_game_sfx_ai(
+    cue_id: str,
+    out_path: Path | str,
+    prompt: str,
+    *,
+    duration_sec: float = 5.6,
+    seed: int = 4301,
+    lora_scale: float = 0.95,
+    inference_steps: int = 50,
+    guidance_scale: float = 7.5,
+    export_ogg: bool = False,
+    sample_rate: int = 44100,
+    target_peak_db: float = -3.5,
+) -> dict[str, Any]:
+    """Generate studio game SFX/foley via ACE-Step 1.5 SFT + fine-tuned `gamedev_sfx_sft` LoRA."""
+    from engine.audio.providers.ace_step import local_music_provider
+    from engine.audio.studio.loop import analyze_audio_quality
+    import shutil
+
+    dst = Path(out_path)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp_dir = dst.parent / "_acestep_sfx_staging"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+
+    _prepare_vram("audio_music", min_free_mb=5500.0)
+    sfx_prompt = prompt.strip()
+    if "[sfx]" not in sfx_prompt.lower():
+        sfx_prompt = f"video game sound effect, {sfx_prompt}, crisp studio foley, [sfx]"
+    take = local_music_provider.generate_music_take(
+        project_id="game_assets_sfx",
+        cue_id=f"sfx_{cue_id}",
+        workspace_music_dir=tmp_dir,
+        prompt=sfx_prompt,
+        audio_duration=max(5.0, float(duration_sec)),
+        bpm=0,
+        key_scale="",
+        time_signature="",
+        seed=seed,
+        use_random_seed=False,
+        model="acestep-v15-sft",
+        thinking=True,
+        lyrics="[Instrumental]",
+        use_adg=True,
+        inference_steps=inference_steps,
+        guidance_scale=guidance_scale,
+        trim_silence=True,
+        seamless_loop=False,
+        shift=1.0,
+        lora_profile="gamedev_sfx",
+        lora_scale=lora_scale,
+    )
+    if export_ogg or dst.suffix.lower() == ".ogg":
+        qa = master_game_audio(
+            take.audio_file_path,
+            dst,
+            mode="sfx",
+            target_peak_db=target_peak_db,
+            sample_rate=sample_rate,
+            trim_silence=True,
+        )
+    else:
+        shutil.copyfile(take.audio_file_path, dst)
+        qa = analyze_audio_quality(dst)
+    return {
+        "cue_id": cue_id,
+        "path": str(dst),
+        "seed": take.seed,
+        "model": "acestep-v15-sft",
+        "lora_profile": "gamedev_sfx",
+        "lora_scale": lora_scale,
+        "qa": qa,
+    }
+
+
+def _resolve_ffmpeg() -> str:
+    import shutil
+    try:
+        from engine.audio.studio.mix import _FFMPEG
+        if _FFMPEG and Path(_FFMPEG).exists():
+            return str(_FFMPEG)
+    except Exception:
+        pass
+    found = shutil.which("ffmpeg")
+    if not found:
+        raise RuntimeError("ffmpeg binary is required for game audio mastering and OGG export")
+    return found
+
+
+def _measure_ogg_lufs_and_jump(ffmpeg: str, audio_path: Path) -> tuple[float, float, float]:
+    """Measure integrated LUFS, true-peak dBTP, and loop boundary delta on an audio file."""
+    import re
+    import struct
+    import subprocess
+
+    cmd_ln = [
+        ffmpeg, "-hide_banner", "-nostats", "-i", str(audio_path),
+        "-af", "loudnorm=I=-14.0:TP=-1.0:LRA=9:print_format=json",
+        "-f", "null", "-",
+    ]
+    proc_ln = subprocess.run(cmd_ln, capture_output=True, text=True, check=False)
+    m = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", proc_ln.stderr, re.DOTALL)
+    lufs, tp = -99.0, -99.0
+    if m:
+        payload = json.loads(m.group(0))
+        lufs = float(payload.get("input_i", -99.0))
+        tp = float(payload.get("input_tp", -99.0))
+
+    cmd_pcm = [
+        ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(audio_path),
+        "-ac", "1", "-ar", "44100", "-f", "s16le", "-",
+    ]
+    proc_pcm = subprocess.run(cmd_pcm, capture_output=True, check=False)
+    jump = 0.0
+    if proc_pcm.returncode == 0 and len(proc_pcm.stdout) >= 4:
+        first = struct.unpack("<h", proc_pcm.stdout[:2])[0] / 32768.0
+        last = struct.unpack("<h", proc_pcm.stdout[-2:])[0] / 32768.0
+        jump = abs(last - first)
+    return lufs, tp, jump
+
+
+def master_game_audio(
+    input_path: Path | str,
+    out_path: Path | str,
+    *,
+    mode: str = "loop",
+    target_lufs: float = -14.0,
+    max_tp_db: float = -1.0,
+    target_peak_db: float = -3.5,
+    sample_rate: int = 44100,
+    make_loopable: bool = False,
+    crossfade_sec: float = 1.4,
+    bpm: float | None = None,
+    trim_silence: bool = True,
+    quality: int = 6,
+) -> dict[str, Any]:
+    """Master a WAV/FLAC/OGG clip into Godot-ready 44.1 kHz OGG/WAV with verified LUFS, peak headroom & loop seams."""
+    import re
+    import subprocess
+    import tempfile
+    import soundfile as sf
+    from engine.audio.studio.loop import create_seamless_loop, trim_dead_silence
+
+    src = Path(input_path)
+    dst = Path(out_path)
+    if not src.is_file():
+        raise FileNotFoundError(f"Input audio not found: {src}")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    ffmpeg = _resolve_ffmpeg()
+    is_loop = (mode or "loop").strip().lower() == "loop"
+    out_ext = dst.suffix.lower() or ".ogg"
+
+    with tempfile.TemporaryDirectory(prefix="pf_master_") as tmp_dir:
+        tmp = Path(tmp_dir)
+        work_wav = tmp / "work_in.wav"
+
+        if is_loop and make_loopable:
+            create_seamless_loop(src, work_wav, crossfade_sec=crossfade_sec, bpm=bpm, trim_silence=trim_silence)
+        else:
+            data, sr = sf.read(str(src), dtype="float32", always_2d=True)
+            if not is_loop and trim_silence:
+                data = trim_dead_silence(data, sr, threshold_db=-52.0, pad_ms=8.0, fade_ms=4.0)
+            sf.write(str(work_wav), data, sr, subtype="PCM_16")
+
+        mastered_wav = tmp / "mastered.wav"
+        if is_loop:
+            pass1 = subprocess.run(
+                [
+                    ffmpeg, "-y", "-hide_banner", "-nostats", "-i", str(work_wav),
+                    "-af", f"aresample={sample_rate},loudnorm=I={target_lufs}:TP={max_tp_db}:LRA=9:print_format=json",
+                    "-f", "null", "-",
+                ],
+                capture_output=True, text=True, check=True,
+            )
+            m = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", pass1.stderr, re.DOTALL)
+            if not m:
+                raise RuntimeError("loudnorm analysis did not emit JSON stats")
+            stats = json.loads(m.group(0))
+            af = (
+                f"aresample={sample_rate},"
+                f"loudnorm=I={target_lufs}:TP={max_tp_db}:LRA=9:linear=true:"
+                f"measured_I={stats['input_i']}:measured_TP={stats['input_tp']}:"
+                f"measured_LRA={stats['input_lra']}:measured_thresh={stats['input_thresh']}:"
+                f"offset={stats['target_offset']}"
+            )
+            subprocess.run(
+                [ffmpeg, "-y", "-v", "error", "-i", str(work_wav), "-af", af, "-ar", str(sample_rate), "-ac", "2", str(mastered_wav)],
+                check=True,
+            )
+            # Zero-crossing loop seam guarantee (survives libvorbis encoder padding)
+            data, sr = sf.read(str(mastered_wav), dtype="float32", always_2d=True)
+            taper_ms = 5.0
+            for attempt_ms in (5.0, 12.0, 22.0):
+                taper_n = min(len(data) // 16, max(16, int(sr * (attempt_ms / 1000.0))))
+                taper_data = data.copy()
+                ramp = np.sin(np.linspace(0.0, np.pi * 0.5, taper_n, dtype=np.float32))[:, None]
+                taper_data[:taper_n] *= ramp
+                taper_data[-taper_n:] *= ramp[::-1]
+                sf.write(str(mastered_wav), taper_data, sr, subtype="PCM_16")
+                if out_ext == ".ogg":
+                    subprocess.run(
+                        [ffmpeg, "-y", "-v", "error", "-i", str(mastered_wav), "-ar", str(sample_rate), "-c:a", "libvorbis", "-q:a", str(quality), str(dst)],
+                        check=True,
+                    )
+                else:
+                    subprocess.run([ffmpeg, "-y", "-v", "error", "-i", str(mastered_wav), "-ar", str(sample_rate), str(dst)], check=True)
+                lufs, tp, jump = _measure_ogg_lufs_and_jump(ffmpeg, dst)
+                taper_ms = attempt_ms
+                if jump <= 0.045:
+                    break
+        else:
+            data, sr = sf.read(str(work_wav), dtype="float32", always_2d=True)
+            data = data - np.mean(data, axis=0, keepdims=True)
+            pk = float(np.max(np.abs(data))) or 1.0
+            target_lin = 10.0 ** (float(target_peak_db) / 20.0)
+            data = (data / pk * target_lin).astype(np.float32)
+            sf.write(str(mastered_wav), data, sr, subtype="PCM_16")
+            if out_ext == ".ogg":
+                subprocess.run(
+                    [ffmpeg, "-y", "-v", "error", "-i", str(mastered_wav), "-ar", str(sample_rate), "-c:a", "libvorbis", "-q:a", str(max(4, min(quality, 7))), str(dst)],
+                    check=True,
+                )
+            else:
+                subprocess.run([ffmpeg, "-y", "-v", "error", "-i", str(mastered_wav), "-ar", str(sample_rate), str(dst)], check=True)
+            lufs, tp, jump = _measure_ogg_lufs_and_jump(ffmpeg, dst)
+
+    return {
+        "input": str(src),
+        "output": str(dst),
+        "mode": "loop" if is_loop else "sfx",
+        "sample_rate": sample_rate,
+        "integrated_lufs": round(lufs, 2),
+        "true_peak_db": round(tp, 2),
+        "loop_delta": round(jump, 4),
+        "passed": (abs(lufs - target_lufs) <= 1.5 and tp <= -0.5 and jump <= 0.05) if is_loop else (tp <= -0.5),
+    }
+
+
+def list_sfx_generators() -> dict[str, Any]:
+    """Catalog all integrated free, commercially safe SFX & music generators and CC0 packs."""
+    from engine.audio.providers.ace_step import local_music_provider
+    from engine.audio.studio.sources.ambient_synth import AMBIENT_KINDS
+    from engine.audio.studio.sources.cc0_packs import list_installed_packs
+    from engine.audio.studio.sources.foley_synth import FOLEY_KINDS
+    from engine.audio.studio.sources.sfxr_synth import SFXR_PRESETS
+    from engine.audio.studio.sources.synth import SYNTH_KINDS
+
+    ace_health = local_music_provider.check_health(timeout=1.0)
+    return {
+        "commercial_safe": True,
+        "generators": {
+            "cc0_packs": {
+                "license": "CC0 1.0 Universal (Public Domain)",
+                "offline": True,
+                "packs": list_installed_packs(),
+            },
+            "sfxr": {
+                "license": "MIT",
+                "offline": True,
+                "vram_mb": 0,
+                "presets": sorted(SFXR_PRESETS),
+            },
+            "foley": {
+                "license": "CC0",
+                "offline": True,
+                "vram_mb": 0,
+                "model": "panelflow-foley-v3",
+                "kinds": sorted(FOLEY_KINDS),
+            },
+            "ambient": {
+                "license": "CC0",
+                "offline": True,
+                "vram_mb": 0,
+                "model": "panelflow-ambient-v3",
+                "kinds": sorted(AMBIENT_KINDS),
+            },
+            "synth": {
+                "license": "CC0",
+                "offline": True,
+                "vram_mb": 0,
+                "kinds": sorted(SYNTH_KINDS),
+            },
+            "openverse_cc0": {
+                "license": "CC0 (Openverse / Freesound CC0)",
+                "offline": False,
+                "api_key_required": False,
+            },
+            "wikimedia_cc0": {
+                "license": "CC0 / Public Domain (Wikimedia Commons)",
+                "offline": False,
+                "api_key_required": False,
+            },
+            "ace_step": {
+                "license": "MIT",
+                "offline": True,
+                "available": bool(ace_health.get("available")),
+                "models_initialized": bool(ace_health.get("models_initialized")),
+            },
+        },
+    }
+
+
+def search_cc0_sfx(
+    query: str,
+    *,
+    limit: int = 8,
+    include_online: bool = True,
+    allow_cc_by: bool = False,
+) -> dict[str, Any]:
+    """Search installed Kenney/CC0 local packs + Openverse CC0 + Wikimedia Commons PD/CC0."""
+    from engine.audio.studio.sources.cc0_packs import search_installed_cc0_clips
+    from engine.audio.studio.sources.openverse import OpenverseProvider
+    from engine.audio.studio.sources.wikimedia_cc0 import WikimediaCC0Provider
+
+    q = (query or "").strip()
+    if not q:
+        raise ValueError("query must not be empty")
+    local_hits = search_installed_cc0_clips(q, limit=limit)
+    online_hits: list[dict[str, Any]] = []
+    if include_online:
+        wm = WikimediaCC0Provider()
+        for r in wm.search_records(q, limit=max(1, limit // 2), allow_cc_by=allow_cc_by):
+            online_hits.append({"source": "wikimedia_cc0", **r})
+        ov = OpenverseProvider()
+        try:
+            import urllib.parse
+            params = {"q": q, "page_size": max(3, limit), "license_type": "commercial"}
+            if not allow_cc_by:
+                params["license"] = "cc0"
+            body, _ = ov._get(f"https://api.openverse.org/v1/audio/?{urllib.parse.urlencode(params)}")
+            for r in json.loads(body).get("results", [])[:max(1, limit // 2)]:
+                online_hits.append({
+                    "source": f"openverse/{r.get('source', 'freesound')}",
+                    "id": str(r.get("id") or ""),
+                    "title": str(r.get("title") or ""),
+                    "url": str(r.get("url") or ""),
+                    "landing_url": str(r.get("foreign_landing_url") or ""),
+                    "license": f"{r.get('license', 'cc0')} {r.get('license_version') or ''}".strip().upper(),
+                    "author": str(r.get("creator") or ""),
+                    "duration_ms": r.get("duration"),
+                })
+        except Exception:
+            pass
+    return {"query": q, "local_cc0_hits": local_hits, "online_cc0_hits": online_hits}
+
+
+def generate_sfxr_batch(
+    requests: list[dict[str, Any]],
+    out_dir: Path | str,
+    *,
+    export_ogg: bool = False,
+    sample_rate: int = 44100,
+    target_peak_db: float = -3.5,
+) -> dict[str, Any]:
+    """Generate deterministic MIT-licensed SFXR sound effects in batch (WAV or mastered OGG)."""
+    import soundfile as sf
+    from engine.audio.studio.sources.sfxr_synth import SfxrParams, preset_params, synthesize_sfxr
+
+    out_root = Path(out_dir)
+    out_root.mkdir(parents=True, exist_ok=True)
+    generated: list[dict[str, Any]] = []
+    for idx, item in enumerate(requests):
+        event_id = str(item.get("event_id") or f"sfxr_{idx + 1}")
+        preset = str(item.get("preset") or "blip_select").lower()
+        variations = max(1, min(int(item.get("variations") or 1), 8))
+        seed_base = int(item.get("seed_base") or (7000 + idx * 50))
+        overrides = item.get("params") or {}
+        max_dur = float(item["duration_sec"]) if item.get("duration_sec") else None
+
+        for v in range(variations):
+            seed = seed_base + v * 13
+            p = preset_params(preset, seed=seed)
+            for k, val in overrides.items():
+                if hasattr(p, k):
+                    setattr(p, k, val)
+            samples = synthesize_sfxr(p, seed=seed, sr=sample_rate if not export_ogg else 48000, max_duration_sec=max_dur)
+            suffix = f"_0{v + 1}" if variations > 1 else ""
+            wav_path = out_root / f"{event_id}{suffix}.wav"
+            sf.write(str(wav_path), samples, 48000 if export_ogg else sample_rate, subtype="PCM_16")
+            if export_ogg:
+                ogg_path = out_root / f"{event_id}{suffix}.ogg"
+                m = master_game_audio(wav_path, ogg_path, mode="sfx", target_peak_db=target_peak_db, sample_rate=sample_rate)
+                wav_path.unlink(missing_ok=True)
+                generated.append({"id": f"{event_id}{suffix}", "preset": preset, "license": "MIT", "path": str(ogg_path), "master": m})
+            else:
+                generated.append({"id": f"{event_id}{suffix}", "preset": preset, "license": "MIT", "path": str(wav_path)})
+    return {"out_dir": str(out_root), "count": len(generated), "assets": generated}
+
+
+def _mix_cc0_layer_with_foley(foley_audio: np.ndarray, cc0_query: str, weight: float = 0.28, sr: int = 48000) -> np.ndarray:
+    """Layer a real CC0 sample (e.g. Kenney mechanical click/impact) subtly into a synthesized SFX for organic transient crunch."""
+    import soundfile as sf
+    from scipy.signal import resample_poly
+    from math import gcd
+    from engine.audio.studio.sources.cc0_packs import search_installed_cc0_clips
+
+    hits = search_installed_cc0_clips(cc0_query, limit=1)
+    if not hits:
+        return foley_audio
+    try:
+        cc0_data, cc0_sr = sf.read(str(hits[0]["abs_path"]), dtype="float32", always_2d=True)
+    except Exception:
+        return foley_audio
+    if cc0_sr != sr and cc0_sr > 0:
+        g = gcd(int(cc0_sr), int(sr))
+        cc0_data = resample_poly(cc0_data, sr // g, cc0_sr // g, axis=0).astype(np.float32)
+
+    base = np.asarray(foley_audio, dtype=np.float32)
+    is_stereo = base.ndim == 2
+    cc0_mono = np.mean(cc0_data, axis=1)
+    pk_cc0 = float(np.max(np.abs(cc0_mono))) or 1.0
+    cc0_mono = cc0_mono / pk_cc0
+    m = min(len(base), len(cc0_mono))
+    if m < 32:
+        return base
+    pk_base = float(np.max(np.abs(base))) or 1.0
+    layered = base.copy()
+    if is_stereo:
+        layered[:m, 0] += cc0_mono[:m] * pk_base * weight
+        layered[:m, 1] += cc0_mono[:m] * pk_base * weight
+    else:
+        layered[:m] += cc0_mono[:m] * pk_base * weight
+    pk_out = float(np.max(np.abs(layered))) or 1.0
+    return (layered / pk_out * min(0.88, pk_base)).astype(np.float32)
 
 
 def generate_game_sfx_batch(
@@ -477,12 +961,17 @@ def generate_game_sfx_batch(
     out_dir: Path | str,
     *,
     game_name: str = "Game",
+    export_ogg: bool = False,
+    sample_rate: int = 44100,
+    target_peak_db: float = -3.5,
 ) -> dict[str, Any]:
-    """Game Audio Production Mode: generate organized, QA-verified SFX & ambience assets with variations."""
+    """Game Audio Production Mode: generate organized, QA-verified SFX & ambience assets across Foley/Ambient/Synth/SFXR/CC0."""
     import soundfile as sf
     from engine.audio.studio.loop import analyze_audio_quality
     from engine.audio.studio.sources.ambient_synth import AMBIENT_KINDS, render_ambient
+    from engine.audio.studio.sources.cc0_packs import search_installed_cc0_clips
     from engine.audio.studio.sources.foley_synth import FOLEY_KINDS, render_foley
+    from engine.audio.studio.sources.sfxr_synth import SFXR_PRESETS, preset_params, synthesize_sfxr
     from engine.audio.studio.sources.synth import SYNTH_KINDS, render as render_synth
 
     out_root = Path(out_dir)
@@ -491,42 +980,93 @@ def generate_game_sfx_batch(
 
     for idx, item in enumerate(requests):
         event_id = str(item.get("event_id") or f"sfx_{idx + 1}")
-        category = str(item.get("category") or "sfx").lower()
+        category = str(item.get("category") or "sfx").lower().strip("/")
         kind = str(item.get("kind") or "whoosh").lower()
+        source = str(item.get("source") or "auto").lower()
+        cc0_query = str(item.get("cc0_query") or "").strip()
+        cc0_weight = float(item.get("cc0_weight") or 0.28)
         surface = str(item.get("surface") or "stone").lower()
         stage = str(item.get("stage") or "global")
         world = str(item.get("world") or "global")
-        duration_sec = float(item.get("duration_sec") or (14.0 if kind in AMBIENT_KINDS else 0.35))
+        duration_sec = float(item.get("duration_sec") or (16.0 if kind in AMBIENT_KINDS else 0.35))
         intensity = float(item.get("intensity") or 0.75)
         variations = max(1, min(int(item.get("variations") or 1), 8))
         seed_base = int(item.get("seed_base") or (4000 + idx * 100))
+        item_ogg = bool(item["export_ogg"]) if "export_ogg" in item else export_ogg
+        exact_filename = str(item.get("filename") or "").strip()
 
-        cat_dir = out_root / category
+        cat_dir = out_root / category if category else out_root
         cat_dir.mkdir(parents=True, exist_ok=True)
         for v in range(variations):
             seed = seed_base + v * 17
-            suffix = f"_v{v + 1}" if variations > 1 else ""
-            wav_path = cat_dir / f"{event_id}{suffix}.wav"
-            if kind in FOLEY_KINDS:
+            if exact_filename:
+                stem = exact_filename if variations == 1 else f"{exact_filename}_0{v + 1}"
+            else:
+                stem = f"{event_id}_0{v + 1}" if variations > 1 else event_id
+            wav_path = cat_dir / f"{stem}.wav"
+
+            lic = "CC0"
+            if source == "cc0_packs":
+                hits = search_installed_cc0_clips(cc0_query or kind.replace("_", " "), limit=max(variations, 3))
+                if not hits:
+                    raise ValueError(f"No CC0 pack match for query {cc0_query or kind!r}")
+                picked = hits[v % len(hits)]
+                samples, c_sr = sf.read(str(picked["abs_path"]), dtype="float32", always_2d=True)
+                sf.write(str(wav_path), samples, c_sr, subtype="PCM_16")
+                lic = str(picked.get("license") or "CC0")
+            elif source == "sfxr" or (source == "auto" and kind in SFXR_PRESETS and kind not in FOLEY_KINDS and kind not in SYNTH_KINDS):
+                samples = synthesize_sfxr(preset_params(kind, seed=seed), seed=seed, sr=48000, max_duration_sec=duration_sec)
+                if cc0_query:
+                    samples = _mix_cc0_layer_with_foley(samples, cc0_query, weight=cc0_weight)
+                sf.write(str(wav_path), samples, 48000, subtype="PCM_16")
+                lic = "MIT"
+            elif kind in FOLEY_KINDS:
                 samples = render_foley(kind, duration_sec, seed, surface=surface, intensity=intensity)
+                if cc0_query:
+                    samples = _mix_cc0_layer_with_foley(samples, cc0_query, weight=cc0_weight)
+                sf.write(str(wav_path), samples, 48000, subtype="PCM_16")
             elif kind in AMBIENT_KINDS:
                 samples = render_ambient(kind, duration_sec, seed)
+                sf.write(str(wav_path), samples, 48000, subtype="PCM_16")
             elif kind in SYNTH_KINDS:
                 samples = render_synth(kind, duration_sec, seed)
+                if cc0_query:
+                    samples = _mix_cc0_layer_with_foley(samples, cc0_query, weight=cc0_weight)
+                sf.write(str(wav_path), samples, 48000, subtype="PCM_16")
             else:
-                raise ValueError(f"Unsupported procedural SFX/ambient kind: {kind!r}")
-            sf.write(str(wav_path), samples, 48000, subtype="PCM_16")
-            qa = analyze_audio_quality(wav_path)
+                raise ValueError(f"Unsupported SFX/ambient kind: {kind!r}")
+
+            if item_ogg:
+                ogg_path = cat_dir / f"{stem}.ogg"
+                is_loop_kind = kind in AMBIENT_KINDS or "loop" in stem
+                master_info = master_game_audio(
+                    wav_path,
+                    ogg_path,
+                    mode="loop" if is_loop_kind else "sfx",
+                    target_lufs=-14.0,
+                    target_peak_db=target_peak_db,
+                    sample_rate=sample_rate,
+                    trim_silence=not is_loop_kind,
+                )
+                wav_path.unlink(missing_ok=True)
+                out_path = ogg_path
+                qa = master_info
+            else:
+                out_path = wav_path
+                qa = analyze_audio_quality(wav_path)
+
             generated.append({
-                "id": f"{event_id}{suffix}",
+                "id": stem,
                 "game": game_name,
                 "world": world,
                 "stage": stage,
                 "category": category,
                 "event_id": event_id,
                 "kind": kind,
+                "source": source,
+                "license": lic,
                 "surface": surface,
-                "path": str(wav_path),
+                "path": str(out_path),
                 "qa": qa,
             })
 

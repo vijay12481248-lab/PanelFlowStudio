@@ -6,7 +6,7 @@ import base64
 import json
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -73,6 +73,7 @@ class CreateThreadRequest(BaseModel):
 class SendMessageRequest(BaseModel):
     prompt: str = Field(..., min_length=1)
     provider_id: Optional[str] = None
+    model: Optional[str] = None
     auto_failover: Optional[bool] = None
     reset_session: bool = False
     switch_active_on_failover: bool = True
@@ -89,6 +90,9 @@ class SendMessageRequest(BaseModel):
     thumb_provider: Optional[str] = None
     thumb_style: str = "high_contrast"
     variation_prompts: Optional[List[str]] = None
+    agent_mode: bool = False
+    crew_mode: bool = False
+    workspace_dir: Optional[str] = None
 
 
 class EnhanceThumbnailPromptsRequest(BaseModel):
@@ -250,6 +254,7 @@ def api_export_thread_markdown(thread_id: str, db: Session = Depends(get_db)) ->
 async def api_retry_latest_stream(
     thread_id: str,
     req: RetryRequest,
+    request: Request,
     db: Session = Depends(get_db),
     orch: ChatOrchestrator = Depends(get_orchestrator),
 ):
@@ -285,14 +290,28 @@ async def api_retry_latest_stream(
     _track_thread_task(thread_id, task)
 
     async def event_stream():
+        idle_ticks = 0
         try:
             while True:
-                item = await queue.get()
+                if await request.is_disconnected():
+                    break
+                try:
+                    item = await asyncio.wait_for(queue.get(), timeout=0.5)
+                    idle_ticks = 0
+                except asyncio.TimeoutError:
+                    idle_ticks += 1
+                    if idle_ticks >= 20:
+                        idle_ticks = 0
+                        yield ": keepalive\n\n"
+                    continue
                 if item is None:
                     break
                 yield f"data: {json.dumps(item, default=str)}\n\n"
         finally:
+            from engine.memory.orchestrator import cancel_thread_commands
+
             _untrack_thread_task(thread_id, task)
+            cancel_thread_commands(thread_id)
             if not task.done():
                 task.cancel()
 
@@ -351,6 +370,7 @@ async def api_send_message(
         thread_id=thread_id,
         user_message=req.prompt,
         provider_id=req.provider_id,
+        model=req.model,
         auto_failover=req.auto_failover,
         reset_session=req.reset_session,
         switch_active_on_failover=req.switch_active_on_failover,
@@ -367,6 +387,9 @@ async def api_send_message(
         thumb_provider=req.thumb_provider,
         thumb_style=req.thumb_style,
         variation_prompts=req.variation_prompts,
+        agent_mode=req.agent_mode,
+        crew_mode=req.crew_mode,
+        workspace_dir=req.workspace_dir,
     )
 
 
@@ -395,6 +418,7 @@ async def api_enhance_thumbnail_prompts(
 async def api_send_message_stream(
     thread_id: str,
     req: SendMessageRequest,
+    request: Request,
     db: Session = Depends(get_db),
     orch: ChatOrchestrator = Depends(get_orchestrator),
 ):
@@ -411,6 +435,7 @@ async def api_send_message_stream(
                 thread_id=thread_id,
                 user_message=req.prompt,
                 provider_id=req.provider_id,
+                model=req.model,
                 auto_failover=req.auto_failover,
                 reset_session=req.reset_session,
                 switch_active_on_failover=req.switch_active_on_failover,
@@ -427,6 +452,9 @@ async def api_send_message_stream(
                 thumb_provider=req.thumb_provider,
                 thumb_style=req.thumb_style,
                 variation_prompts=req.variation_prompts,
+                agent_mode=req.agent_mode,
+                crew_mode=req.crew_mode,
+                workspace_dir=req.workspace_dir,
                 on_event=on_event,
             )
         except asyncio.CancelledError:
@@ -440,14 +468,28 @@ async def api_send_message_stream(
     _track_thread_task(thread_id, task)
 
     async def event_stream():
+        idle_ticks = 0
         try:
             while True:
-                item = await queue.get()
+                if await request.is_disconnected():
+                    break
+                try:
+                    item = await asyncio.wait_for(queue.get(), timeout=0.5)
+                    idle_ticks = 0
+                except asyncio.TimeoutError:
+                    idle_ticks += 1
+                    if idle_ticks >= 20:
+                        idle_ticks = 0
+                        yield ": keepalive\n\n"
+                    continue
                 if item is None:
                     break
                 yield f"data: {json.dumps(item, default=str)}\n\n"
         finally:
+            from engine.memory.orchestrator import cancel_thread_commands
+
             _untrack_thread_task(thread_id, task)
+            cancel_thread_commands(thread_id)
             if not task.done():
                 task.cancel()
 

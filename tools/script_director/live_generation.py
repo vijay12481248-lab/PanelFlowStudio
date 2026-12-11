@@ -3,7 +3,7 @@
 Executes the complete 3-Tier Showrunner (Prompt Director -> Director -> Scriptwriter),
 compiles production asset contracts, and drives the real host hardware:
 1. Qwen3-TTS / Kokoro narration synthesis with voice cloning.
-2. ComfyUI ArtEngine (HiDream-I1 Fast or Z-Image Turbo) on RTX 5060 Ti.
+2. ComfyUI ArtEngine (Z-Image Turbo) on RTX 5060 Ti.
 3. Audio-visual alignment audit and output packaging.
 """
 from __future__ import annotations
@@ -219,7 +219,7 @@ if __name__ == "__main__":
     parser.add_argument("--prompt", type=str, default="A solitary astronaut on Mars at sunset discovers a strange glowing crystal inside an ancient crater")
     parser.add_argument("--format", type=str, default="vertical_reel_short")
     parser.add_argument("--genre", type=str, default="sci_fi")
-    parser.add_argument("--workflow", type=str, default="zimage_turbo", choices=["zimage_turbo", "hidream_i1_fast"])
+    parser.add_argument("--workflow", type=str, default="zimage_turbo", choices=["zimage_turbo"])
     parser.add_argument("--out-dir", type=str, default=None, help="Directory to save artifacts and reuse existing audio")
     args = parser.parse_args()
 

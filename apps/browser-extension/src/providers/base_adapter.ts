@@ -48,8 +48,9 @@ export abstract class BaseProviderAdapter {
     const stopSelectors = [
       'button[data-testid="stop-button"]',
       'button[aria-label*="Stop" i]',
+      'button[aria-label*="Cancel" i]',
       'div[aria-label*="Stop" i][role="button"]',
-      'button:has-text("Stop")',
+      'button[title*="Stop" i]',
     ];
     for (const sel of stopSelectors) {
       try {
@@ -60,6 +61,17 @@ export abstract class BaseProviderAdapter {
         }
       } catch {}
     }
+    try {
+      const candidates = Array.from(doc.querySelectorAll<HTMLElement>('button, [role="button"]'));
+      for (const btn of candidates) {
+        if (btn.offsetParent === null) continue;
+        const txt = `${btn.getAttribute("aria-label") || ""} ${btn.innerText || ""}`.trim();
+        if (/^(stop|stop generating|stop responding|cancel)$/i.test(txt)) {
+          btn.click();
+          return true;
+        }
+      }
+    } catch {}
     return false;
   }
 
@@ -140,6 +152,9 @@ export abstract class BaseProviderAdapter {
       if (
         (aria.includes("send") || aria.includes("submit") || aria.includes("imagine") || aria.includes("generate") ||
          txt.includes("send") || txt.includes("submit") || txt.includes("imagine") || txt.includes("generate")) &&
+        !aria.includes("feedback") &&
+        !aria.includes("stop") &&
+        !txt.includes("feedback") &&
         this.isVisibleElement(btn) &&
         !(btn as HTMLButtonElement).disabled &&
         btn.getAttribute("aria-disabled") !== "true"
@@ -183,8 +198,9 @@ export abstract class BaseProviderAdapter {
         doc.execCommand("insertText", false, text);
       } catch {}
 
-      const currentText = (inputEl.innerText || inputEl.textContent || "").trim();
-      if (currentText !== text.trim()) {
+      const normalizeWs = (s: string) => s.replace(/\s+/g, " ").trim();
+      const currentText = inputEl.innerText || inputEl.textContent || "";
+      if (normalizeWs(currentText) !== normalizeWs(text)) {
         // Re-select inside inputEl and dispatch simulated ClipboardEvent paste (ProseMirror handlePaste)
         try {
           const sel = window.getSelection();
@@ -204,20 +220,23 @@ export abstract class BaseProviderAdapter {
             })
           );
         } catch {}
-      }
 
-      const afterPaste = (inputEl.innerText || inputEl.textContent || "").trim();
-      if (!afterPaste) {
-        // Update inner <p> cleanly without destroying ProseMirror paragraph wrapper
-        const p = inputEl.querySelector("p");
-        if (p) {
-          p.textContent = text;
-        } else {
-          inputEl.textContent = text;
+        const afterPaste = (inputEl.innerText || inputEl.textContent || "").trim();
+        if (!afterPaste) {
+          // Update inner <p> cleanly without destroying ProseMirror paragraph wrapper
+          const p = inputEl.querySelector("p");
+          if (p) {
+            p.textContent = text;
+          } else {
+            inputEl.textContent = text;
+          }
         }
+        inputEl.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType: "insertText", data: text }));
+        inputEl.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
+      } else {
+        // Text already populated via execCommand; notify framework observers without double-pasting
+        inputEl.dispatchEvent(new Event("input", { bubbles: true }));
       }
-      inputEl.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType: "insertText", data: text }));
-      inputEl.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
       inputEl.dispatchEvent(new Event("change", { bubbles: true }));
     }
     inputEl.focus();
@@ -298,8 +317,11 @@ export abstract class BaseProviderAdapter {
   isGenerating(doc: Document): boolean {
     for (const selector of this.progressSelectors) {
       try {
-        const el = doc.querySelector<HTMLElement>(selector);
-        if (el && el.offsetParent !== null) {
+        const els = Array.from(doc.querySelectorAll<HTMLElement>(selector));
+        const active = els.some(
+          (el) => this.isVisibleElement(el) && el.getAttribute("aria-hidden") !== "true"
+        );
+        if (active) {
           return true;
         }
       } catch {}
@@ -513,12 +535,27 @@ export abstract class BaseProviderAdapter {
 
   getLatestNetEventAfter(sinceMs: number): NetApiEvent | null {
     const events = this.getRecentNetEvents();
+    let fallback: NetApiEvent | null = null;
     for (let i = events.length - 1; i >= 0; i--) {
-      if (events[i].completedAt >= sinceMs) {
-        return events[i];
+      const ev = events[i];
+      if (ev.completedAt < sinceMs) continue;
+      if (ev.isRateLimit || ev.isGeneration === true || ev.text || (ev.mediaUrls && ev.mediaUrls.length > 0)) {
+        return ev;
+      }
+      if (!fallback && ev.isGeneration !== false && !ev.sessionTerminated) {
+        fallback = ev;
       }
     }
-    return null;
+    return fallback;
+  }
+
+  getPostSubmitMediaUrls(sinceMs: number): string[] {
+    const urls = new Set<string>();
+    for (const ev of this.getRecentNetEvents()) {
+      if (ev.completedAt < sinceMs || !ev.mediaUrls) continue;
+      for (const u of ev.mediaUrls) urls.add(u);
+    }
+    return Array.from(urls);
   }
 
   detectRateLimitInDom(doc: Document): string | null {
@@ -732,24 +769,24 @@ export abstract class BaseProviderAdapter {
       }
 
       const settledTime = Date.now() - lastNewChangeTs;
-      if (netEvt && !generating && hasNewImage && settledTime >= 1500) {
-        await new Promise((r) => setTimeout(r, 300));
+      if (netEvt && !generating && hasNewImage && settledTime >= 900) {
+        await new Promise((r) => setTimeout(r, 200));
         break;
       }
-      if (hasNewImage && !generating && settledTime >= 2200 && elapsed > 5000 && (hasStarted || Boolean(netEvt))) {
-        await new Promise((r) => setTimeout(r, 400));
+      if (hasNewImage && !generating && settledTime >= 1500 && elapsed > 3500 && (hasStarted || Boolean(netEvt))) {
+        await new Promise((r) => setTimeout(r, 250));
         break;
       }
       // Escape hatch if portal keeps a persistent progress/skeleton selector alive after images already rendered
-      if (hasNewImage && generating && settledTime >= 5000 && elapsed > 8000) {
-        await new Promise((r) => setTimeout(r, 400));
+      if (hasNewImage && generating && settledTime >= 4000 && elapsed > 7000) {
+        await new Promise((r) => setTimeout(r, 250));
         break;
       }
-      if (hasStarted && !generating && !hasNewImage && elapsed > 6000 && netEvt?.mediaUrls?.length) {
-        await new Promise((r) => setTimeout(r, 500));
+      if (hasStarted && !generating && !hasNewImage && elapsed > 5000 && netEvt?.mediaUrls?.length) {
+        await new Promise((r) => setTimeout(r, 300));
         break;
       }
-      await this.sleepOrNetEvent(650, submitTs);
+      await this.sleepOrNetEvent(350, submitTs);
     }
 
     onProgress("🖼️ Scraping high-resolution artwork...");
@@ -934,10 +971,12 @@ export abstract class BaseProviderAdapter {
     let streamStarted = false;
     let retriedSubmit = false;
     let apiCapturedText = "";
-    let lastObservedLen = 0;
+    let lastObservedText = "";
+    let lastTextChangeTs = startWait;
+    let genApiCompletedTs = 0;
     let stableTicks = 0;
     let rateLimitEvent: { reason?: string; status?: number; retryAfterSeconds?: number } | null = null;
-    while (Date.now() - startWait < 155000) {
+    while (Date.now() - startWait < 240000) {
       if (this.isCommandCancelled(prompt.id)) {
         return {
           commandId: prompt.id,
@@ -948,11 +987,13 @@ export abstract class BaseProviderAdapter {
           error: "Stopped by user",
         };
       }
-      const elapsed = Date.now() - startWait;
+      const now = Date.now();
+      const elapsed = now - startWait;
       const netEvt = this.getLatestNetEventAfter(submitTs);
       const currentResponses = this.getResponseElements(doc, custom?.responseContainer);
       const isGen = this.isGenerating(doc);
-      const currentLastText = currentResponses.length > 0 ? (currentResponses[currentResponses.length - 1].innerText || "").trim() : "";
+      const lastRespEl = currentResponses.length > 0 ? currentResponses[currentResponses.length - 1] : null;
+      const currentLastText = lastRespEl ? (lastRespEl.innerText || lastRespEl.textContent || "").trim() : "";
 
       if (netEvt) {
         if (netEvt.isRateLimit || netEvt.status === 429) {
@@ -967,9 +1008,13 @@ export abstract class BaseProviderAdapter {
           apiCapturedText = netEvt.text;
           streamStarted = true;
         }
-        // Only exit immediately on SSE completion if text arrived and UI stopped streaming and stabilized
-        if (netEvt.text && netEvt.text.length > 0 && !isGen) {
-          await new Promise((r) => setTimeout(r, 450));
+        if (netEvt.isGeneration && netEvt.status >= 200 && netEvt.status < 400 && !genApiCompletedTs) {
+          genApiCompletedTs = netEvt.completedAt || now;
+          streamStarted = true;
+        }
+        // Exit promptly once generation API completed cleanly with payload and UI is no longer generating
+        if ((netEvt.text && netEvt.text.length > 0 || (netEvt.mediaUrls && netEvt.mediaUrls.length > 0)) && !isGen) {
+          await new Promise((r) => setTimeout(r, 220));
           if (!this.isGenerating(doc)) {
             break;
           }
@@ -990,39 +1035,47 @@ export abstract class BaseProviderAdapter {
         streamStarted = true;
       }
 
-      if (!streamStarted && !retriedSubmit && elapsed > 4000) {
+      if (currentLastText !== lastObservedText) {
+        lastObservedText = currentLastText;
+        lastTextChangeTs = now;
+        stableTicks = 0;
+      }
+
+      if (!streamStarted && !retriedSubmit && elapsed > 3500) {
         retriedSubmit = true;
         await this.triggerSubmitWithRetry(doc, inputEl, custom?.submit);
       }
 
-      if (!streamStarted && elapsed > 25000) {
+      if (!streamStarted && elapsed > 20000) {
         break;
       }
 
+      const hasSubstantiveNewText = currentLastText.length > 0 && currentLastText !== initialLastText && currentLastText !== textToSend.trim();
+      const textQuietMs = now - lastTextChangeTs;
+
       if (streamStarted && !isGen) {
-        await new Promise((r) => setTimeout(r, 450));
-        const finalLastText = this.extractLastResponseText(doc, custom?.responseContainer).text;
-        const finalNewImgs = this.filterNewlyGeneratedImages(
-          doc,
-          this.findGeneratedImages(doc, custom?.image),
-          imageBaseline.urlKeys,
-          imageBaseline.imgEls,
-          imageBaseline.anchorImgEl
-        );
-        const curLen = finalLastText.length;
-        if (curLen > 0 && curLen === lastObservedLen && !this.isGenerating(doc)) {
+        if (hasSubstantiveNewText || liveNewImgs.length > 0) {
           stableTicks += 1;
-        } else {
-          lastObservedLen = curLen;
-          stableTicks = 0;
+          // Wait for streaming pauses to genuinely settle (~1.2-1.4s quiet) so long multi-file outputs are not truncated
+          if ((genApiCompletedTs && textQuietMs >= 1200) || (stableTicks >= 4 && textQuietMs >= 1200) || liveNewImgs.length > 0) {
+            break;
+          }
         }
-        if (((curLen > 0 && stableTicks >= 2 && finalLastText !== initialLastText) || finalNewImgs.length > 0) && !this.isGenerating(doc)) {
+      } else if (streamStarted && isGen) {
+        // Escape hatch: portal keeps a persistent progress/spinner selector alive after generation finished.
+        // Use generous quiet thresholds so long multi-file code/think pauses do not cut off mid-stream.
+        const minElapsedMs = genApiCompletedTs ? 4000 : 10000;
+        const spinnerStuckThresholdMs = genApiCompletedTs ? 10000 : 15000;
+        if (
+          elapsed >= minElapsedMs &&
+          ((hasSubstantiveNewText && currentLastText.length >= 2 && textQuietMs >= spinnerStuckThresholdMs) ||
+            (liveNewImgs.length > 0 && textQuietMs >= spinnerStuckThresholdMs))
+        ) {
           break;
         }
-      } else {
-        stableTicks = 0;
       }
-      await this.sleepOrNetEvent(650, submitTs);
+
+      await this.sleepOrNetEvent(350, submitTs);
     }
 
     onProgress("📄 Scraping AI response & any generated media...");
@@ -1058,9 +1111,9 @@ export abstract class BaseProviderAdapter {
       scrapedImages = await this.extractSpecificImagesWithBlobs(doc, newDomImgs);
     }
     if (scrapedImages.length === 0) {
-      const latestNet = this.getLatestNetEventAfter(submitTs);
-      if (latestNet?.mediaUrls && latestNet.mediaUrls.length > 0) {
-        scrapedImages = latestNet.mediaUrls
+      const postMediaUrls = this.getPostSubmitMediaUrls(submitTs);
+      if (postMediaUrls.length > 0) {
+        scrapedImages = postMediaUrls
           .filter((mUrl) => {
             const key = this.getCanonicalImageKey(mUrl);
             return !imageBaseline.urlKeys.has(mUrl) && !(key && imageBaseline.urlKeys.has(key));

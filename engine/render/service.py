@@ -303,7 +303,23 @@ class RenderService:
                 img_p = next((c for c in candidates if c.exists()), candidates[-1])
                 assets_map[f"page_{p.sequence:02d}"] = str(img_p)
 
-            for panel in db.query(PanelRecord).filter(PanelRecord.project_id == project_id).all():
+            all_panels = db.query(PanelRecord).filter(PanelRecord.project_id == project_id).all()
+            cie_project = bool((proj.settings or {}).get("cie"))
+            if cie_project:
+                # A Comic Intelligence project only renders approved crops: the
+                # reviewer's approval is the gate between detection and video.
+                unapproved = [panel for panel in all_panels
+                              if panel.status not in ("APPROVED", "CONFIRMED", "IGNORED")]
+                if unapproved:
+                    raise ValueError(
+                        "Comic Intelligence: approve the panels before rendering. "
+                        f"{len(unapproved)} panel(s) are still in review: "
+                        + ", ".join(panel.id for panel in unapproved[:5])
+                        + ("?" if len(unapproved) > 5 else "")
+                    )
+            for panel in all_panels:
+                if cie_project and panel.status not in ("APPROVED", "CONFIRMED"):
+                    continue
                 if panel.crop_filename:
                     crop_path = workspace / "panels" / panel.crop_filename
                     if crop_path.exists():

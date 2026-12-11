@@ -77,10 +77,10 @@ async function mountShell(path: string, state: EngineState) {
   return { ...view, router, cleanup: async () => { await view.cleanup(); client.clear(); } };
 }
 
-test("the shell has seven dock destinations (Team added with the Studio Team) and marks the current one", async () => {
+test("the shell has seven dock destinations (AI Studio replaces Team) and marks the current one", async () => {
   const view = await mountShell("/jobs", engine());
   const links = [...view.document.querySelectorAll('nav[aria-label="Main"] a')];
-  assert.deepEqual(links.map((a) => a.textContent), ["Home", "Projects", "Create", "Team", "Jobs", "Library", "Settings"]);
+  assert.deepEqual(links.map((a) => a.textContent), ["Home", "Projects", "Create", "AI Studio", "Jobs", "Library", "Settings"]);
   const current = view.document.querySelectorAll('nav[aria-label="Main"] [aria-current="page"]');
   assert.equal(current.length, 1);
   assert.equal(current[0].textContent, "Jobs");
@@ -101,11 +101,13 @@ test("during startup the shell says it is connecting instead of reporting a fail
   await view.cleanup();
 });
 
-test("the dock is hidden on immersive routes such as the story editor", async () => {
-  const view = await mountShell("/editor/p1", engine());
-  assert.equal(view.document.querySelector('nav[aria-label="Main"]'), null);
-  assert.ok(view.document.getElementById("page"));
-  await view.cleanup();
+test("the dock is hidden on immersive routes such as the story editor and AI Studio", async () => {
+  for (const path of ["/editor/p1", "/ai-studio"]) {
+    const view = await mountShell(path, engine());
+    assert.equal(view.document.querySelector('nav[aria-label="Main"]'), null, path);
+    assert.ok(view.document.getElementById("page"));
+    await view.cleanup();
+  }
 });
 
 test("every settings, library and project URL highlights its own dock destination", async () => {

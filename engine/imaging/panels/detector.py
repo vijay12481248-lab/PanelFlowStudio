@@ -450,7 +450,10 @@ class ContourPanelDetector(BasePanelDetector):
             if crop.mode not in ("RGB", "L"):
                 crop = crop.convert("RGB")
             from engine.security.paths import write_contained_image
-            write_contained_image(t_path.parent.parent, t_path, crop, "JPEG", quality=95, optimize=True)
+            if t_path.suffix.lower() == ".png":
+                write_contained_image(t_path.parent.parent, t_path, crop, "PNG", compress_level=6)
+            else:
+                write_contained_image(t_path.parent.parent, t_path, crop, "JPEG", quality=95, optimize=True)
 
         data = read_contained_bytes(t_path.parent.parent, t_path)
 

@@ -81,7 +81,7 @@ def test_guide_mcp_calls_name_real_tools():
 
 def test_image_guide_never_calls_licences_cleared():
     g = {x.id: x for x in gen.guide_entries(ROOT, Sources())}["guide-image-model"]
-    assert "NOT checked" in g.text and "cleared" in g.text.lower() and "do not call either cleared" in g.text
+    assert "NOT checked" in g.text and "cleared" in g.text.lower() and "do not call it cleared" in g.text
 
 
 def test_real_doc_chunks_are_generated_for_every_source():
@@ -111,6 +111,6 @@ def test_no_entry_calls_a_licence_cleared():
         for line in e.text.splitlines():
             if re.search(r"\bcleared\b", line, re.IGNORECASE):
                 assert re.search(r"\bnot\b", line, re.IGNORECASE), (e.id, line)
-    for wid in ("workflow:zimage_turbo", "workflow:hidream_i1_fast"):
+    for wid in ("workflow:zimage_turbo",):
         assert "NOT checked" in {x.id: x for x in gen.workflow_entries(ROOT, Sources())}[wid].text
     assert "NOT checked" in {g.id: g for g in gen.guide_entries(ROOT, Sources())}["guide-youtube-upload"].text

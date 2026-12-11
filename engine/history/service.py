@@ -30,6 +30,7 @@ from engine.history.panels import (
     PanelMergeStrategy,
     PanelReorderStrategy,
     PanelSelectionsStrategy,
+    PanelShapeStrategy,
     PanelSplitStrategy,
 )
 from engine.history.pages import (
@@ -103,6 +104,7 @@ class ProjectHistory:
             .register("panel.image.batch_blur", 1, PanelBatchBlurStrategy())
             .register("panel.image.batch_reset", 1, PanelBatchResetStrategy())
             .register("panel.geometry", 1, PanelGeometryStrategy())
+            .register("panel.shape", 1, PanelShapeStrategy())
             .register("page.reorder", 1, PageReorderStrategy())
             .register("page.rotate", 1, PageRotateStrategy())
             .register("page.delete", 1, PageDeleteStrategy())

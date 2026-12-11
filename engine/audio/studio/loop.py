@@ -188,11 +188,11 @@ def create_seamless_loop(
     # Remove tiny DC offset before splicing
     data = data - np.mean(data, axis=0, keepdims=True)
 
-    fade_len = int(max(0.05, crossfade_sec) * sr)
-    if num_samples < fade_len * 2.5:
-        fade_len = max(int(num_samples * 0.20), 64)
+    fade_len = int(max(0.20, min(crossfade_sec, 1.25)) * sr)
+    if num_samples < fade_len * 4:
+        fade_len = max(int(num_samples * 0.10), 64)
 
-    # Optional beat-grid snap: align resulting loop length to nearest integer multiple of 4-beat bars (or 2-beat half-bars)
+    # Optional beat-grid snap: keep crossfade compact (0.25s..1.25s) so disparate sections never clash.
     if bpm and bpm >= 40.0:
         beat_samples = (60.0 / float(bpm)) * sr
         bar_samples = beat_samples * 4.0
@@ -201,7 +201,7 @@ def create_seamless_loop(
             bars = max(1, int(round(raw_loop_len / bar_samples)))
             target_len = int(round(bars * bar_samples))
             candidate_fade = num_samples - target_len
-            if int(sr * 0.35) <= candidate_fade <= int(num_samples * 0.35):
+            if int(sr * 0.25) <= candidate_fade <= int(sr * 1.25):
                 fade_len = candidate_fade
 
     mono_ref = np.mean(data, axis=1)

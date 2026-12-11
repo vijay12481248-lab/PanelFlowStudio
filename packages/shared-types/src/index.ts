@@ -126,6 +126,58 @@ export interface Panel {
   video_url?: string;
 }
 
+export interface CiePanelQA {
+  panel_id: string;
+  state: "AUTO_APPROVE" | "REVIEW" | "FAILED";
+  detection_confidence: number;
+  boundary_quality: number;
+  completeness: number;
+  neighbor_contamination: number;
+  bubble_integrity: number;
+  duplicate: boolean;
+  order_confidence: number;
+  tile_continuity: number;
+  reasons: string[];
+}
+
+export interface CiePageAnalysis {
+  page: { id: string; sequence: number; width: number; height: number; filename: string };
+  engine: string | null;
+  detector: string | null;
+  order: string[];
+  qa: {
+    page_id: string;
+    state: "AUTO_APPROVE" | "REVIEW" | "FAILED" | string;
+    panels: CiePanelQA[];
+    duplicates: [string, string][];
+    metrics: Record<string, any>;
+    notes: string[];
+  } | null;
+  warnings: string[];
+  panels: Array<Panel & { bbox: [number, number, number, number]; polygon: [number, number][] | null; crop_mode: "rect" | "polygon"; qa: CiePanelQA | null }>;
+}
+
+export interface CieAsset {
+  panel_id: string;
+  page_id: string;
+  reading_order: number;
+  page_sequence: number;
+  crop_path: string;
+  image_url: string;
+  crop_mode: "rect" | "polygon";
+  alpha: boolean;
+  width: number;
+  height: number;
+  polygon: [number, number][] | null;
+  bbox: [number, number, number, number];
+  page_reference: { page_id: string; width: number | null; height: number | null };
+  duration_sec: number;
+  camera: { preset: string; intensity: number };
+  voiceover_id: string | null;
+  transition: { type: string; duration_sec: number };
+  status: string;
+}
+
 export interface Job {
   job_id: string;
   project_id: string;
@@ -1735,6 +1787,8 @@ export interface MusicGenerationRequest {
   trim_silence?: boolean;
   seamless_loop?: boolean;
   loop_crossfade_sec?: number;
+  lora_profile?: string;
+  lora_scale?: number;
 }
 
 export interface SFXCapabilityReport {

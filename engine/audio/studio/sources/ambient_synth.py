@@ -12,7 +12,7 @@ from engine.audio.studio.plan import Candidate, Cue, Provenance, SoundPlan
 from engine.audio.studio.sources.base import Availability
 
 SR = 48000
-_MODEL = "panelflow-ambient-v2"
+_MODEL = "panelflow-ambient-v3"
 
 AMBIENT_KINDS = {
     "rain",
@@ -24,6 +24,8 @@ AMBIENT_KINDS = {
     "cavern_water",
     "forge_ambience",
     "astral_wind",
+    "belfry_wind",
+    "waterwheel_abbey",
 }
 
 _DEFAULT_DUR = {
@@ -36,6 +38,8 @@ _DEFAULT_DUR = {
     "cavern_water": 18.0,
     "forge_ambience": 18.0,
     "astral_wind": 18.0,
+    "belfry_wind": 16.0,
+    "waterwheel_abbey": 16.0,
 }
 
 
@@ -220,6 +224,54 @@ def render_room_tone(duration: float, seed: int, sr: int = SR) -> np.ndarray:
     return _make_stereo_loop(l, r, sr, xfade_sec=extra, peak=0.45)
 
 
+def render_belfry_wind(duration: float, seed: int, sr: int = SR) -> np.ndarray:
+    """High-altitude Pendulum Belfry tower wind + brass bell-wire resonance + distant steam valve sighs & bell shimmer."""
+    extra = 1.5
+    n = max(int((duration + extra) * sr), 256)
+    t = np.arange(n) / sr
+    rng = np.random.default_rng(seed)
+
+    def _ch(ch_rng):
+        noise = ch_rng.standard_normal(n)
+        draft = _bandpass(noise, 180, 1250, sr) * (0.50 + 0.32 * np.sin(2 * np.pi * 0.11 * t + ch_rng.uniform(0, 6.28)) + 0.18 * np.sin(2 * np.pi * 0.19 * t)) * 0.55
+        sub = _lowpass(noise, 135, sr) * 0.36
+        # F#3 (185.0 Hz) & C#4 (277.18 Hz) faint wire hum
+        wire = (0.045 * np.sin(2 * np.pi * 185.0 * t) + 0.032 * np.sin(2 * np.pi * 369.99 * t) + 0.022 * np.sin(2 * np.pi * 554.37 * t))
+        wire *= 0.65 + 0.35 * np.sin(2 * np.pi * 0.07 * t + ch_rng.uniform(0, 3.14))
+        bells = np.zeros(n)
+        for idx in ch_rng.integers(sr // 2, max(sr // 2 + 1, n - sr // 2), size=max(3, int(duration * 0.38))):
+            blen = min(int(sr * 1.1), n - idx)
+            bt = np.arange(blen) / sr
+            bf = ch_rng.choice([739.99, 1108.73, 1479.98])
+            tone = (np.sin(2 * np.pi * bf * bt) + 0.4 * np.sin(2 * np.pi * bf * 2.0 * bt) * np.exp(-bt * 4.0)) * np.minimum(1.0, bt / 0.012) * np.exp(-bt * 3.8) * 0.14
+            bells[idx:idx + blen] += tone
+        return draft + sub + wire + bells
+
+    return _make_stereo_loop(_ch(rng), _ch(np.random.default_rng(seed + 606)), sr, xfade_sec=extra, peak=0.50)
+
+
+def render_waterwheel_abbey(duration: float, seed: int, sr: int = SR) -> np.ndarray:
+    """Flooded Nave of Weights ambience: deep D Dorian drone, waterwheel rush, and cavern drops."""
+    extra = 1.5
+    n = max(int((duration + extra) * sr), 256)
+    t = np.arange(n) / sr
+    rng = np.random.default_rng(seed)
+
+    def _ch(ch_rng):
+        noise = ch_rng.standard_normal(n)
+        drone = 0.055 * np.sin(2 * np.pi * 73.42 * t) + 0.035 * np.sin(2 * np.pi * 110.0 * t)
+        wheel = _bandpass(noise, 110, 520, sr) * (0.55 + 0.42 * np.sin(2 * np.pi * 0.25 * t + ch_rng.uniform(0, 6.28))) * 0.50
+        drips = np.zeros(n)
+        for idx in ch_rng.integers(sr // 3, max(sr // 3 + 1, n - sr // 3), size=max(5, int(duration * 1.1))):
+            dlen = min(int(sr * 0.12), n - idx)
+            dt = np.arange(dlen) / sr
+            f0 = ch_rng.choice([880.0, 1174.66, 1396.91, 1760.0]) * ch_rng.uniform(0.96, 1.04)
+            drips[idx:idx + dlen] += np.sin(2 * np.pi * np.cumsum(f0 * (1.0 + 0.5 * dt / 0.12)) / sr) * np.exp(-dt * 38.0) * 0.24
+        return drone + wheel + drips
+
+    return _make_stereo_loop(_ch(rng), _ch(np.random.default_rng(seed + 707)), sr, xfade_sec=extra, peak=0.52)
+
+
 def render_ambient(kind: str, duration: float, seed: int, sr: int = SR) -> np.ndarray:
     if kind == "rain":
         return render_rain(duration, seed, sr)
@@ -231,6 +283,10 @@ def render_ambient(kind: str, duration: float, seed: int, sr: int = SR) -> np.nd
         return render_forge_ambience(duration, seed, sr)
     if kind == "astral_wind":
         return render_astral_wind(duration, seed, sr)
+    if kind == "belfry_wind":
+        return render_belfry_wind(duration, seed, sr)
+    if kind == "waterwheel_abbey":
+        return render_waterwheel_abbey(duration, seed, sr)
     if kind == "thunder":
         return render_thunder(duration, seed, sr)
     if kind == "fire":
@@ -246,6 +302,10 @@ def detect_ambient_kind(cue: Cue) -> str | None:
     if cue.kind in AMBIENT_KINDS:
         return cue.kind
     target = f"{cue.kind} {cue.intent or ''}".lower()
+    if any(k in target for k in ("belfry", "clock_tower", "pendulum_hall")):
+        return "belfry_wind"
+    if any(k in target for k in ("waterwheel", "nave", "flooded_abbey")):
+        return "waterwheel_abbey"
     if any(k in target for k in ("forge", "foundry", "lava", "magma", "furnace", "volcan")):
         return "forge_ambience"
     if any(k in target for k in ("aqueduct", "cavern", "ocean", "water", "drip", "stream", "river")):

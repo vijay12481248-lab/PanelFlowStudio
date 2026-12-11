@@ -98,9 +98,9 @@ _KLEIN_RETIRED: Note = (
 )
 _UNCHECKED: Note = (
     "licence",
-    "Licences of HiDream's text encoders and of Z-Image were NOT checked for monetised use: check before monetising.",
+    "Licence of Z-Image was NOT checked for monetised use: check before monetising.",
     "AGENTS.md",
-    "Licences of HiDream's text encoders and of Z-Image were not checked: check before monetising",
+    "Licence of Z-Image was not checked: check before monetising",
 )
 _H3 = ".claude/skills/minimax-h3-video-production/SKILL.md"
 _H3_MODES = "`fastvideo_h3_i2v`, `fastvideo_h3_film_free`, `fastvideo_h3_film_voice`"
@@ -113,24 +113,18 @@ _CHAIN_SIZE: Note = (
 
 # workflow id -> notes. label: when | licence | measured | failure | status
 WORKFLOW_NOTES: Dict[str, List[Note]] = {
-    "hidream_i1_fast": [
-        ("when", "Default art workflow (owner's choice 2026-11-16). Text to image only: no reference pictures, so no Character Lock.", "AGENTS.md",
-         "text to image only (no reference pictures, so no Character Lock"),
-        ("measured", "768x1344 on the RTX 5060 Ti: 49 s (one run 126 s).", "AGENTS.md", "HiDream 49 s (one run 126 s)"),
-        ("failure", "Drew stray lettering despite 'no text' (cfg 1 ignores negatives: state things positively, check pictures).", "AGENTS.md",
-         "cfg 1 ignores negatives: state things positively, check pictures"),
-        _UNCHECKED,
-    ],
     "zimage_turbo": [
-        ("when", "Per-job alternative to HiDream; the Reels pipeline draws all pictures with it by default (one look, no stray text).", "AGENTS.md",
-         "Reels draw ALL pictures with Z-Image by default"),
-        ("measured", "768x1344 on the RTX 5060 Ti: 88-90 s; kept the stickman style and drew no stray text.", "AGENTS.md",
-         "Z-Image kept the stickman style and drew none"),
+        ("when", "The only text-to-image model; the Reels pipeline draws all pictures with it (one look, no stray text).", "AGENTS.md",
+         "Reels draw ALL pictures with Z-Image"),
+        ("measured", "768x1344 on the RTX 5060 Ti: 9-14 s per picture (measured 2026-12-04); keeps the stickman style and draws no stray lettering.", "AGENTS.md",
+         "Z-Image keeps the stickman style and draws no stray lettering"),
+        ("status", "HiDream-I1 Fast was removed on 2026-12-04 (weights deleted); do not offer it.", "AGENTS.md",
+         "HiDream-I1 Fast was removed on 2026-12-04"),
         _UNCHECKED,
     ],
     "minimax_h3_image_edit": [
         ("when", "Image edit; an image job may also name it as its workflow_id (no picture bound = text to image).", "AGENTS.md",
-         "an image job may name"),
+         "An image job may name"),
         ("licence", "Licence excludes the US, EU, UK and South Korea.", "AGENTS.md", "licence excludes the US, EU, UK and South Korea"),
     ],
     "qwen_image_21": [_QWEN_RETIRED],

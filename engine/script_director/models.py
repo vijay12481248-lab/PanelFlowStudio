@@ -207,7 +207,7 @@ class ShotBlueprint(BaseModel):
     dialogue_or_voiceover: str = Field(default="", description="Spoken line or voiceover accompanying this shot")
     sound_effects: List[str] = Field(default_factory=list, description="Diegetic foley and environment sound cues")
     music_accent: str = Field(default="", description="Non-diegetic musical accent or score movement")
-    image_prompt: str = Field(description="Positive-formulated, camera-word-free prompt for ComfyUI / HiDream / Z-Image")
+    image_prompt: str = Field(description="Positive-formulated, camera-word-free prompt for ComfyUI / Z-Image")
     video_motion_prompt: str = Field(description="Single dominant kinetic motion prompt for FastH3 / MiniMax / Kling")
     duration_seconds: float = Field(default=5.0)
 

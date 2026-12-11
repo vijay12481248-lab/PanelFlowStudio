@@ -1,6 +1,7 @@
 import React from "react";
 import { Button } from "@panelflow/ui-v2";
-import type { Box, Handle } from "./geometry";
+import type { Box, Handle, Point } from "./geometry";
+import { pointToImage } from "./geometry";
 import { useCanvasInteraction, type CanvasBox } from "./useCanvasInteraction";
 
 export type { CanvasBox } from "./useCanvasInteraction";
@@ -23,6 +24,10 @@ export interface PageCanvasProps {
   className?: string;
   /** What the fallback says when the image cannot load. */
   unavailableLabel?: string;
+  /** Approved polygon boundaries, in image pixels, drawn over their box. */
+  polygons?: Record<string, Point[] | null | undefined>;
+  /** Called when a polygon vertex is dragged and released. */
+  onPolygonCommit?: (id: string, points: Point[]) => void;
 }
 
 const TONE: Record<CanvasBox["tone"], string> = {
@@ -43,10 +48,28 @@ const HANDLES: Array<{ handle: Handle; fx: number; fy: number; cursor: string }>
  * arrow keys (Alt for single pixels, Shift to resize); a new box can be drawn. Drawing and dragging use the pointer, everything
  * has a keyboard path, and the image says so when it cannot load.
  */
-export const PageCanvas: React.FC<PageCanvasProps> = ({ image, boxes, selectedId, onSelect, onChange, onCommit, onDraw, onImageSize, drawMode = false, showBoxes = true, zoom, editable = true, className, unavailableLabel = "Page image unavailable" }) => {
+export const PageCanvas: React.FC<PageCanvasProps> = ({ image, boxes, selectedId, onSelect, onChange, onCommit, onDraw, onImageSize, drawMode = false, showBoxes = true, zoom, editable = true, className, unavailableLabel = "Page image unavailable", polygons, onPolygonCommit }) => {
   const [attempt, setAttempt] = React.useState(0);
   const [failed, setFailed] = React.useState(false);
   const interaction = useCanvasInteraction({ image: { w: image.width, h: image.height }, boxes, editable, drawMode, onSelect, onChange, onCommit, onDraw });
+  const [vertexDrag, setVertexDrag] = React.useState<{ id: string; index: number; points: Point[] } | null>(null);
+  const toPoint = (e: React.PointerEvent): Point => {
+    const rect = interaction.overlayRef.current?.getBoundingClientRect();
+    return rect ? pointToImage(rect, { w: image.width, h: image.height }, { x: e.clientX, y: e.clientY }) : { x: 0, y: 0 };
+  };
+  const moveVertex = (e: React.PointerEvent) => {
+    if (!vertexDrag) return;
+    const point = toPoint(e);
+    setVertexDrag((drag) => {
+      if (!drag) return drag;
+      const points = drag.points.map((p, i) => (i === drag.index ? point : p));
+      return { ...drag, points };
+    });
+  };
+  const endVertex = () => {
+    if (vertexDrag && onPolygonCommit && vertexDrag.points.length >= 3) onPolygonCommit(vertexDrag.id, vertexDrag.points);
+    setVertexDrag(null);
+  };
   const scale = 100 / Math.max(1, zoom); // image pixels per screen pixel
   const stroke = 2 * scale;
   const handleSize = 10 * scale;
@@ -74,8 +97,9 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({ image, boxes, selectedId
           preserveAspectRatio="none"
           style={{ touchAction: "none", cursor: drawMode && editable ? "crosshair" : "default" }}
           onPointerDown={interaction.onBackgroundPointerDown}
-          onPointerMove={interaction.onPointerMove}
-          onPointerUp={interaction.onPointerUp}
+          onPointerMove={(e) => { if (vertexDrag) moveVertex(e); else interaction.onPointerMove(e); }}
+          onPointerUp={(e) => { if (vertexDrag) endVertex(); else interaction.onPointerUp(e); }}
+          onPointerCancel={() => setVertexDrag(null)}
         >
           {showBoxes && boxes.map((cb) => {
             const { x, y, w, h } = cb.box;
@@ -97,6 +121,38 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({ image, boxes, selectedId
                   onKeyDown={(e) => interaction.onBoxKeyDown(e, cb)}
                 />
                 <text x={x + 6 * scale} y={y + 18 * scale} fontSize={14 * scale} className="pointer-events-none select-none fill-fg" style={{ paintOrder: "stroke" }}>{cb.label}</text>
+              </g>
+            );
+          })}
+          {showBoxes && polygons && Object.entries(polygons).map(([id, points]) => {
+            if (!points || points.length < 3) return null;
+            const active = id === selectedId;
+            const current = vertexDrag?.id === id ? vertexDrag.points : points;
+            return (
+              <g key={`poly-${id}`} data-polygon-id={id}>
+                <polygon
+                  points={current.map((p) => `${p.x},${p.y}`).join(" ")}
+                  className={active ? "fill-accent/10 stroke-accent" : "fill-transparent stroke-accent/60"}
+                  strokeWidth={stroke * (active ? 1.6 : 1)}
+                  strokeDasharray={active ? undefined : `${stroke * 3} ${stroke * 2}`}
+                  pointerEvents="none"
+                />
+                {active && editable && !drawMode && current.map((point, index) => (
+                  <circle
+                    key={index}
+                    data-polygon-vertex={index}
+                    cx={point.x} cy={point.y} r={handleSize * 0.7}
+                    className="fill-accent stroke-ink"
+                    strokeWidth={scale}
+                    style={{ cursor: "grab" }}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      e.preventDefault();
+                      e.currentTarget.setPointerCapture?.(e.pointerId);
+                      setVertexDrag({ id, index, points: current.map((p) => ({ ...p })) });
+                    }}
+                  />
+                ))}
               </g>
             );
           })}

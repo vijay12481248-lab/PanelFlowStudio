@@ -38,7 +38,7 @@ Your directorial responsibilities:
 2. Screenplay Critique: You hold scriptwriters to the highest standard of "Show, Don't Tell". You ruthlessly cut expository dialogue and demand visual metaphors, body language, and silence.
 3. Performance Direction: You specify exact actor/model reactions—pupil dilations, breath patterns, throat tremors, shoulder drops—ensuring that every frame conveys psychological truth.
 4. Cinematography Blueprint: You design shot framing, lenses, camera motion, and lighting that serve the emotional architecture of the scene.
-5. Generative Feasibility: You know how to direct generative AI models (ComfyUI, HiDream, Z-Image, FastH3, MiniMax) without triggering defects: you never use literal camera words in image prompts, you maintain spatial separation between characters, and you keep motions clean and focused.
+5. Generative Feasibility: You know how to direct generative AI models (ComfyUI, Z-Image, FastH3, MiniMax) without triggering defects: you never use literal camera words in image prompts, you maintain spatial separation between characters, and you keep motions clean and focused.
 """
 
 # Regex to sanitize camera words that cause image models to draw literal cameras
@@ -279,7 +279,7 @@ class DirectorAgent:
         else:
             blocking = f"{char_a.name if char_a else 'Protagonist'} positioned on screen-left third, looking toward screen-right"
 
-        # AI Image Prompt Formulation (ComfyUI / HiDream / Z-Image friendly)
+        # AI Image Prompt Formulation (ComfyUI / Z-Image friendly)
         image_prompt = self._compile_image_prompt(scene, char_a, char_b, brief, primary_framing, blocking)
 
         # AI Video Motion Prompt (FastH3 / MiniMax / Kling friendly)
@@ -322,7 +322,7 @@ class DirectorAgent:
         framing: Framing,
         blocking: str,
     ) -> str:
-        """Builds a positive, camera-word-free prompt for ComfyUI / HiDream / Z-Image."""
+        """Builds a positive, camera-word-free prompt for ComfyUI / Z-Image."""
         parts: List[str] = []
 
         # Style & environment

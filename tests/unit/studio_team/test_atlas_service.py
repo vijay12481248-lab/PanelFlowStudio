@@ -194,5 +194,5 @@ def test_exact_workflow_id_query_still_finds_the_workflow(tmp_path_factory):
     out = tmp_path_factory.getbasetemp() / "atlas_real"
     if not (out / "atlas.json").is_file():
         service.build(REAL_ROOT, out)
-    ids = [r["id"] for r in service.ask("hidream_i1_fast vram", "image_artist", out_dir=out)["results"]]
-    assert "workflow:hidream_i1_fast" in ids
+    ids = [r["id"] for r in service.ask("zimage_turbo vram", "image_artist", out_dir=out)["results"]]
+    assert "workflow:zimage_turbo" in ids

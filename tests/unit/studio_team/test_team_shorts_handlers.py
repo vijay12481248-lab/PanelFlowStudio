@@ -80,8 +80,10 @@ def test_pictures_handler_never_sets_auto_repair():
 def test_handler_passes_only_allowed_settings(env, monkeypatch):
     seen = {}
     monkeypatch.setattr(mr, "do_pictures", lambda reel, out, **kw: seen.update(kw) or {"files": []})
-    stages.pictures(_ctx({"img_wf": "hidream_i1_fast", "seed_bump": 2, "rm": "-rf"}, stage_key="pictures"))
-    assert seen == {"img_wf": "hidream_i1_fast", "seed_bump": 2, "redraw": True}
+    stages.pictures(_ctx({"img_wf": "zimage_turbo", "seed_bump": 2, "rm": "-rf"}, stage_key="pictures"))
+    assert seen == {"img_wf": "zimage_turbo", "seed_bump": 2, "redraw": True}
+    stages.pictures(_ctx({"img_wf": "hidream_i1_fast"}, stage_key="pictures"))  # removed model: dropped, nothing to redraw
+    assert seen == {"img_wf": None, "seed_bump": 0, "redraw": False}
 
 
 def test_stage_error_category_for_missing_model(env, monkeypatch):
@@ -278,7 +280,7 @@ def test_audio_tick_lost_when_file_regenerated(env):
 def test_changed_settings_redraw_everything_and_errors_lose_folders(env, monkeypatch):
     seen = {}
     monkeypatch.setattr(mr, "do_pictures", lambda reel, out, **kw: seen.update(kw) or {"files": []})
-    stages.pictures(_ctx({"img_wf": "hidream_i1_fast"}, stage_key="pictures"))
+    stages.pictures(_ctx({"seed_bump": 2}, stage_key="pictures"))
     assert seen["redraw"] is True
     stages.pictures(_ctx({}, stage_key="pictures"))
     assert seen["redraw"] is False

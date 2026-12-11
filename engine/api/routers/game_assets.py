@@ -74,39 +74,110 @@ class GameMusicRequest(BaseModel):
     cue_id: str
     out_wav: str
     prompt: str
-    duration_sec: float = Field(default=28.0, ge=5.0, le=360.0)
+    duration_sec: float = Field(default=48.0, ge=5.0, le=360.0)
     bpm: int = Field(default=96, ge=40, le=220)
     key_scale: str = "D Minor"
     seed: int = 777
     make_loopable: bool = True
-    crossfade_sec: float = 1.5
-    model: str = "acestep-v15-turbo"
-    thinking: bool = False
+    crossfade_sec: float = 0.85
+    model: str = "acestep-v15-sft"
+    thinking: bool = True
+    lyrics: str = "[Instrumental]"
+    use_adg: bool = True
     task_type: str = "text2music"
     reference_audio_path: str | None = None
     src_audio_path: str | None = None
     audio_cover_strength: float = 0.75
-    inference_steps: int = 8
-    guidance_scale: float = 7.0
+    inference_steps: int = 50
+    guidance_scale: float = 7.5
     lm_negative_prompt: str = ""
+    lora_profile: str = "gamedev_music"
+    lora_scale: float | None = None
+    shift: float = 1.0
+
+
+class GameSfxAiRequest(BaseModel):
+    cue_id: str
+    out_path: str
+    prompt: str
+    duration_sec: float = Field(default=5.6, ge=5.0, le=30.0)
+    seed: int = 4301
+    lora_scale: float = Field(default=0.95, ge=0.0, le=1.0)
+    inference_steps: int = Field(default=50, ge=8, le=100)
+    guidance_scale: float = 7.5
+    export_ogg: bool = False
+    sample_rate: int = 44100
+    target_peak_db: float = -3.5
 
 
 class GameSfxItem(BaseModel):
     event_id: str
     category: str = "sfx"
     kind: str = "whoosh"
+    source: str = "auto"
+    cc0_query: str = ""
+    cc0_weight: float = 0.28
     surface: str = "stone"
     world: str = "global"
     stage: str = "global"
     duration_sec: float | None = None
     intensity: float = 0.75
     variations: int = Field(default=1, ge=1, le=8)
+    seed_base: int | None = None
+    filename: str = ""
 
 
 class GameSfxBatchRequest(BaseModel):
-    game_name: str = "Helios Drift"
+    game_name: str = "Cogbound"
     out_dir: str
     items: list[GameSfxItem]
+    export_ogg: bool = False
+    sample_rate: int = 44100
+    target_peak_db: float = -3.5
+
+
+class InstallCC0PackRequest(BaseModel):
+    pack_id: str
+    force: bool = False
+
+
+class SearchCC0SfxRequest(BaseModel):
+    query: str
+    limit: int = Field(default=8, ge=1, le=30)
+    include_online: bool = True
+    allow_cc_by: bool = False
+
+
+class SfxrItem(BaseModel):
+    event_id: str
+    preset: str = "blip_select"
+    variations: int = Field(default=1, ge=1, le=8)
+    seed_base: int | None = None
+    duration_sec: float | None = None
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+class GenerateSfxrRequest(BaseModel):
+    out_dir: str
+    items: list[SfxrItem]
+    export_ogg: bool = False
+    sample_rate: int = 44100
+    target_peak_db: float = -3.5
+
+
+class MasterAudioRequest(BaseModel):
+    input_path: str
+    out_path: str
+    mode: str = "loop"
+    target_lufs: float = -14.0
+    max_tp_db: float = -1.0
+    target_peak_db: float = -3.5
+    sample_rate: int = 44100
+    make_loopable: bool = False
+    crossfade_sec: float = 1.4
+    bpm: float | None = None
+    trim_silence: bool = True
+    quality: int = Field(default=6, ge=2, le=10)
 
 
 class GameAudioAuditRequest(BaseModel):
@@ -290,6 +361,8 @@ async def generate_music_endpoint(req: GameMusicRequest) -> dict[str, Any]:
             crossfade_sec=req.crossfade_sec,
             model=req.model,
             thinking=req.thinking,
+            lyrics=req.lyrics,
+            use_adg=req.use_adg,
             task_type=req.task_type,
             reference_audio_path=req.reference_audio_path,
             src_audio_path=req.src_audio_path,
@@ -297,11 +370,48 @@ async def generate_music_endpoint(req: GameMusicRequest) -> dict[str, Any]:
             inference_steps=req.inference_steps,
             guidance_scale=req.guidance_scale,
             lm_negative_prompt=req.lm_negative_prompt,
+            lora_profile=req.lora_profile,
+            lora_scale=req.lora_scale,
+            shift=req.shift,
         )
     except ConnectionError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Game music generation failed: {exc}") from exc
+    finally:
+        await resource_manager.release_gpu_slot(job_id)
+
+
+@router.post("/generate-sfx-ai")
+async def generate_sfx_ai_endpoint(req: GameSfxAiRequest) -> dict[str, Any]:
+    """Generate neural game SFX/foley via ACE-Step 1.5 SFT + fine-tuned `gamedev_sfx_sft` LoRA."""
+    from engine.game_assets.pipeline import generate_game_sfx_ai
+    from engine.system.resources import resource_manager
+    import time
+
+    job_id = f"job_game_sfx_ai_{int(time.time() * 1000)}"
+    acquired = await resource_manager.acquire_gpu_slot(job_id, required_vram_mb=5500.0)
+    if not acquired:
+        raise HTTPException(status_code=503, detail="GPU is busy with another job. Retry shortly.")
+    try:
+        return await asyncio.to_thread(
+            generate_game_sfx_ai,
+            req.cue_id,
+            req.out_path,
+            req.prompt,
+            duration_sec=req.duration_sec,
+            seed=req.seed,
+            lora_scale=req.lora_scale,
+            inference_steps=req.inference_steps,
+            guidance_scale=req.guidance_scale,
+            export_ogg=req.export_ogg,
+            sample_rate=req.sample_rate,
+            target_peak_db=req.target_peak_db,
+        )
+    except ConnectionError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"AI SFX generation failed: {exc}") from exc
     finally:
         await resource_manager.release_gpu_slot(job_id)
 
@@ -316,11 +426,94 @@ async def generate_sfx_endpoint(req: GameSfxBatchRequest) -> dict[str, Any]:
             [item.model_dump() for item in req.items],
             req.out_dir,
             game_name=req.game_name,
+            export_ogg=req.export_ogg,
+            sample_rate=req.sample_rate,
+            target_peak_db=req.target_peak_db,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Game SFX generation failed: {exc}") from exc
+
+
+@router.get("/sfx-generators")
+async def list_sfx_generators_endpoint() -> dict[str, Any]:
+    from engine.game_assets.pipeline import list_sfx_generators
+
+    return await asyncio.to_thread(list_sfx_generators)
+
+
+@router.post("/install-cc0-pack")
+async def install_cc0_pack_endpoint(req: InstallCC0PackRequest) -> dict[str, Any]:
+    from engine.audio.studio.sources.cc0_packs import install_cc0_pack
+
+    try:
+        return await asyncio.to_thread(install_cc0_pack, req.pack_id, force=req.force)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Failed to install CC0 pack: {exc}") from exc
+
+
+@router.post("/search-cc0-sfx")
+async def search_cc0_sfx_endpoint(req: SearchCC0SfxRequest) -> dict[str, Any]:
+    from engine.game_assets.pipeline import search_cc0_sfx
+
+    try:
+        return await asyncio.to_thread(
+            search_cc0_sfx,
+            req.query,
+            limit=req.limit,
+            include_online=req.include_online,
+            allow_cc_by=req.allow_cc_by,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/generate-sfxr")
+async def generate_sfxr_endpoint(req: GenerateSfxrRequest) -> dict[str, Any]:
+    from engine.game_assets.pipeline import generate_sfxr_batch
+
+    try:
+        return await asyncio.to_thread(
+            generate_sfxr_batch,
+            [item.model_dump() for item in req.items],
+            req.out_dir,
+            export_ogg=req.export_ogg,
+            sample_rate=req.sample_rate,
+            target_peak_db=req.target_peak_db,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"SFXR generation failed: {exc}") from exc
+
+
+@router.post("/master-audio")
+async def master_audio_endpoint(req: MasterAudioRequest) -> dict[str, Any]:
+    from engine.game_assets.pipeline import master_game_audio
+
+    try:
+        return await asyncio.to_thread(
+            master_game_audio,
+            req.input_path,
+            req.out_path,
+            mode=req.mode,
+            target_lufs=req.target_lufs,
+            max_tp_db=req.max_tp_db,
+            target_peak_db=req.target_peak_db,
+            sample_rate=req.sample_rate,
+            make_loopable=req.make_loopable,
+            crossfade_sec=req.crossfade_sec,
+            bpm=req.bpm,
+            trim_silence=req.trim_silence,
+            quality=req.quality,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Audio mastering failed: {exc}") from exc
 
 
 @router.post("/audio-qa")

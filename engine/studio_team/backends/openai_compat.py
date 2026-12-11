@@ -124,6 +124,9 @@ class OpenAICompatBackend:
             headers = {"Content-Type": "application/json"}
             if self._api_key:
                 headers["Authorization"] = f"Bearer {self._api_key}"
+            if (urlparse(self._base_url).hostname or "").lower().endswith("openrouter.ai"):
+                headers["HTTP-Referer"] = "https://panelflow.local"
+                headers["X-Title"] = "PanelFlow Studio"
             response = await asyncio.wait_for(
                 client.post(
                     f"{self._base_url}/chat/completions",

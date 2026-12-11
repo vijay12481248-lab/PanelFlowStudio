@@ -216,7 +216,6 @@ def run_full_audit(output_json_path: str = "docs/quality_inspector/audit_environ
                 {"name": "OpenCV SFace", "license": "Apache 2.0", "status": "Active & Verified"},
                 {"name": "DWPose (ONNX)", "license": "Apache 2.0", "status": "Active & Verified"},
                 {"name": "Animagine XL 4.0", "license": "CreativeML Open RAIL++-M", "status": "Active & Verified"},
-                {"name": "HiDream-I1 Fast", "license": "MIT", "status": "Active & Verified"},
                 {"name": "Z-Image Turbo", "license": "Apache 2.0", "status": "Active & Verified"},
             ],
         },

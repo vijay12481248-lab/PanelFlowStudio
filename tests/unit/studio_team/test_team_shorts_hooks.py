@@ -56,9 +56,12 @@ def test_no_offer_when_nothing_known():
     assert hooks.alt_recipe_hook()(_f("narration", "voice_audio"), _ctx()) is None
 
 
-def test_alt_recipe_swaps_picture_workflow_and_clip_mode():
+def test_alt_recipe_swaps_picture_seed_and_clip_mode():
     h = hooks.alt_recipe_hook()
-    assert h(_f(), _ctx()).settings == {"img_wf": "hidream_i1_fast"}
+    # one text-to-image model: the alternative is another seed, not a second model
+    assert h(_f(), _ctx()).settings == {"seed_bump": 5}
+    assert h(_f(settings={"seed_bump": 5}), _ctx()).settings == {"seed_bump": 10}
+    # a settings value that names a removed model still swaps to the only drawing model
     assert h(_f(settings={"img_wf": "hidream_i1_fast"}), _ctx()).settings == {"img_wf": "zimage_turbo"}
     assert h(_f("animation", settings={"clip_mode": "turbo4"}), _ctx()).settings == {"clip_mode": "fast8"}
     assert h(_f("music", settings={"seed_bump": 5}), _ctx()).settings == {"seed_bump": 10}
@@ -112,12 +115,13 @@ def test_ladder_with_hooks_succeeds_on_second_rung(env):
 
     async def execute(settings):
         seen.append(dict(settings))
-        if settings.get("img_wf") == "hidream_i1_fast":
+        if settings.get("seed_bump") == 5:
             return {"ok": True}
         raise StageError("still has stray text")
 
     out = _run(ladder.run_stage(ctx, execute, error="stray text"))
-    assert out.ok and out.rung == "alt_recipe" and seen[0] == {"img_wf": "zimage_turbo"} and seen[1]["img_wf"] == "hidream_i1_fast"
+    assert out.ok and out.rung == "alt_recipe"
+    assert seen == [{"img_wf": "zimage_turbo"}, {"img_wf": "zimage_turbo", "seed_bump": 5}]
 
 
 def test_default_ladder_has_recipe_rungs_even_without_brain(env, monkeypatch):

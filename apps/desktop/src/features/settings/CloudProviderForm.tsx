@@ -13,6 +13,15 @@ interface CloudDraft {
   api_key: string;
 }
 
+const CLOUD_PROVIDER_DEFAULTS: Record<string, { endpoint: string; model: string }> = {
+  freellmapi: { endpoint: "http://localhost:3001/v1", model: "auto" },
+  openrouter: { endpoint: "https://openrouter.ai/api/v1", model: "openrouter/auto" },
+  opencode_go: { endpoint: "https://opencode.ai/zen/go/v1", model: "gemini-4-argon" },
+  groq: { endpoint: "https://api.groq.com/openai/v1", model: "llama-3.3-70b-versatile" },
+  opencode_zen: { endpoint: "https://opencode.ai/zen/v1", model: "big-pickle" },
+  custom_openai: { endpoint: "http://127.0.0.1:4000/v1", model: "default" },
+};
+
 const draftFrom = (config: CloudLLMConfig): CloudDraft => ({ provider_type: config.provider_type, endpoint_url: config.endpoint_url, model_name: config.model_name, api_key: "" });
 const CLOUD_EXAMPLE = "Enter the endpoint address from your provider, for example https://openrouter.ai/api/v1.";
 
@@ -67,9 +76,19 @@ export const CloudProviderForm: React.FC<{ config: CloudLLMConfig }> = ({ config
         <p className="text-sm text-fg-dim">Saving a cloud provider does not switch any job to it. Choose it under Routing when you want to use it.</p>
       </div>
       <Field label="Provider type">
-        <Select value={draft.provider_type} onChange={(event) => edit({ provider_type: event.target.value })}>
+        <Select
+          value={draft.provider_type}
+          onChange={(event) => {
+            const nextType = event.target.value;
+            const preset = CLOUD_PROVIDER_DEFAULTS[nextType];
+            edit(preset ? { provider_type: nextType, endpoint_url: preset.endpoint, model_name: preset.model } : { provider_type: nextType });
+          }}
+        >
+          <option value="freellmapi">Free LLM API (Local Proxy :3001)</option>
           <option value="openrouter">OpenRouter</option>
+          <option value="opencode_go">OpenCode Go</option>
           <option value="groq">Groq</option>
+          <option value="opencode_zen">OpenCode Zen</option>
           <option value="custom_openai">Custom, OpenAI-compatible</option>
         </Select>
       </Field>

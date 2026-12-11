@@ -265,6 +265,9 @@ def build_panel_detection_operation(project_id: str, payload: dict):
             profile=payload.get("profile", "AUTO"),
             page_ids=page_ids,
             operation_only=True,
+            engine=payload.get("engine", "legacy"),
+            cie_detector=payload.get("detector", "auto"),
+            replace=bool(payload.get("replace", True)),
         )
         return _run_rehydrated_async(runner, progress, is_cancelled)
 

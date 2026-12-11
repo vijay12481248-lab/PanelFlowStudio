@@ -261,9 +261,15 @@ ALL_NON_QWEN_REFERENCE_WORKFLOWS = [
     "fastvideo_h3_omniref",
     "fastvideo_h3_film_fl2va_voice",
     "wan21_14b_i2v",
+    "wan21_14b_i2v_fast",
     "herrgott_h3_chain_start",
     "flux2_klein_4b_ref",
     "wan_animate_2",
+    "wan22_5b_i2v",
+    "wan22_5b_i2v_fp8",
+    "wan22_14b_i2v",
+    "wan22_14b_i2v_fast",
+    "zimage_gamedev_controlnet",
 ]
 
 # The conditioning nodes that bind their pictures through autogrow slots: the picture may be
@@ -274,8 +280,8 @@ AUTOGROW_REFERENCE_CLASS_TYPES = ("TextEncodeQwenImage21", "MiniMaxH3ImageCondit
 AUTOGROW_REFERENCE_WORKFLOWS = ["qwen_image_21", "minimax_h3_image_edit"]
 
 
-def test_registry_contains_exactly_17_non_qwen_reference_image_workflows():
-    """Verify our list of 17 workflows matches every reference workflow that needs its picture."""
+def test_registry_reference_workflows_match_the_expected_list():
+    """Verify our list matches every reference workflow that needs its picture."""
     with open("engine/comfyui/workflow_registry.json", "r", encoding="utf-8") as f:
         raw = json.load(f)
     workflows = raw if isinstance(raw, list) else raw.get("workflows", [])

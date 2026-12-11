@@ -94,13 +94,18 @@ class OpenAICompatibleProvider(LLMProvider):
             "max_tokens": max_tokens,
         }
 
+        req_headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+        if "openrouter.ai" in self.endpoint_url.lower():
+            req_headers["HTTP-Referer"] = "https://panelflow.local"
+            req_headers["X-Title"] = "PanelFlow Studio"
+
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             res = await client.post(
                 f"{self.endpoint_url}/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {self.api_key}",
-                    "Content-Type": "application/json",
-                },
+                headers=req_headers,
                 json=payload,
             )
             if res.status_code != 200:
@@ -224,13 +229,18 @@ class OpenAICompatibleProvider(LLMProvider):
             "messages": messages,
         }
 
+        req_headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+        if "openrouter.ai" in self.endpoint_url.lower():
+            req_headers["HTTP-Referer"] = "https://panelflow.local"
+            req_headers["X-Title"] = "PanelFlow Studio"
+
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             res = await client.post(
                 f"{self.endpoint_url}/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {self.api_key}",
-                    "Content-Type": "application/json",
-                },
+                headers=req_headers,
                 json=payload,
             )
             if res.status_code != 200:

@@ -14,6 +14,7 @@ const STUDIOS: Array<{ kind: CreateKind; title: string; subtitle: string; initia
   { kind: "web-bridge", title: "Universal Web AI", subtitle: "Zero-VRAM ChatGPT, Gemini, Meta AI & VideoFX", initials: "WB", imageUrl: "/assets/studios/chronoflow.webp" },
   { kind: "unified-chat", title: "Unified AI Chat", subtitle: "Synced memory capsule & auto-failover across AIs", initials: "UC", imageUrl: "/assets/studios/original_stories.webp" },
   { kind: "inspector", title: "Quality Inspector", subtitle: "Inspect & auto-repair images and videos", initials: "QI", imageUrl: "/assets/studios/create_image.webp" },
+  { kind: "game-studio", title: "2D Game Studio", subtitle: "Company of Godot 4 agents, Prompt Vault & live MCP", initials: "GS", imageUrl: "/assets/studios/scene_director.webp" },
 ];
 
 export const CreateIndex: React.FC = () => {

@@ -174,6 +174,14 @@ class NativeMessagingHost:
         while self._running:
             try:
                 res = forward_to_engine("/api/browser-bridge/poll-commands?wait_s=4.0", method="GET")
+                cancel_cmds = res.get("cancel_commands") or []
+                for c in cancel_cmds:
+                    logger.info("Forwarding cancel command %s to Chrome extension", c.get("command_id"))
+                    self.send_message({
+                        "type": "CANCEL_EXECUTION",
+                        "requestId": c.get("command_id"),
+                        "payload": c,
+                    })
                 commands = res.get("commands") or []
                 for cmd in commands:
                     logger.info("Forwarding queued command %s to Chrome extension: %s", cmd.get("id"), cmd.get("type"))

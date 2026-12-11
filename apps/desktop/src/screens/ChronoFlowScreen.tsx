@@ -7,6 +7,7 @@ import type { Project } from "@panelflow/shared-types";
 
 interface ChronoFlowScreenProps {
   onBack: () => void;
+  onNavigate?: (to: string) => void;
   project?: Project | null;
   /** open this ChronoFlow job in the studio (the dashboard's "Your creations" cards) */
   jobId?: string | null;
@@ -14,9 +15,11 @@ interface ChronoFlowScreenProps {
   tab?: string | null;
   /** open a specific story workspace (e.g. "mahabharata_adi_parva") */
   story?: string | null;
+  /** standalone AI Studio mode: hides Video/Image/Audio top bar and fits inside AppShell above the dock */
+  standalone?: boolean;
 }
 
-export const ChronoFlowScreen: React.FC<ChronoFlowScreenProps> = ({ onBack, project, jobId, tab, story }) => {
+export const ChronoFlowScreen: React.FC<ChronoFlowScreenProps> = ({ onBack, onNavigate, project, jobId, tab, story, standalone = false }) => {
   const [iframeKey, setIframeKey] = useState(0);
   const [iframeLoading, setIframeLoading] = useState(true);
   const [token, setToken] = useState<string>("");
@@ -40,6 +43,11 @@ export const ChronoFlowScreen: React.FC<ChronoFlowScreenProps> = ({ onBack, proj
     const handleMsg = (e: MessageEvent) => {
       if (e.data?.type === "panelflow_back_to_dashboard") {
         onBack();
+      } else if (e.data?.type === "panelflow_navigate" && e.source === iframeRef.current?.contentWindow) {
+        const dest = String(e.data.to || "");
+        if (dest.startsWith("/") && onNavigate) {
+          onNavigate(dest);
+        }
       } else if (e.data?.type === "chronoflow_edit_image" && e.source === iframeRef.current?.contentWindow) {
         const name = String(e.data.filename || "");
         // only a bare file name in ComfyUI's input folder is accepted from the page
@@ -55,7 +63,7 @@ export const ChronoFlowScreen: React.FC<ChronoFlowScreenProps> = ({ onBack, proj
     };
     window.addEventListener("message", handleMsg);
     return () => window.removeEventListener("message", handleMsg);
-  }, [onBack]);
+  }, [onBack, onNavigate]);
 
   // Read engine token from client, local storage, or Tauri
   useEffect(() => {
@@ -104,7 +112,7 @@ export const ChronoFlowScreen: React.FC<ChronoFlowScreenProps> = ({ onBack, proj
   );
 
   // Compute studio URL passing embedded=1 and project name for the unified single bar
-  const extraParams = `${tab ? `&tab=${encodeURIComponent(tab)}` : ""}${story ? `&story=${encodeURIComponent(story)}` : ""}`;
+  const extraParams = `${tab ? `&tab=${encodeURIComponent(tab)}` : ""}${story ? `&story=${encodeURIComponent(story)}` : ""}${standalone ? "&standalone=1" : ""}`;
   // ChronoFlow is part of the PanelFlow engine: one server on port 8765 serves the studio UI and its API.
   const studioUrl = `http://127.0.0.1:8765/chronoflow/ui?embedded=1${token ? `&token=${encodeURIComponent(token)}` : ""}${project?.title ? `&project=${encodeURIComponent(project.title)}` : ""}${jobId ? `&job=${encodeURIComponent(jobId)}` : ""}${extraParams}`;
 

@@ -2070,66 +2070,6 @@
     }
   },
   {
-    "id": "hidream_i1_fast",
-    "purpose": "text_to_image_alt",
-    "filename": "hidream_i1_fast.api.json",
-    "sha256": "67d70d1dc45b6542ad05fff3cec06dac7e0343298ef1386bb69c6ef0ef164e41",
-    "requires_gpu": true,
-    "gpu_vram_mb": 15000,
-    "model_files": [
-      "hidream_i1_fast_fp8.safetensors",
-      "clip_l_hidream.safetensors",
-      "clip_g_hidream.safetensors",
-      "t5xxl_fp8_e4m3fn_scaled.safetensors",
-      "llama_3.1_8b_instruct_fp8_scaled.safetensors",
-      "ae.safetensors"
-    ],
-    "required_nodes": [
-      "CLIPTextEncode",
-      "EmptySD3LatentImage",
-      "KSampler",
-      "ModelSamplingSD3",
-      "QuadrupleCLIPLoader",
-      "SaveImage",
-      "UNETLoader",
-      "VAEDecode",
-      "VAELoader"
-    ],
-    "patch_slots": {
-      "prompt": {
-        "node_id": "85",
-        "input": "text",
-        "class_type": "CLIPTextEncode"
-      },
-      "seed": {
-        "node_id": "94",
-        "input": "seed",
-        "class_type": "KSampler"
-      },
-      "width": {
-        "node_id": "84",
-        "input": "width",
-        "class_type": "EmptySD3LatentImage"
-      },
-      "height": {
-        "node_id": "84",
-        "input": "height",
-        "class_type": "EmptySD3LatentImage"
-      },
-      "filename_prefix": {
-        "node_id": "88",
-        "input": "filename_prefix",
-        "class_type": "SaveImage"
-      }
-    },
-    "dimension_policy": {
-      "mode": "exact",
-      "min": 256,
-      "max": 2048,
-      "multiple_of": 16
-    }
-  },
-  {
     "id": "zimage_turbo",
     "purpose": "text_to_image",
     "filename": "zimage_turbo.api.json",
@@ -2186,5 +2126,490 @@
       "max": 2048,
       "multiple_of": 16
     }
+  },
+  {
+    "id": "wan22_5b_i2v",
+    "purpose": "image_to_video",
+    "filename": "wan22_5b_i2v.api.json",
+    "sha256": "5ea8b4f8c3da080d365f4450889c5499be5d10abb0f33370d727edc349512b9c",
+    "requires_gpu": true,
+    "gpu_vram_mb": 12000,
+    "model_files": [
+      "wan2.2_ti2v_5B_fp16.safetensors",
+      "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+      "wan2.2_vae.safetensors"
+    ],
+    "required_nodes": [
+      "CLIPLoader",
+      "CLIPTextEncode",
+      "CreateVideo",
+      "KSampler",
+      "LoadImage",
+      "ModelSamplingSD3",
+      "SaveVideo",
+      "UNETLoader",
+      "VAEDecode",
+      "VAELoader",
+      "Wan22ImageToVideoLatent"
+    ],
+    "patch_slots": {
+      "reference_image": {
+        "node_id": "5",
+        "input": "image",
+        "class_type": "LoadImage"
+      },
+      "prompt": {
+        "node_id": "6",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "negative_prompt": {
+        "node_id": "7",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "width": {
+        "node_id": "8",
+        "input": "width",
+        "class_type": "Wan22ImageToVideoLatent"
+      },
+      "height": {
+        "node_id": "8",
+        "input": "height",
+        "class_type": "Wan22ImageToVideoLatent"
+      },
+      "seed": {
+        "node_id": "9",
+        "input": "seed",
+        "class_type": "KSampler"
+      },
+      "filename_prefix": {
+        "node_id": "12",
+        "input": "filename_prefix",
+        "class_type": "SaveVideo"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 1280,
+      "multiple_of": 32
+    },
+    "notes": "Wan 2.2 TI2V-5B (Apache-2.0), the fast Wan: one 10 GB DiT for text-to-video and image-to-video. ComfyUI template settings: shift 8, 20 steps, cfg 5, uni_pc/simple, 121 frames at 24 fps (5.0 s), native 1280x704. Reuses the Wan2.1 UMT5 encoder."
+  },
+  {
+    "id": "wan22_5b_t2v",
+    "purpose": "text_to_video",
+    "filename": "wan22_5b_t2v.api.json",
+    "sha256": "e979ab2821e8b1b53fe45991070908d8da0d8952bea077aa3eabf4b086219b00",
+    "requires_gpu": true,
+    "gpu_vram_mb": 12000,
+    "model_files": [
+      "wan2.2_ti2v_5B_fp16.safetensors",
+      "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+      "wan2.2_vae.safetensors"
+    ],
+    "required_nodes": [
+      "CLIPLoader",
+      "CLIPTextEncode",
+      "CreateVideo",
+      "KSampler",
+      "ModelSamplingSD3",
+      "SaveVideo",
+      "UNETLoader",
+      "VAEDecode",
+      "VAELoader",
+      "Wan22ImageToVideoLatent"
+    ],
+    "patch_slots": {
+      "prompt": {
+        "node_id": "5",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "negative_prompt": {
+        "node_id": "6",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "width": {
+        "node_id": "7",
+        "input": "width",
+        "class_type": "Wan22ImageToVideoLatent"
+      },
+      "height": {
+        "node_id": "7",
+        "input": "height",
+        "class_type": "Wan22ImageToVideoLatent"
+      },
+      "seed": {
+        "node_id": "8",
+        "input": "seed",
+        "class_type": "KSampler"
+      },
+      "filename_prefix": {
+        "node_id": "11",
+        "input": "filename_prefix",
+        "class_type": "SaveVideo"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 1280,
+      "multiple_of": 32
+    },
+    "notes": "Wan 2.2 TI2V-5B (Apache-2.0), the fast Wan: one 10 GB DiT for text-to-video and image-to-video. ComfyUI template settings: shift 8, 20 steps, cfg 5, uni_pc/simple, 121 frames at 24 fps (5.0 s), native 1280x704. Reuses the Wan2.1 UMT5 encoder."
+  },
+  {
+    "id": "wan22_5b_i2v_fp8",
+    "purpose": "image_to_video",
+    "filename": "wan22_5b_i2v_fp8.api.json",
+    "sha256": "058db09370588446c8eaf2c60cdc3df0dfeebc887a577a105ecdd692cd60379c",
+    "requires_gpu": true,
+    "gpu_vram_mb": 12000,
+    "model_files": [
+      "wan2.2_ti2v_5B_fp16.safetensors",
+      "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+      "wan2.2_vae.safetensors"
+    ],
+    "required_nodes": [
+      "CLIPLoader",
+      "CLIPTextEncode",
+      "CreateVideo",
+      "KSampler",
+      "LoadImage",
+      "ModelSamplingSD3",
+      "SaveVideo",
+      "UNETLoader",
+      "VAEDecode",
+      "VAELoader",
+      "Wan22ImageToVideoLatent"
+    ],
+    "patch_slots": {
+      "reference_image": {
+        "node_id": "5",
+        "input": "image",
+        "class_type": "LoadImage"
+      },
+      "prompt": {
+        "node_id": "6",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "negative_prompt": {
+        "node_id": "7",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "width": {
+        "node_id": "8",
+        "input": "width",
+        "class_type": "Wan22ImageToVideoLatent"
+      },
+      "height": {
+        "node_id": "8",
+        "input": "height",
+        "class_type": "Wan22ImageToVideoLatent"
+      },
+      "seed": {
+        "node_id": "9",
+        "input": "seed",
+        "class_type": "KSampler"
+      },
+      "filename_prefix": {
+        "node_id": "12",
+        "input": "filename_prefix",
+        "class_type": "SaveVideo"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 1280,
+      "multiple_of": 32
+    },
+    "notes": "WAN22 fp8 experiment: the same TI2V-5B graph as wan22_5b_i2v but the DiT is cast to fp8_e4m3fn on load (~5 GB instead of 9.5 GB), so it fits next to the 6.4 GB UMT5 encoder on a 16 GB card."
+  },
+  {
+    "id": "wan22_14b_i2v",
+    "purpose": "image_to_video",
+    "filename": "wan22_14b_i2v.api.json",
+    "sha256": "7d34257fcd17fe1996f7148a20f2fa48b5b8d9bbbabc6f58b98ea5d718822764",
+    "requires_gpu": true,
+    "gpu_vram_mb": 14000,
+    "model_files": [
+      "wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors",
+      "wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors",
+      "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+      "wan_2.1_vae.safetensors"
+    ],
+    "required_nodes": [
+      "CLIPLoader",
+      "CLIPTextEncode",
+      "CreateVideo",
+      "KSamplerAdvanced",
+      "LoadImage",
+      "ModelSamplingSD3",
+      "SaveVideo",
+      "UNETLoader",
+      "VAEDecodeTiled",
+      "VAELoader",
+      "WanImageToVideo"
+    ],
+    "patch_slots": {
+      "reference_image": {
+        "node_id": "5",
+        "input": "image",
+        "class_type": "LoadImage"
+      },
+      "prompt": {
+        "node_id": "6",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "negative_prompt": {
+        "node_id": "7",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "seed": {
+        "node_id": "11",
+        "input": "noise_seed",
+        "class_type": "KSamplerAdvanced"
+      },
+      "filename_prefix": {
+        "node_id": "15",
+        "input": "filename_prefix",
+        "class_type": "SaveVideo"
+      },
+      "width": {
+        "node_id": "8",
+        "input": "width",
+        "class_type": "WanImageToVideo"
+      },
+      "height": {
+        "node_id": "8",
+        "input": "height",
+        "class_type": "WanImageToVideo"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 2048,
+      "multiple_of": 16
+    },
+    "notes": "Wan 2.2 I2V A14B MoE High/Low Noise FP8 Scaled (Apache-2.0): shift 5, 20 steps (0..10 / 10..20), cfg 3.5, euler/simple, 49 frames @ 16 fps, VAEDecodeTiled."
+  },
+  {
+    "id": "wan22_14b_i2v_fast",
+    "purpose": "image_to_video",
+    "filename": "wan22_14b_i2v_fast.api.json",
+    "sha256": "52de78ed098ee411bedac042c09be5323836ebcfdac7c1d4108064ec414490ff",
+    "requires_gpu": true,
+    "gpu_vram_mb": 14000,
+    "model_files": [
+      "wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors",
+      "wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors",
+      "wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors",
+      "wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors",
+      "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+      "wan_2.1_vae.safetensors"
+    ],
+    "required_nodes": [
+      "CLIPLoader",
+      "CLIPTextEncode",
+      "CreateVideo",
+      "KSamplerAdvanced",
+      "LoadImage",
+      "LoraLoaderModelOnly",
+      "ModelSamplingSD3",
+      "SaveVideo",
+      "UNETLoader",
+      "VAEDecodeTiled",
+      "VAELoader",
+      "WanImageToVideo"
+    ],
+    "patch_slots": {
+      "reference_image": {
+        "node_id": "5",
+        "input": "image",
+        "class_type": "LoadImage"
+      },
+      "prompt": {
+        "node_id": "6",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "negative_prompt": {
+        "node_id": "7",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "seed": {
+        "node_id": "11",
+        "input": "noise_seed",
+        "class_type": "KSamplerAdvanced"
+      },
+      "filename_prefix": {
+        "node_id": "15",
+        "input": "filename_prefix",
+        "class_type": "SaveVideo"
+      },
+      "width": {
+        "node_id": "8",
+        "input": "width",
+        "class_type": "WanImageToVideo"
+      },
+      "height": {
+        "node_id": "8",
+        "input": "height",
+        "class_type": "WanImageToVideo"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 2048,
+      "multiple_of": 16
+    },
+    "notes": "Wan 2.2 I2V A14B MoE + LightX2V 4-step High/Low LoRA (Apache-2.0): shift 5, 4 steps (0..2 / 2..4), cfg 1.0, euler/simple, 49 frames @ 16 fps, VAEDecodeTiled."
+  },
+  {
+    "id": "zimage_gamedev_sprites",
+    "purpose": "game_asset_generation",
+    "filename": "zimage_gamedev_sprites.api.json",
+    "sha256": "2e4f2a57cdd92509f4edb4e7ca3334fdcfe701347709c9f10916860db6b56b82",
+    "requires_gpu": true,
+    "gpu_vram_mb": 12500,
+    "model_files": [
+      "z_image_turbo_int8_convrot.safetensors",
+      "zimage_gamedev_sprites_v1.safetensors",
+      "qwen_3_4b.safetensors",
+      "ae.safetensors"
+    ],
+    "required_nodes": [
+      "CLIPLoader",
+      "CLIPTextEncode",
+      "ConditioningZeroOut",
+      "EmptySD3LatentImage",
+      "KSampler",
+      "LoraLoaderModelOnly",
+      "ModelSamplingAuraFlow",
+      "SaveImage",
+      "UNETLoader",
+      "VAEDecode",
+      "VAELoader"
+    ],
+    "patch_slots": {
+      "prompt": {
+        "node_id": "6",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "seed": {
+        "node_id": "9",
+        "input": "seed",
+        "class_type": "KSampler"
+      },
+      "width": {
+        "node_id": "8",
+        "input": "width",
+        "class_type": "EmptySD3LatentImage"
+      },
+      "height": {
+        "node_id": "8",
+        "input": "height",
+        "class_type": "EmptySD3LatentImage"
+      },
+      "filename_prefix": {
+        "node_id": "11",
+        "input": "filename_prefix",
+        "class_type": "SaveImage"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 2048,
+      "multiple_of": 16
+    },
+    "notes": "Z-Image Turbo + trained gamedev_art LoRA (zimage_gamedev_sprites_v1.safetensors, strength 0.75) for multi-style 2D sprite sheets, platforms, and tilesets."
+  },
+  {
+    "id": "zimage_gamedev_controlnet",
+    "purpose": "game_asset_generation",
+    "filename": "zimage_gamedev_controlnet.api.json",
+    "sha256": "4085d0568b7a813233aa494e54f732bd32c4bc18931d0c33b75a04f7ca052784",
+    "requires_gpu": true,
+    "gpu_vram_mb": 14000,
+    "model_files": [
+      "z_image_turbo_int8_convrot.safetensors",
+      "zimage_gamedev_sprites_v1.safetensors",
+      "Z-Image-Turbo-Fun-Controlnet-Union-2.1-2602-8steps.safetensors",
+      "qwen_3_4b.safetensors",
+      "ae.safetensors"
+    ],
+    "required_nodes": [
+      "CLIPLoader",
+      "CLIPTextEncode",
+      "ConditioningZeroOut",
+      "EmptySD3LatentImage",
+      "KSampler",
+      "LoadImage",
+      "LoraLoaderModelOnly",
+      "ModelPatchLoader",
+      "ModelSamplingAuraFlow",
+      "QwenImageDiffsynthControlnet",
+      "SaveImage",
+      "UNETLoader",
+      "VAEDecode",
+      "VAELoader"
+    ],
+    "patch_slots": {
+      "prompt": {
+        "node_id": "9",
+        "input": "text",
+        "class_type": "CLIPTextEncode"
+      },
+      "seed": {
+        "node_id": "12",
+        "input": "seed",
+        "class_type": "KSampler"
+      },
+      "width": {
+        "node_id": "11",
+        "input": "width",
+        "class_type": "EmptySD3LatentImage"
+      },
+      "height": {
+        "node_id": "11",
+        "input": "height",
+        "class_type": "EmptySD3LatentImage"
+      },
+      "reference_image": {
+        "node_id": "6",
+        "input": "image",
+        "class_type": "LoadImage"
+      },
+      "control_weight": {
+        "node_id": "7",
+        "input": "strength",
+        "class_type": "QwenImageDiffsynthControlnet"
+      },
+      "filename_prefix": {
+        "node_id": "14",
+        "input": "filename_prefix",
+        "class_type": "SaveImage"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 256,
+      "max": 2048,
+      "multiple_of": 16
+    },
+    "notes": "Z-Image Turbo + trained gamedev_art LoRA + ControlNet Union 2.1 (8-step) for pose/edge/depth-guided 2D sprite sheets and platforms."
   }
 ]

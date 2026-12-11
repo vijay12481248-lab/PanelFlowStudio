@@ -37,18 +37,24 @@ export class GeminiAdapter extends BaseProviderAdapter {
   ];
 
   readonly submitSelectors = [
-    "button[aria-label*='Send' i]",
-    "button.send-button",
+    "button[aria-label='Send message' i]",
+    "button[aria-label='Send prompt' i]",
+    "button[data-test-id='send-button']",
+    "button.send-button:not([aria-label*='Stop' i]):not([aria-label*='feedback' i])",
+    "button[mattooltip*='Send' i]",
     "button[mattooltip*='Submit' i]",
   ];
 
   readonly progressSelectors = [
-    "button[aria-label*='Stop' i]",
     "button[aria-label*='Stop generating' i]",
-    ".loading-spinner",
-    "mat-progress-spinner",
-    ".mat-mdc-progress-spinner",
-    "[aria-busy='true']",
+    "button[aria-label*='Stop response' i]",
+    "button[aria-label='Stop' i]",
+    "button.send-button.stop",
+    "model-response:last-of-type [aria-busy='true']",
+    "model-response:last-of-type message-content[aria-busy='true']",
+    "model-response:last-of-type mat-progress-spinner",
+    "model-response:last-of-type .mat-mdc-progress-spinner",
+    "pending-request",
   ];
 
   readonly imageSelectors = [
@@ -62,15 +68,57 @@ export class GeminiAdapter extends BaseProviderAdapter {
   ];
 
   readonly textResponseSelectors = [
-    ".model-response-text",
+    "model-response:last-of-type message-content .markdown",
+    "model-response:last-of-type message-content",
     "message-content .markdown",
+    ".model-response-text .markdown",
+    ".model-response-text",
     "message-content",
     "model-response",
     ".response-content",
   ];
 
+  findSubmitButton(doc: Document, customSelector?: string): HTMLElement | null {
+    const isValidGeminiSend = (el: HTMLElement | null): el is HTMLElement => {
+      if (!el || !this.isVisibleElement(el)) return false;
+      if ((el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true") return false;
+      const aria = (el.getAttribute("aria-label") || el.getAttribute("mattooltip") || "").toLowerCase();
+      if (aria.includes("feedback") || aria.includes("stop") || aria.includes("microphone") || aria.includes("voice")) {
+        return false;
+      }
+      return true;
+    };
+    if (customSelector) {
+      try {
+        const el = doc.querySelector<HTMLElement>(customSelector);
+        if (isValidGeminiSend(el)) return el;
+      } catch {}
+    }
+    for (const sel of this.submitSelectors) {
+      try {
+        const matches = Array.from(doc.querySelectorAll<HTMLElement>(sel));
+        const match = matches.find((el) => isValidGeminiSend(el));
+        if (match) return match;
+      } catch {}
+    }
+    return super.findSubmitButton(doc, customSelector);
+  }
+
+  getResponseElements(doc: Document, customSelector?: string): HTMLElement[] {
+    return super.getResponseElements(doc, customSelector).filter(
+      (el) => !el.closest("user-query, form, nav, aside, [contenteditable='true']")
+    );
+  }
+
   checkAuthStatus(doc: Document): AuthState {
-    const signInBtn = doc.querySelector("a[href*='accounts.google.com'], button:has-text('Sign in')");
+    const signInAnchor = doc.querySelector<HTMLElement>("a[href*='accounts.google.com']");
+    if (signInAnchor && this.isVisibleElement(signInAnchor)) return "unauthenticated";
+
+    const signInBtn = Array.from(doc.querySelectorAll<HTMLElement>("a, button")).find((el) => {
+      if (!this.isVisibleElement(el)) return false;
+      const txt = (el.textContent || "").trim().toLowerCase();
+      return txt === "sign in" || txt === "log in";
+    });
     if (signInBtn) return "unauthenticated";
 
     const avatar = doc.querySelector("img[alt*='Google Account' i], a[aria-label*='Google Account' i]");

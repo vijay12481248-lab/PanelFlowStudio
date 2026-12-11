@@ -98,9 +98,12 @@ def test_licence_card_filed_once_with_unchecked_models(env):
     assert (env / SLUG / "thumb" / "cover_auto.jpg").stat().st_size < 2_000_000
 
 
-def test_hidream_picture_model_is_named_when_used(env):
-    entries = publisher.licences_for({"pictures": {"workflow": "hidream_i1_fast"}})
-    assert entries[0]["model_id"] == "hidream_i1_fast" and "text encoders" in entries[0]["note"]
+def test_picture_model_is_named_when_used(env):
+    entries = publisher.licences_for({"pictures": {"workflow": "minimax_h3_image_edit"}})
+    assert entries[0]["model_id"] == "minimax_h3_image_edit" and "excludes the US" in entries[0]["note"]
+    # A removed picture model falls back to the only text-to-image model, never to itself.
+    gone = publisher.licences_for({"pictures": {"workflow": "hidream_i1_fast"}})
+    assert gone[0]["model_id"] == "zimage_turbo"
 
 
 def test_finished_video_cannot_be_approved_while_licence_open(env):
@@ -283,10 +286,10 @@ def test_licences_see_the_picture_model_of_every_finished_stage(env):
 
     plan = parameterise_real(channel_id="ch1", length_s=25, style="stickman", budget_usd=0, spec_slug=SLUG)
     wo = WorkOrderStore().create(plan)
-    WorkOrderStore().mark_stage(wo, "pictures", "done", result={"workflow": "hidream_i1_fast"})
-    assert publisher.stage_results(wo, {"review": {}})["pictures"]["workflow"] == "hidream_i1_fast"
+    WorkOrderStore().mark_stage(wo, "pictures", "done", result={"workflow": "zimage_turbo"})
+    assert publisher.stage_results(wo, {"review": {}})["pictures"]["workflow"] == "zimage_turbo"
     entries = publisher.licences_for(publisher.stage_results(wo, {}))
-    assert entries[0]["model_id"] == "hidream_i1_fast"
+    assert entries[0]["model_id"] == "zimage_turbo"
 
 
 def test_lock_without_video_id_gets_its_own_message(env):

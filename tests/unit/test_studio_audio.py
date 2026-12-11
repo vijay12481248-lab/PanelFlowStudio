@@ -118,7 +118,7 @@ def test_both_job_types_are_rehydrated_after_a_restart(monkeypatch):
     monkeypatch.setattr(studio_audio, "generate_speech_operation", lambda *a, **k: seen.update(speech=k))
     workflow.build_operation(studio_audio.MUSIC_JOB_TYPE, "project", {"prompt": "calm folk", "seconds": 24, "bpm": 84, "key_scale": "D Major", "seed": 7})(None, None, None)
     workflow.build_operation(studio_audio.SPEECH_JOB_TYPE, "project", {"text": "hi", "voice": "bm_george", "speed": 0.9})(None, None, None)
-    assert seen["music"]["seed"] == 7 and seen["music"]["model"] == "acestep-v15-turbo" and seen["speech"]["voice"] == "bm_george"
+    assert seen["music"]["seed"] == 7 and seen["music"]["model"] == "acestep-v15-sft" and seen["music"]["inference_steps"] == 50 and seen["speech"]["voice"] == "bm_george"
 
 
 def _qwen_setup(monkeypatch, tmp_path, voices=("marcus_male",)):

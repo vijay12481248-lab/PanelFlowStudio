@@ -25,13 +25,14 @@ from typing import Iterator, List, Optional
 from sqlalchemy import select, update
 
 from .collab_db import StudioApprovalRecord, ensure_collab_tables, run_in_session
-from .defaults import ROLE_IDS
+from .defaults import all_role_ids
 
 log = logging.getLogger("panelflow.studio_team.approvals")
 
 KINDS = (
     "finished_video", "model_download", "code_fix", "spend_over_budget",
     "public_publish", "made_for_kids", "licence_question", "stuck_stage",
+    "vertical_slice_gate", "release_signoff",
 )
 RISKY_KINDS = frozenset({"model_download", "spend_over_budget", "code_fix", "public_publish", "made_for_kids", "licence_question"})
 STATES = ("pending", "approved", "rejected", "redo")
@@ -105,7 +106,7 @@ def _check_source(source: str) -> str:
     client = match.group(2)
     if client is not None:
         norm = re.sub(r"[^a-z0-9]", "", client.lower())  # "Image-Artist", "image.artist", "imageartist" all alike
-        roles = [re.sub(r"[^a-z0-9]", "", r) for r in ROLE_IDS]
+        roles = [re.sub(r"[^a-z0-9]", "", r) for r in all_role_ids()]
         if _AGENT_LOOKING.search(norm) or any(r in norm for r in roles):
             raise AgentCannotApprove("that MCP client name looks like a crew agent")
     return source

@@ -5,7 +5,7 @@ Operates as the supervisory parent and compiler around the Scriptwriter and Dire
      model-specific quirks, resolution, aspect ratio) before creative generation begins.
   2. Downstream Model Compiler: Translates the Director's Shot Blueprint and Scriptwriter's
      Screenplay into precision-tuned prompts for:
-       - ComfyUI Image Generation (HiDream-I1 Fast, Z-Image Turbo) with 4-tier style anchors
+       - ComfyUI Image Generation (Z-Image Turbo) with 4-tier style anchors
        - FastH3 / MiniMax Video Motion with camera-lock anti-zoom controls
        - Kokoro / Qwen3-TTS Speech with strict 2.8 words/second pace audits
        - ACE-Step Instrumental Music with BPM, musical keys, and ducking profiles
@@ -58,7 +58,7 @@ _CAMERA_TERMS = re.compile(
     re.I,
 )
 
-# Regex to catch negative phrasing that triggers the HiDream CFG 1 speech bubble bug
+# Regex to catch negative phrasing that makes CFG-1 models (Z-Image) draw the thing they are told to avoid
 _NEGATIVE_WORDS = re.compile(
     r"\b(no text|no letters|no speech bubbles?|no words?|no captions?|no subtitles?|without|except|no extra limbs?|no watermark|no logo)\b",
     re.I,
@@ -249,7 +249,7 @@ class PromptDirectorAgent:
         pos_prompt = re.sub(r"\s+", " ", pos_prompt).strip(" ,;.-")
 
         # 3. Handle negatives per workflow:
-        # HiDream at CFG 1 ignores negatives, but Z-Image or SDXL can use a clean negative prompt
+        # Z-Image and SDXL take a clean negative prompt
         neg_prompt = ""
         if constraints.image_engine == ImageEngineModel.ZIMAGE_TURBO:
             neg_prompt = "photorealistic, 3d render, extra limbs, blurry, distorted digits, text, watermark"
@@ -263,7 +263,7 @@ class PromptDirectorAgent:
             style_anchor=style_anchor,
             unnamed_subjects=unnamed_subjects,
             resolution=constraints.resolution,
-            cfg_scale=1.0 if constraints.image_engine == ImageEngineModel.HIDREAM_I1_FAST else 2.0,
+            cfg_scale=2.0,
             steps=28,
             seed_offset=shot.shot_number,
         )

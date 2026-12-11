@@ -11,6 +11,12 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
 import httpx
 from sqlalchemy.orm import Session
 
+from engine.game_studio.profiles import (
+    clear_live_chat_agent,
+    resolve_ai_studio_workspace,
+    resolve_turn_agent,
+    set_live_chat_agent,
+)
 from engine.memory.capsule import CompiledPrompt, apply_state_delta, compile_prompt_for_provider, extract_state_delta
 from engine.memory.media_analysis import (
     analyze_video_metrics,
@@ -58,6 +64,7 @@ class ProviderCallResult:
 
 
 _CURRENT_THREAD_ID: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar("uc_thread_id", default=None)
+_CURRENT_MODEL_ID: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar("uc_model_id", default=None)
 _ACTIVE_THREAD_COMMANDS: Dict[str, Set[str]] = {}
 
 
@@ -76,7 +83,13 @@ def _untrack_thread_command(cmd_id: Optional[str]) -> None:
 
 
 def cancel_thread_commands(thread_id: str) -> int:
-    """Cancel any active browser bridge commands belonging to a thread."""
+    """Cancel active browser bridge commands and CLI subprocesses belonging to a thread."""
+    try:
+        from engine.studio_team.process_cancel import cancel_scope_processes
+
+        cancel_scope_processes(thread_id)
+    except Exception:
+        pass
     cids = list(_ACTIVE_THREAD_COMMANDS.pop(thread_id, set()))
     if not cids:
         return 0
@@ -140,6 +153,130 @@ async def ensure_ollama_running() -> bool:
     return False
 
 
+async def _dispatch_brain_target(chosen_pid: str, req_obj: Any, svc: Any) -> Any:
+    """Resolve and invoke the configured Studio Team backend for an AI Studio provider id."""
+    from types import SimpleNamespace
+
+    from engine.studio_team.backends.openai_compat import OpenAICompatBackend
+    from engine.studio_team.backends.sdk import GEMINI_SECRET_REF
+    from engine.studio_team.schemas import Backend, BrainError, BrainProfile, BrainTarget, Tier
+
+    def _resolve_backend(target_obj: Any) -> Any:
+        if hasattr(svc.router, "_backend_for"):
+            return svc.router._backend_for(target_obj)
+        entry = svc.router._backends[target_obj.backend]
+        return entry if hasattr(entry, "complete") else entry(target_obj)
+
+    pid = (chosen_pid or "gemini").strip()
+    override_model = (_CURRENT_MODEL_ID.get() or "").strip()
+    if pid in ("antigravity", "agy"):
+        if not svc.settings.agy_enabled:
+            raise BrainError("Antigravity subscription backend is OFF — enable it in AI Studio Settings (⚙️ Settings).")
+        agy_model = override_model or getattr(svc.settings, "agy_model", "gemini-4-hydrogen-high")
+        agy_effort = getattr(svc.settings, "agy_effort", "medium")
+        target = BrainTarget(backend=Backend.AGY, model=agy_model, effort=agy_effort)
+        profile = BrainProfile(agent_id="director", tier=Tier.T3, targets=[target], escalation=[], allow_cloud=True)
+        return await _resolve_backend(target).complete(target, profile, req_obj)
+
+    if pid == "opencode" or pid.startswith("opencode:"):
+        if not svc.settings.opencode_enabled:
+            raise BrainError("OpenCode CLI backend is OFF — enable it in AI Studio Settings (⚙️ Settings).")
+        oc_model = override_model or (pid.split(":", 1)[1].strip() if ":" in pid else getattr(svc.settings, "opencode_model", "freellmapi/auto"))
+        target = BrainTarget(backend=Backend.OPENCODE, model=oc_model or "freellmapi/auto")
+        profile = BrainProfile(agent_id="director", tier=Tier.T3, targets=[target], escalation=[], allow_cloud=True)
+        return await _resolve_backend(target).complete(target, profile, req_obj)
+
+    if pid in ("sdk", "antigravity_sdk"):
+        if svc.secrets.has(GEMINI_SECRET_REF):
+            sdk_model = override_model or getattr(svc.settings, "sdk_model", "gemini-2.5-pro")
+            target = BrainTarget(backend=Backend.SDK, model=sdk_model)
+            profile = BrainProfile(agent_id="director", tier=Tier.T3, targets=[target], escalation=[], allow_cloud=True)
+            return await _resolve_backend(target).complete(target, profile, req_obj)
+        if getattr(svc.settings, "agy_enabled", False):
+            # google-antigravity SDK requires an API key/Vertex; when absent, honor the signed-in Antigravity Subscription via agy.
+            agy_model = override_model or getattr(svc.settings, "agy_model", "gemini-4-hydrogen-high")
+            agy_effort = getattr(svc.settings, "agy_effort", "medium")
+            target = BrainTarget(backend=Backend.AGY, model=agy_model, effort=agy_effort)
+            profile = BrainProfile(agent_id="director", tier=Tier.T3, targets=[target], escalation=[], allow_cloud=True)
+            return await _resolve_backend(target).complete(target, profile, req_obj)
+        raise BrainError(
+            "Antigravity SDK requires either a Gemini API key or an enabled Antigravity Subscription (agy) — configure either in AI Studio Settings (⚙️ Settings)."
+        )
+
+    gw_id = pid.split(":", 1)[1].strip() if pid.startswith("gateway:") else pid
+    gw_entry = svc.providers.get(gw_id) if gw_id else None
+    async def _call_gateway_resilient(backend_obj: Any, target_obj: Any, prof_obj: Any, req_inner: Any) -> Any:
+        try:
+            return await backend_obj.complete(target_obj, prof_obj, req_inner)
+        except BrainError as exc:
+            msg = str(exc)
+            if ("HTTP 502" in msg or "HTTP 503" in msg or "HTTP 504" in msg or "HTTP 400" in msg or "HTTP 422" in msg) and getattr(req_inner, "output_schema", None) is not None:
+                # Some free/proxy endpoints reject strict response_format json_schema or flake on upstream routing:
+                # retry once cleanly without response_format and parse JSON via extract_json.
+                await asyncio.sleep(0.4)
+                plain_req = req_inner.model_copy(update={"output_schema": None}) if hasattr(req_inner, "model_copy") else req_inner
+                res_plain = await backend_obj.complete(target_obj, prof_obj, plain_req)
+                if res_plain.data is None and res_plain.text:
+                    from engine.studio_team.json_extract import extract_json
+
+                    parsed = extract_json(res_plain.text)
+                    if parsed is not None:
+                        res_plain = res_plain.model_copy(update={"data": parsed})
+                return res_plain
+            if "HTTP 502" in msg or "HTTP 503" in msg or "HTTP 504" in msg:
+                await asyncio.sleep(0.6)
+                return await backend_obj.complete(target_obj, prof_obj, req_inner)
+            raise
+
+    if gw_entry is None and pid == "cloud_llm":
+        from engine.studio_team.auto_config import _safe_read_cloud_config
+
+        cfg = _safe_read_cloud_config()
+        ep = str(cfg.get("endpoint_url") or "").strip()
+        if not ep:
+            raise BrainError("Cloud LLM provider is not configured — open AI Studio Settings (⚙️ Settings).")
+        mdl = override_model or str(cfg.get("model_name") or "auto").strip() or "auto"
+        api_key = str(cfg.get("api_key") or "").strip() or None
+        target = BrainTarget(backend=Backend.GATEWAY, model=mdl, provider_id="cloud_llm")
+        profile = BrainProfile(agent_id="director", tier=Tier.T3, targets=[target], escalation=[], allow_cloud=True, max_tokens=4096)
+        return await _call_gateway_resilient(OpenAICompatBackend(ep, api_key), target, profile, req_obj)
+
+    if gw_entry is not None or pid.startswith("gateway:") or pid in ("openrouter", "opencode_go", "opencode_zen", "groq"):
+        from engine.studio_team.auto_config import PROVIDER_PRESETS
+        from engine.studio_team.backends.opencode import OPENCODE_SECRET_REF
+
+        ep = gw_entry.endpoint if gw_entry is not None else ""
+        default_mdl = gw_entry.models[0] if (gw_entry is not None and gw_entry.models) else "auto"
+        api_key = svc.providers.api_key(gw_entry.provider_id) if gw_entry is not None else None
+        if gw_entry is None:
+            preset = next((p for p in PROVIDER_PRESETS.values() if p.get("provider_id") == gw_id), None)
+            if preset:
+                ep = str(preset.get("endpoint") or "")
+                default_mdl = str(preset.get("default_model") or (preset.get("models") or ["auto"])[0])
+        if not api_key and gw_id in ("opencode_go", "opencode_zen"):
+            try:
+                api_key = svc.secrets.get(OPENCODE_SECRET_REF)
+            except Exception:
+                api_key = None
+        if not ep:
+            raise BrainError(f"Custom provider '{gw_id}' not found — add it in AI Studio Settings (⚙️ Settings).")
+        if gw_id in ("openrouter", "opencode_go", "groq") and not api_key:
+            raise BrainError(f"{gw_id} API key is not stored — add it in AI Studio Settings (⚙️ Settings).")
+        mdl = override_model or default_mdl
+        target = BrainTarget(backend=Backend.GATEWAY, model=mdl, provider_id=gw_id)
+        profile = BrainProfile(agent_id="director", tier=Tier.T3, targets=[target], escalation=[], allow_cloud=True, max_tokens=4096)
+        return await _call_gateway_resilient(OpenAICompatBackend(ep, api_key), target, profile, req_obj)
+
+    if pid == "ollama":
+        target = BrainTarget(backend=Backend.OLLAMA, model=DEFAULT_OLLAMA_MODEL)
+        profile = SimpleNamespace(agent_id="director", allow_cloud=False, targets=[target], escalation=[], max_tokens=4096)
+        return await _resolve_backend(target).complete(target, profile, req_obj)
+
+    target = BrainTarget(backend=Backend.WEB_BRIDGE, model=pid)
+    profile = SimpleNamespace(agent_id="director", allow_cloud=True, targets=[target], escalation=[], max_tokens=4096)
+    return await _resolve_backend(target).complete(target, profile, req_obj)
+
+
 async def default_provider_dispatcher(
     provider_id: str,
     compiled_prompt: str,
@@ -147,8 +284,94 @@ async def default_provider_dispatcher(
     reset_session: bool = False,
     timeout_seconds: float = 110.0,
 ) -> ProviderCallResult:
-    """Dispatch prompt via Web Bridge worker tab or local Ollama `qwen3.5:9b` fallback."""
+    """Dispatch prompt via Antigravity, OpenCode, SDK, Custom/Free Gateway, Ollama, or Chrome Web Bridge."""
     started = time.monotonic()
+
+    _brain_only_prefixes = (
+        "auto",
+        "antigravity",
+        "agy",
+        "opencode",
+        "opencode_go",
+        "opencode_zen",
+        "openrouter",
+        "groq",
+        "sdk",
+        "antigravity_sdk",
+        "cloud_llm",
+        "freellmapi",
+        "gateway:",
+    )
+    _is_brain_pid = provider_id in _brain_only_prefixes or any(provider_id.startswith(p) for p in ("opencode:", "gateway:"))
+    if not _is_brain_pid and provider_id not in ("ollama", "chatgpt", "claude", "gemini", "perplexity", "deepseek", "grok", "qwen", "meta_ai", "google_flow", "zimage_turbo"):
+        try:
+            from engine.api.routers.team import get_services
+
+            if get_services().providers.get(provider_id) is not None:
+                _is_brain_pid = True
+        except Exception:
+            pass
+
+    if _is_brain_pid:
+        try:
+            from engine.api.routers.team import get_services
+            from engine.studio_team.schemas import BrainRequest
+            from engine.studio_team.smart_router import resolve_smart_route
+
+            svc = get_services()
+            target_pid = provider_id
+            model_tok = None
+            if provider_id == "auto":
+                decision = resolve_smart_route(
+                    svc=svc,
+                    requested_provider="auto",
+                    requested_model=_CURRENT_MODEL_ID.get(),
+                    prompt=compiled_prompt,
+                    has_schema=False,
+                    crew_mode=False,
+                )
+                target_pid = decision.provider_id
+                if decision.model:
+                    model_tok = _CURRENT_MODEL_ID.set(decision.model)
+
+            sys_hint = (
+                "Reply directly in plain text or Markdown. Do NOT invoke CLI, shell, Bash, file, or IDE tools; all context needed is already provided."
+                if target_pid in ("antigravity", "agy", "sdk", "antigravity_sdk")
+                else ""
+            )
+            req = BrainRequest(
+                agent_id="director",
+                prompt=compiled_prompt,
+                system=sys_hint,
+                temperature=0.2,
+                timeout_seconds=max(30, int(timeout_seconds)),
+            )
+            try:
+                res = await _dispatch_brain_target(target_pid, req, svc)
+            finally:
+                if model_tok is not None:
+                    _CURRENT_MODEL_ID.reset(model_tok)
+            return ProviderCallResult(
+                success=bool(res.text),
+                provider_id=target_pid,
+                text=res.text,
+                markdown=res.text,
+                model_label=f"{res.backend.value}:{res.model}",
+                latency_ms=res.latency_ms,
+                error=None if res.text else f"{target_pid} returned empty response",
+            )
+        except Exception as exc:
+            from engine.studio_team.process_cancel import is_scope_cancelled
+
+            err_msg = str(exc) if type(exc).__name__.startswith(("Brain", "Backend")) else f"{provider_id} error: {type(exc).__name__}"
+            is_cancelled = is_scope_cancelled(_CURRENT_THREAD_ID.get()) or "Stopped by user" in err_msg
+            return ProviderCallResult(
+                success=False,
+                provider_id=provider_id,
+                latency_ms=int((time.monotonic() - started) * 1000),
+                cancelled=is_cancelled,
+                error="Stopped by user" if is_cancelled else err_msg,
+            )
 
     if provider_id == "ollama":
         payload = {
@@ -323,6 +546,26 @@ def _is_in_cooldown(db: Session, thread_id: str, provider_id: str) -> bool:
 
 
 def _is_tab_open(provider_id: str) -> bool:
+    if provider_id in ("auto", "antigravity", "agy", "opencode", "sdk", "antigravity_sdk", "freellmapi", "openrouter", "opencode_go", "opencode_zen", "groq", "cloud_llm"):
+        try:
+            from engine.api.routers.team import get_services
+            from engine.studio_team.backends.opencode import OPENCODE_SECRET_REF
+            from engine.studio_team.backends.sdk import GEMINI_SECRET_REF
+
+            svc = get_services()
+            if provider_id == "auto":
+                return True
+            if provider_id in ("antigravity", "agy"):
+                return bool(svc.settings.agy_enabled)
+            if provider_id == "opencode":
+                return bool(svc.settings.opencode_enabled)
+            if provider_id in ("sdk", "antigravity_sdk"):
+                return bool(svc.secrets.has(GEMINI_SECRET_REF) or svc.settings.agy_enabled)
+            if provider_id in ("opencode_go", "opencode_zen"):
+                return bool(svc.providers.get(provider_id) is not None or svc.secrets.has(OPENCODE_SECRET_REF))
+            return svc.providers.get(provider_id) is not None
+        except Exception:
+            return False
     if provider_id == "ollama":
         return False
     try:
@@ -334,7 +577,7 @@ def _is_tab_open(provider_id: str) -> bool:
 
 
 def _current_tab_url(provider_id: str) -> str:
-    if provider_id == "ollama":
+    if provider_id in ("ollama", "antigravity", "agy"):
         return ""
     try:
         from engine.api.routers.browser_bridge import state_manager
@@ -371,6 +614,11 @@ class ChatOrchestrator:
         auto_failover: Optional[bool],
     ) -> List[str]:
         primary = (requested_provider or thread.get("active_provider") or "chatgpt").strip()
+        _dedicated = ("auto", "antigravity", "agy", "opencode", "opencode_go", "opencode_zen", "openrouter", "groq", "sdk", "antigravity_sdk", "freellmapi", "cloud_llm", "ollama")
+        if requested_provider and (primary in _dedicated or primary.startswith(("opencode:", "gateway:"))):
+            # Dedicated subscriptions, SDKs, local models, and custom gateways never silently redirect to ChatGPT/Claude web tabs.
+            if auto_failover is not True:
+                return [primary]
         allow_failover = thread.get("auto_failover", True) if auto_failover is None else bool(auto_failover)
         if not allow_failover:
             return [primary]
@@ -401,6 +649,7 @@ class ChatOrchestrator:
         thread_id: str,
         user_message: str,
         provider_id: Optional[str] = None,
+        model: Optional[str] = None,
         auto_failover: Optional[bool] = None,
         reset_session: bool = False,
         switch_active_on_failover: bool = True,
@@ -417,6 +666,9 @@ class ChatOrchestrator:
         thumb_provider: Optional[str] = None,
         thumb_style: str = "high_contrast",
         variation_prompts: Optional[List[str]] = None,
+        agent_mode: bool = False,
+        crew_mode: bool = False,
+        workspace_dir: Optional[str] = None,
         append_user_turn: bool = True,
         on_event: Optional[EventCallback] = None,
     ) -> Dict[str, Any]:
@@ -425,7 +677,11 @@ class ChatOrchestrator:
         if thread is None:
             raise KeyError(f"Unknown chat thread: {thread_id}")
 
+        from engine.studio_team.process_cancel import enter_cancel_scope, exit_cancel_scope
+
         tok = _CURRENT_THREAD_ID.set(thread_id)
+        model_tok = _CURRENT_MODEL_ID.set((model or "").strip() or None)
+        scope_tok = enter_cancel_scope(thread_id)
         try:
             return await self._send_message_impl(
                 db,
@@ -448,11 +704,16 @@ class ChatOrchestrator:
                 thumb_provider=thumb_provider,
                 thumb_style=thumb_style,
                 variation_prompts=variation_prompts,
+                agent_mode=agent_mode,
+                crew_mode=crew_mode,
+                workspace_dir=workspace_dir,
                 append_user_turn=append_user_turn,
                 on_event=on_event,
             )
         finally:
             cancel_thread_commands(thread_id)
+            exit_cancel_scope(scope_tok, thread_id)
+            _CURRENT_MODEL_ID.reset(model_tok)
             _CURRENT_THREAD_ID.reset(tok)
 
     async def _send_message_impl(
@@ -478,10 +739,35 @@ class ChatOrchestrator:
         thumb_provider: Optional[str] = None,
         thumb_style: str = "high_contrast",
         variation_prompts: Optional[List[str]] = None,
+        agent_mode: bool = False,
+        crew_mode: bool = False,
+        workspace_dir: Optional[str] = None,
         append_user_turn: bool = True,
         on_event: Optional[EventCallback] = None,
     ) -> Dict[str, Any]:
         thread_id = thread["id"]
+
+        if crew_mode:
+            return await self._send_crew_mode(
+                db,
+                thread=thread,
+                user_message=user_message,
+                provider_id=provider_id,
+                workspace_dir=workspace_dir,
+                append_user_turn=append_user_turn,
+                on_event=on_event,
+            )
+
+        if agent_mode:
+            return await self._send_agent_mode(
+                db,
+                thread=thread,
+                user_message=user_message,
+                provider_id=provider_id,
+                workspace_dir=workspace_dir,
+                append_user_turn=append_user_turn,
+                on_event=on_event,
+            )
 
         eff_modality = (modality or "text").strip().lower()
         if eff_modality in ("image", "video", "image_analysis", "video_analysis", "video_thumbnail"):
@@ -523,156 +809,175 @@ class ChatOrchestrator:
             )
 
         candidates = self._candidate_chain(db, thread, provider_id, auto_failover)
+        turn_agent = resolve_turn_agent(thread.get("project_id"), user_message, "text")
         attempts: List[Dict[str, Any]] = []
 
-        for idx, pid in enumerate(candidates):
-            tab_url = _current_tab_url(pid)
-            compiled: CompiledPrompt = compile_prompt_for_provider(
-                db,
-                thread_id=thread_id,
-                target_provider=pid,
-                user_message=user_message.strip(),
-                current_tab_url=tab_url,
-                exclude_turn_id=user_turn["id"],
-                include_delta_hint=(pid != "ollama"),
-            )
-            await self._emit(
-                on_event,
-                {
-                    "event": "dispatching",
-                    "provider_id": pid,
-                    "compile_mode": compiled.mode,
-                    "attempt": idx + 1,
-                },
-            )
-
-            res = await self._dispatch(
-                pid,
-                compiled.compiled_text,
-                thread["project_id"],
-                reset_session and idx == 0,
-                self._timeout_seconds,
-            )
-
-            attempts.append(
-                {
-                    "provider_id": pid,
-                    "mode": compiled.mode,
-                    "success": res.success,
-                    "rate_limited": res.rate_limited,
-                    "http_status": res.http_status,
-                    "error": res.error,
-                    "latency_ms": res.latency_ms,
-                }
-            )
-
-            if res.cancelled:
-                cancelled_res = {
-                    "success": False,
-                    "cancelled": True,
-                    "thread_id": thread_id,
-                    "user_turn": user_turn,
-                    "attempts": attempts,
-                    "error": "Stopped by user",
-                }
-                await self._emit(on_event, {"event": "cancelled", **cancelled_res})
-                return cancelled_res
-
-            if res.success and (res.text or res.images or res.videos):
-                clean_text, delta = extract_state_delta(res.text)
-                turn_meta: Dict[str, Any] = {
-                    "compile_mode": compiled.mode,
-                    "used_fts_turn_ids": compiled.used_fts_turn_ids,
-                    "markdown": res.markdown or clean_text,
-                }
-                if res.images:
-                    turn_meta["images"] = res.images
-                if res.videos:
-                    turn_meta["videos"] = res.videos
-                assistant_turn = append_turn(
+        try:
+            for idx, pid in enumerate(candidates):
+                tab_url = _current_tab_url(pid)
+                compiled: CompiledPrompt = compile_prompt_for_provider(
                     db,
                     thread_id=thread_id,
-                    role="assistant",
-                    provider_id=pid,
-                    model_label=res.model_label,
-                    external_session_url=res.tab_url or tab_url,
-                    status="ok",
-                    latency_ms=res.latency_ms,
-                    content=clean_text,
-                    metadata=turn_meta,
+                    target_provider=pid,
+                    user_message=user_message.strip(),
+                    current_tab_url=tab_url,
+                    exclude_turn_id=user_turn["id"],
+                    include_delta_hint=(pid != "ollama"),
                 )
-                clear_provider_cooldown(db, thread_id, pid)
-                update_provider_cursor(
-                    db,
-                    thread_id=thread_id,
+                set_live_chat_agent(
+                    thread_id,
+                    role=turn_agent.get("role"),
+                    title=turn_agent.get("title"),
+                    crew_id=str(turn_agent.get("crew_id") or "none"),
                     provider_id=pid,
-                    tab_url=res.tab_url or tab_url,
-                    last_synced_seq=assistant_turn["seq"],
-                    last_error="",
                 )
-                if delta:
-                    capsule = apply_state_delta(
+                await self._emit(
+                    on_event,
+                    {
+                        "event": "dispatching",
+                        "provider_id": pid,
+                        "compile_mode": compiled.mode,
+                        "attempt": idx + 1,
+                        "agent_role": turn_agent.get("role"),
+                        "agent_title": turn_agent.get("title"),
+                        "crew_id": turn_agent.get("crew_id"),
+                    },
+                )
+
+                res = await self._dispatch(
+                    pid,
+                    compiled.compiled_text,
+                    thread["project_id"],
+                    reset_session and idx == 0,
+                    self._timeout_seconds,
+                )
+
+                attempts.append(
+                    {
+                        "provider_id": pid,
+                        "mode": compiled.mode,
+                        "success": res.success,
+                        "rate_limited": res.rate_limited,
+                        "http_status": res.http_status,
+                        "error": res.error,
+                        "latency_ms": res.latency_ms,
+                    }
+                )
+
+                if res.cancelled:
+                    cancelled_res = {
+                        "success": False,
+                        "cancelled": True,
+                        "thread_id": thread_id,
+                        "user_turn": user_turn,
+                        "attempts": attempts,
+                        "error": "Stopped by user",
+                    }
+                    await self._emit(on_event, {"event": "cancelled", **cancelled_res})
+                    return cancelled_res
+
+                if res.success and (res.text or res.images or res.videos):
+                    clean_text, delta = extract_state_delta(res.text)
+                    turn_meta: Dict[str, Any] = {
+                        "compile_mode": compiled.mode,
+                        "used_fts_turn_ids": compiled.used_fts_turn_ids,
+                        "markdown": res.markdown or clean_text,
+                        "agent_role": turn_agent.get("role"),
+                        "agent_title": turn_agent.get("title"),
+                        "crew_id": turn_agent.get("crew_id"),
+                    }
+                    if res.images:
+                        turn_meta["images"] = res.images
+                    if res.videos:
+                        turn_meta["videos"] = res.videos
+                    assistant_turn = append_turn(
                         db,
-                        thread_id,
-                        delta,
-                        last_turn_seq=assistant_turn["seq"],
+                        thread_id=thread_id,
+                        role="assistant",
                         provider_id=pid,
+                        model_label=res.model_label,
+                        external_session_url=res.tab_url or tab_url,
+                        status="ok",
+                        latency_ms=res.latency_ms,
+                        content=clean_text,
+                        metadata=turn_meta,
                     )
-                else:
-                    capsule = get_capsule(db, thread_id)
-                    if capsule is not None:
-                        from engine.memory.store import upsert_capsule
+                    clear_provider_cooldown(db, thread_id, pid)
+                    update_provider_cursor(
+                        db,
+                        thread_id=thread_id,
+                        provider_id=pid,
+                        tab_url=res.tab_url or tab_url,
+                        last_synced_seq=assistant_turn["seq"],
+                        last_error="",
+                    )
+                    if delta:
+                        capsule = apply_state_delta(
+                            db,
+                            thread_id,
+                            delta,
+                            last_turn_seq=assistant_turn["seq"],
+                            provider_id=pid,
+                        )
+                    else:
+                        capsule = get_capsule(db, thread_id)
+                        if capsule is not None:
+                            from engine.memory.store import upsert_capsule
 
-                        capsule = upsert_capsule(db, thread_id=thread_id, last_turn_seq=assistant_turn["seq"])
+                            capsule = upsert_capsule(db, thread_id=thread_id, last_turn_seq=assistant_turn["seq"])
 
-                if switch_active_on_failover or pid == (provider_id or thread["active_provider"]):
-                    row = db.get(ChatThreadRecord, thread_id)
-                    if row is not None and row.active_provider != pid:
-                        row.active_provider = pid
-                        db.commit()
+                    if switch_active_on_failover or pid == (provider_id or thread["active_provider"]):
+                        row = db.get(ChatThreadRecord, thread_id)
+                        if row is not None and row.active_provider != pid:
+                            row.active_provider = pid
+                            db.commit()
 
-                payload = {
-                    "success": True,
-                    "thread_id": thread_id,
-                    "user_turn": user_turn,
-                    "assistant_turn": assistant_turn,
-                    "capsule": capsule,
-                    "provider_used": pid,
-                    "compile_mode": compiled.mode,
-                    "failover_count": idx,
-                    "attempts": attempts,
-                }
-                await self._emit(on_event, {"event": "completed", **payload})
-                return payload
+                    payload = {
+                        "success": True,
+                        "thread_id": thread_id,
+                        "user_turn": user_turn,
+                        "assistant_turn": assistant_turn,
+                        "capsule": capsule,
+                        "provider_used": pid,
+                        "compile_mode": compiled.mode,
+                        "agent_role": turn_agent.get("role"),
+                        "agent_title": turn_agent.get("title"),
+                        "failover_count": idx,
+                        "attempts": attempts,
+                    }
+                    await self._emit(on_event, {"event": "completed", **payload})
+                    return payload
 
-            # Failure path: record rate-limit cooldown so future turns skip immediately, then continue chain
-            if res.rate_limited or res.http_status == 429:
-                set_provider_cooldown(
-                    db,
-                    thread_id=thread_id,
-                    provider_id=pid,
-                    retry_after_seconds=res.retry_after_seconds or 300,
-                    reason=res.error or "HTTP 429 rate limited",
+                # Failure path: record rate-limit cooldown so future turns skip immediately, then continue chain
+                if res.rate_limited or res.http_status == 429:
+                    set_provider_cooldown(
+                        db,
+                        thread_id=thread_id,
+                        provider_id=pid,
+                        retry_after_seconds=res.retry_after_seconds or 300,
+                        reason=res.error or "HTTP 429 rate limited",
+                    )
+                    # Ensure this provider resets cursor on next retry if thread wasn't synced
+                    update_provider_cursor(
+                        db,
+                        thread_id=thread_id,
+                        provider_id=pid,
+                        tab_url=res.tab_url or tab_url,
+                        last_error=res.error or "rate_limited",
+                    )
+                next_pid = candidates[idx + 1] if idx + 1 < len(candidates) else None
+                await self._emit(
+                    on_event,
+                    {
+                        "event": "failover",
+                        "from_provider": pid,
+                        "to_provider": next_pid,
+                        "rate_limited": res.rate_limited,
+                        "reason": res.error or "provider failed",
+                    },
                 )
-                # Ensure this provider resets cursor on next retry if thread wasn't synced
-                update_provider_cursor(
-                    db,
-                    thread_id=thread_id,
-                    provider_id=pid,
-                    tab_url=res.tab_url or tab_url,
-                    last_error=res.error or "rate_limited",
-                )
-            next_pid = candidates[idx + 1] if idx + 1 < len(candidates) else None
-            await self._emit(
-                on_event,
-                {
-                    "event": "failover",
-                    "from_provider": pid,
-                    "to_provider": next_pid,
-                    "rate_limited": res.rate_limited,
-                    "reason": res.error or "provider failed",
-                },
-            )
+        finally:
+            clear_live_chat_agent(thread_id)
 
         # Every candidate failed -> log failed placeholder turn cleanly so user prompt isn't stranded silently
         append_turn(
@@ -1094,6 +1399,584 @@ class ChatOrchestrator:
 
         return collected[:target_count], summary_text, dispatched_prompts, None
 
+    async def _send_agent_mode(
+        self,
+        db: Session,
+        *,
+        thread: Dict[str, Any],
+        user_message: str,
+        provider_id: Optional[str],
+        workspace_dir: Optional[str],
+        append_user_turn: bool,
+        on_event: Optional[EventCallback],
+    ) -> Dict[str, Any]:
+        """Run an autonomous multi-step tool loop (filesystem, shell, MCP, Godot) directly from AI Studio Chat."""
+        from decimal import Decimal
+        from types import SimpleNamespace
+
+        from engine.api.routers.team import get_services
+        from engine.game_studio.tools import build_ai_studio_agent_registry
+        from engine.studio_team.agents import AgentDef
+        from engine.studio_team.bus import MessageBus
+        from engine.studio_team.json_extract import extract_json, strip_think
+        from engine.studio_team.runtime import AgentRuntime
+        from engine.studio_team.schemas import Backend, BrainError, BrainResult, BrainSchemaError
+
+        thread_id = thread["id"]
+        if append_user_turn:
+            user_turn = append_turn(
+                db,
+                thread_id=thread_id,
+                role="user",
+                provider_id="owner",
+                content=user_message.strip(),
+                metadata={"agent_mode": True, "workspace_dir": workspace_dir or ""},
+            )
+            await self._emit(on_event, {"event": "user_turn_saved", "turn": user_turn})
+        else:
+            existing = [t for t in list_turns(db, thread_id) if t["role"] == "user"]
+            user_turn = existing[-1] if existing else append_turn(
+                db, thread_id=thread_id, role="user", provider_id="owner", content=user_message.strip()
+            )
+
+        ws_root = resolve_ai_studio_workspace(thread.get("project_id"), workspace_dir)
+        turn_agent = resolve_turn_agent(thread.get("project_id"), user_message, "text")
+        agent_role = str(turn_agent.get("role") or "engineer")
+        agent_title = str(turn_agent.get("title") or "AI Studio Agent")
+        chosen_pid = (provider_id or thread.get("active_provider") or "gemini").strip()
+
+        bus = MessageBus()
+        registry, tool_names = build_ai_studio_agent_registry(bus, ws_root)
+        agent_def = AgentDef(
+            role=agent_role,
+            title=agent_title,
+            job=f"Execute workspace actions inside {ws_root} (create folders/files, patch code, search, run commands, call MCP).",
+            system_prompt=(
+                f"You are {agent_title} working directly inside workspace '{ws_root}'. "
+                "You can create folders (fs_mkdir), write/overwrite files (fs_write), write up to 10 files at once "
+                "(fs_batch_write — prefer fs_batch_write when creating multiple scripts/scenes/assets to save tokens "
+                "and avoid single-turn truncation), patch files (fs_patch), move/delete files (fs_move, fs_delete), "
+                "search (fs_grep), run safe commands (run_shell), and call configured MCP servers "
+                "(mcp_list_servers, mcp_list_tools, mcp_call). "
+                "Create real files in the workspace with tool calls instead of printing guides in chat, and verify before concluding."
+            ),
+            tools=tool_names,
+            atlas_roles=(agent_role,),
+            atlas_guides=(),
+            handoff_to=(),
+            ask_when_stuck=None,
+            max_steps=20,
+        )
+
+        # Route AgentRuntime completions through the selected chat provider (or custom test dispatcher)
+        router_proxy = self._build_chat_provider_router(chosen_pid, thread["project_id"], agent_role)
+        wants_write = any(
+            w in user_message.lower()
+            for w in ("create", "build", "write", "make", "generate", "scaffold", "implement", "fix", "edit", "game")
+        )
+        set_live_chat_agent(
+            thread_id,
+            role=agent_role,
+            title=agent_title,
+            crew_id=str(turn_agent.get("crew_id") or "none"),
+            provider_id=chosen_pid,
+        )
+        await self._emit(
+            on_event,
+            {
+                "event": "dispatching",
+                "provider_id": chosen_pid,
+                "compile_mode": "agent_tools",
+                "attempt": 1,
+                "agent_role": agent_role,
+                "agent_title": agent_title,
+                "workspace_dir": str(ws_root),
+            },
+        )
+
+        step_logs: List[Dict[str, Any]] = []
+
+        async def _on_step(_rec, info: Dict[str, Any]) -> None:
+            step_logs.append(info)
+            await self._emit(
+                on_event,
+                {
+                    "event": "agent_step",
+                    "thread_id": thread_id,
+                    "provider_id": chosen_pid,
+                    "agent_role": agent_role,
+                    "agent_title": agent_title,
+                    **info,
+                },
+            )
+
+        try:
+            rt = AgentRuntime(router_proxy, registry, agents={agent_role: agent_def}, bus=bus, default_max_steps=20)
+            run_res = await rt.run(
+                agent_role,
+                user_message.strip(),
+                channel_id=thread["project_id"],
+                memory_thread_id=thread_id,
+                memory_project_id=thread["project_id"],
+                compact_tools=True,
+                keep_full_steps=2,
+                max_invalid_in_a_row=4,
+                require_mutation=wants_write,
+                on_step=_on_step,
+            )
+        finally:
+            clear_live_chat_agent(thread_id)
+
+        if run_res.status == "error" or (run_res.status == "invalid_action" and not step_logs):
+            err = run_res.error or f"Agent run ended with status={run_res.status}"
+            append_turn(db, thread_id=thread_id, role="system", provider_id=chosen_pid, status="error", content=err)
+            fail = {"success": False, "thread_id": thread_id, "user_turn": user_turn, "error": err}
+            await self._emit(on_event, {"event": "failed", **fail})
+            return fail
+
+        summary_body = str(run_res.result or "").strip() or f"Completed {len(step_logs)} agent step(s) in `{ws_root}`."
+        tool_steps = [s for s in step_logs if s.get("action") == "tool"]
+        if tool_steps:
+            trace_lines = "\n".join(
+                f"- `{s.get('tool')}` ({'ok' if s.get('ok', True) else s.get('note', 'err')}): `{s.get('call')}`"
+                for s in tool_steps
+            )
+            full_text = f"{summary_body}\n\n**Workspace:** `{ws_root}`\n\n**Executed Actions ({len(tool_steps)}):**\n{trace_lines}"
+        else:
+            full_text = f"{summary_body}\n\n**Workspace:** `{ws_root}`"
+
+        turn_meta: Dict[str, Any] = {
+            "compile_mode": "agent_tools",
+            "agent_mode": True,
+            "agent_role": agent_role,
+            "agent_title": agent_title,
+            "crew_id": turn_agent.get("crew_id"),
+            "workspace_dir": str(ws_root),
+            "agent_steps": step_logs,
+            "markdown": full_text,
+        }
+        assistant_turn = append_turn(
+            db,
+            thread_id=thread_id,
+            role="assistant",
+            provider_id=chosen_pid,
+            status="ok",
+            latency_ms=run_res.latency_ms,
+            content=full_text,
+            metadata=turn_meta,
+        )
+        capsule = get_capsule(db, thread_id)
+        payload = {
+            "success": True,
+            "thread_id": thread_id,
+            "user_turn": user_turn,
+            "assistant_turn": assistant_turn,
+            "capsule": capsule,
+            "provider_used": chosen_pid,
+            "compile_mode": "agent_tools",
+            "agent_role": agent_role,
+            "agent_title": agent_title,
+            "workspace_dir": str(ws_root),
+            "agent_steps": step_logs,
+            "failover_count": 0,
+            "attempts": [{"provider_id": chosen_pid, "mode": "agent_tools", "success": True, "latency_ms": run_res.latency_ms}],
+        }
+        await self._emit(on_event, {"event": "completed", **payload})
+        return payload
+
+    def _build_chat_provider_router(self, chosen_pid: str, project_id: str, default_role: str, *, crew_mode: bool = False):
+        """Build an AgentRuntime-compatible router forwarding completions via Smart Auto / per-agent routes."""
+        from decimal import Decimal
+
+        from engine.api.routers.team import get_services
+        from engine.studio_team.json_extract import extract_json, strip_think
+        from engine.studio_team.schemas import Backend, BrainError, BrainResult, BrainSchemaError
+        from engine.studio_team.smart_router import resolve_smart_route
+
+        svc = get_services()
+        orch_dispatch = self._dispatch
+        self_timeout = self._timeout_seconds
+        explicit_model = _CURRENT_MODEL_ID.get()
+
+        class _ChatProviderRouter:
+            def __init__(self) -> None:
+                self._step_counter = 0
+
+            async def complete(self, req, **_kwargs):
+                self._step_counter += 1
+                agent_role = getattr(req, "agent_id", default_role) or default_role
+                decision = resolve_smart_route(
+                    svc=svc,
+                    requested_provider=chosen_pid,
+                    requested_model=explicit_model,
+                    prompt=req.prompt,
+                    agent_role=agent_role,
+                    has_schema=(getattr(req, "output_schema", None) is not None),
+                    step_index=self._step_counter - 1,
+                    crew_mode=crew_mode,
+                )
+                eff_pid = decision.provider_id or chosen_pid
+                prompt_text = req.prompt
+                if req.system:
+                    prompt_text = f"SYSTEM:\n{req.system}\n\n{prompt_text}"
+                if orch_dispatch is not default_provider_dispatcher:
+                    res = await orch_dispatch(eff_pid, prompt_text, project_id, False, self_timeout)
+                    if not res.success:
+                        raise BrainError(res.error or f"{eff_pid} failed")
+                    clean = strip_think(res.text).strip()
+                    data = extract_json(clean)
+                    if data is None:
+                        raise BrainSchemaError("model reply was not a JSON object")
+                    return BrainResult(
+                        text=clean,
+                        data=data,
+                        backend=Backend.WEB_BRIDGE,
+                        model=decision.model or eff_pid,
+                        tokens_in=max(1, len(prompt_text) // 4),
+                        tokens_out=max(1, len(clean) // 4),
+                        cost_usd=Decimal("0"),
+                        latency_ms=res.latency_ms,
+                    )
+                tok = _CURRENT_MODEL_ID.set(decision.model) if decision.model else None
+                try:
+                    return await _dispatch_brain_target(eff_pid, req, svc)
+                finally:
+                    if tok is not None:
+                        _CURRENT_MODEL_ID.reset(tok)
+
+        return _ChatProviderRouter()
+
+    async def _send_crew_mode(
+        self,
+        db: Session,
+        *,
+        thread: Dict[str, Any],
+        user_message: str,
+        provider_id: Optional[str],
+        workspace_dir: Optional[str],
+        append_user_turn: bool,
+        on_event: Optional[EventCallback],
+    ) -> Dict[str, Any]:
+        """Run collaborative CrewAI-style multi-agent orchestration live inside the AI Studio thread."""
+        from engine.game_studio.tools import build_ai_studio_agent_registry
+        from engine.studio_team.agents import AgentDef
+        from engine.studio_team.bus import MessageBus
+        from engine.studio_team.runtime import AgentRuntime
+        from engine.studio_team.tools import ToolSpec
+
+        started = time.monotonic()
+        thread_id = thread["id"]
+        if append_user_turn:
+            user_turn = append_turn(
+                db,
+                thread_id=thread_id,
+                role="user",
+                provider_id="owner",
+                content=user_message.strip(),
+                metadata={"crew_mode": True, "agent_mode": True, "workspace_dir": workspace_dir or ""},
+            )
+            await self._emit(on_event, {"event": "user_turn_saved", "turn": user_turn})
+        else:
+            existing = [t for t in list_turns(db, thread_id) if t["role"] == "user"]
+            user_turn = existing[-1] if existing else append_turn(
+                db, thread_id=thread_id, role="user", provider_id="owner", content=user_message.strip()
+            )
+
+        ws_root = resolve_ai_studio_workspace(thread.get("project_id"), workspace_dir)
+        lead_meta = resolve_turn_agent(thread.get("project_id"), user_message, "text")
+        crew_id = str(lead_meta.get("crew_id") or "game_studio")
+        chosen_pid = (provider_id or thread.get("active_provider") or "antigravity").strip()
+
+        bus = MessageBus()
+        registry, base_tools = build_ai_studio_agent_registry(bus, ws_root)
+        shared_board: List[Dict[str, str]] = []
+        comms_log: List[Dict[str, str]] = []
+        all_step_logs: List[Dict[str, Any]] = []
+
+        def _share_knowledge(ctx, topic: str, summary: str) -> dict:
+            entry = {"from": ctx.agent_id, "topic": topic[:100], "summary": summary[:800]}
+            shared_board.append(entry)
+            comms_log.append({"from": ctx.agent_id, "to": "shared_knowledge", "subject": topic[:100], "body": summary[:400]})
+            return {"ok": True, "entries": len(shared_board), "topic": topic[:100]}
+
+        def _crew_message(ctx, to_role: str, subject: str, message: str) -> dict:
+            msg_id = bus.send(
+                kind="handoff",
+                sender=ctx.agent_id,
+                recipient=to_role,
+                channel_id=thread["project_id"],
+                subject=subject[:120],
+                body={"message": message[:1500]},
+            )
+            comms_log.append({"from": ctx.agent_id, "to": to_role, "subject": subject[:120], "body": message[:400]})
+            return {"ok": True, "message_id": msg_id, "to_role": to_role}
+
+        if registry.get("share_knowledge") is None:
+            registry.register(
+                ToolSpec(
+                    "share_knowledge",
+                    "Post a concise architectural/design decision to the shared crew knowledge blackboard.",
+                    {
+                        "type": "object",
+                        "required": ["topic", "summary"],
+                        "properties": {
+                            "topic": {"type": "string", "minLength": 1, "maxLength": 120},
+                            "summary": {"type": "string", "minLength": 1, "maxLength": 2000},
+                        },
+                    },
+                    _share_knowledge,
+                )
+            )
+        if registry.get("crew_message") is None:
+            registry.register(
+                ToolSpec(
+                    "crew_message",
+                    "Send a direct message/handoff to another employee role (e.g. level_designer, godot_architect, godot_gameplay_dev, qa_verifier, game_director).",
+                    {
+                        "type": "object",
+                        "required": ["to_role", "subject", "message"],
+                        "properties": {
+                            "to_role": {"type": "string", "minLength": 1, "maxLength": 64},
+                            "subject": {"type": "string", "minLength": 1, "maxLength": 120},
+                            "message": {"type": "string", "minLength": 1, "maxLength": 2000},
+                        },
+                    },
+                    _crew_message,
+                )
+            )
+
+        crew_tools = tuple(dict.fromkeys([*base_tools, "share_knowledge", "crew_message"]))
+
+        if crew_id == "video_crew":
+            stages = [
+                ("producer", "Producer", "Review brief, inspect workspace, post production plan via share_knowledge, and assign director.", False, 6),
+                ("director", "Creative Director", "Write story/shot specs & deliverables in workspace using fs_batch_write and notify quality_reviewer.", True, 10),
+                ("quality_reviewer", "Quality Reviewer", "Verify workspace deliverables via fs_list/fs_read and report final sign-off to producer.", False, 6),
+            ]
+        elif crew_id == "none":
+            stages = [
+                ("architect", "Lead Architect", "Inspect workspace, design modular file structure, share plan via share_knowledge, and assign builder.", False, 6),
+                ("builder", "Senior Builder", "Create all requested folders and working files using fs_mkdir and fs_batch_write, then notify reviewer.", True, 14),
+                ("reviewer", "QA Reviewer", "Verify created files in workspace via fs_list/fs_read and send final QA status to architect.", False, 6),
+            ]
+        else:
+            stages = [
+                ("game_director", "Game Director (CEO)", "Inspect workspace via fs_list, lock 3 original Game Pillars + folder layout via share_knowledge, and hand off to level_designer & godot_architect via crew_message.", False, 6),
+                ("level_designer", "Lead Game & Level Designer", "Create docs/GDD.md, docs/MECHANICS.md, data/physics_config.json, and levels/level_01.json via fs_batch_write, share physics contract via share_knowledge, and notify godot_architect.", True, 8),
+                ("godot_architect", "Godot Engineering Architect", "Create project.godot, docs/TECH_SPEC.md, and core autoload/component scripts via fs_batch_write, publish script contracts via share_knowledge, and assign godot_gameplay_dev.", True, 10),
+                ("godot_gameplay_dev", "Gameplay & World Dev", "Write runnable player, enemy/hazard, HUD, and main scene scripts (.gd/.tscn) using fs_batch_write until complete, then notify qa_verifier via crew_message.", True, 14),
+                ("qa_verifier", "QA & Craft Verifier", "Verify workspace files with fs_list/fs_read (and run_shell Godot check if available), fix any missing file gaps or report blockers, and send final QA sign-off to game_director.", False, 8),
+            ]
+
+        from engine.api.routers.team import get_services
+        from engine.studio_team.smart_router import resolve_smart_route
+
+        svc = get_services()
+        stage_summaries: List[str] = []
+
+        try:
+            for idx, (role_id, role_title, role_goal, req_mut, step_cap) in enumerate(stages, start=1):
+                stage_route = resolve_smart_route(
+                    svc=svc,
+                    requested_provider=chosen_pid,
+                    requested_model=_CURRENT_MODEL_ID.get(),
+                    prompt=f"{user_message}\n{role_goal}",
+                    agent_role=role_id,
+                    has_schema=True,
+                    step_index=0,
+                    crew_mode=True,
+                )
+                stage_pid = stage_route.provider_id or chosen_pid
+                router_proxy = self._build_chat_provider_router(chosen_pid, thread["project_id"], role_id, crew_mode=True)
+                set_live_chat_agent(
+                    thread_id,
+                    role=role_id,
+                    title=role_title,
+                    crew_id=crew_id,
+                    provider_id=stage_pid,
+                )
+                await self._emit(
+                    on_event,
+                    {
+                        "event": "dispatching",
+                        "provider_id": stage_pid,
+                        "model": stage_route.model,
+                        "route_tier": stage_route.tier,
+                        "route_reason": stage_route.reason,
+                        "compile_mode": "crew_orchestration",
+                        "attempt": idx,
+                        "agent_role": role_id,
+                        "agent_title": role_title,
+                        "stage_index": idx,
+                        "stages_total": len(stages),
+                        "workspace_dir": str(ws_root),
+                    },
+                )
+
+                board_txt = "\n".join(f"- [{b['from']}] {b['topic']}: {b['summary']}" for b in shared_board[-10:]) or "(none yet)"
+                inbox_msgs = [c for c in comms_log if c["to"] in (role_id, "shared_knowledge", "all")][-6:]
+                inbox_txt = "\n".join(f"- From {m['from']} -> {m['to']} ({m['subject']}): {m['body']}" for m in inbox_msgs) or "(none yet)"
+
+                next_role = stages[idx][0] if idx < len(stages) else stages[0][0]
+                role_def = AgentDef(
+                    role=role_id,
+                    title=role_title,
+                    job=role_goal,
+                    system_prompt=(
+                        f"You are {role_title} ({role_id}) in a collaborative CrewAI-style company inside workspace '{ws_root}'. "
+                        "Use fs_mkdir / fs_batch_write / fs_patch / run_shell to create real working files on disk (NEVER print code guides as chat text). "
+                        f"Collaborate actively: read the Shared Knowledge Board, use share_knowledge to record key specs, and call crew_message to hand off to '{next_role}' before returning final."
+                    ),
+                    tools=crew_tools,
+                    atlas_roles=(role_id,),
+                    atlas_guides=(),
+                    handoff_to=(next_role,),
+                    ask_when_stuck=stages[0][0] if idx > 1 else None,
+                    max_steps=step_cap,
+                )
+
+                role_prompt = (
+                    f"OWNER REQUEST:\n{user_message.strip()}\n\n"
+                    f"SHARED KNOWLEDGE BOARD:\n{board_txt}\n\n"
+                    f"RECENT TEAM MESSAGES:\n{inbox_txt}\n\n"
+                    f"YOUR ASSIGNMENT ({role_title}):\n{role_goal}\n"
+                    f"When done writing files in `{ws_root}`, post a handoff note to `{next_role}` via crew_message or share_knowledge, then return final."
+                )
+
+                async def _on_crew_step(_rec, info: Dict[str, Any], _rid=role_id, _rtitle=role_title) -> None:
+                    enriched = {**info, "agent_role": _rid, "agent_title": _rtitle}
+                    all_step_logs.append(enriched)
+                    await self._emit(
+                        on_event,
+                        {
+                            "event": "agent_step",
+                            "thread_id": thread_id,
+                            "provider_id": chosen_pid,
+                            **enriched,
+                        },
+                    )
+                    if info.get("tool") in ("share_knowledge", "crew_message") and comms_log:
+                        latest = comms_log[-1]
+                        await self._emit(
+                            on_event,
+                            {
+                                "event": "agent_comm",
+                                "thread_id": thread_id,
+                                **latest,
+                            },
+                        )
+
+                rt = AgentRuntime(router_proxy, registry, agents={role_id: role_def}, bus=bus, default_max_steps=step_cap)
+                run_res = await rt.run(
+                    role_id,
+                    role_prompt,
+                    channel_id=thread["project_id"],
+                    memory_thread_id=thread_id,
+                    memory_project_id=thread["project_id"],
+                    max_steps=step_cap,
+                    compact_tools=True,
+                    keep_full_steps=2,
+                    max_invalid_in_a_row=4,
+                    require_mutation=req_mut,
+                    on_step=_on_crew_step,
+                )
+
+                if run_res.status == "error" and idx == 1:
+                    err = run_res.error or f"Crew failed at {role_title}"
+                    append_turn(db, thread_id=thread_id, role="system", provider_id=chosen_pid, status="error", content=err)
+                    fail = {"success": False, "thread_id": thread_id, "user_turn": user_turn, "error": err}
+                    await self._emit(on_event, {"event": "failed", **fail})
+                    return fail
+
+                stage_note = str(run_res.result or run_res.error or f"Completed {len(run_res.steps)} step(s)").strip()
+                stage_summaries.append(f"- **{role_title}** (`{run_res.status}`, {len(run_res.steps)} steps): {stage_note}")
+
+                # Ensure explicit inter-agent handoff message is recorded between adjacent stages
+                if not any(c["from"] == role_id and c["to"] == next_role for c in comms_log):
+                    handoff_msg = {
+                        "from": role_id,
+                        "to": next_role,
+                        "subject": f"Stage {idx}/{len(stages)} handoff",
+                        "body": stage_note[:300],
+                    }
+                    comms_log.append(handoff_msg)
+                    await self._emit(on_event, {"event": "agent_comm", "thread_id": thread_id, **handoff_msg})
+                if not any(b["from"] == role_id for b in shared_board):
+                    kb_entry = {"from": role_id, "topic": f"{role_title} Deliverable", "summary": stage_note[:400]}
+                    shared_board.append(kb_entry)
+                    await self._emit(on_event, {"event": "knowledge_shared", "thread_id": thread_id, **kb_entry})
+        finally:
+            clear_live_chat_agent(thread_id)
+
+        latency_ms = int((time.monotonic() - started) * 1000)
+        tool_steps = [s for s in all_step_logs if s.get("action") == "tool"]
+        comms_md = "\n".join(
+            f"- **{c['from']} → {c['to']}** (*{c['subject']}*): {c['body']}"
+            for c in comms_log
+        ) or "- (No messages recorded)"
+        kb_md = "\n".join(
+            f"- **[{b['from']}] {b['topic']}:** {b['summary']}"
+            for b in shared_board
+        ) or "- (No shared notes)"
+        stages_md = "\n".join(stage_summaries)
+        actions_md = "\n".join(
+            f"- `{s.get('agent_role')}` · `{s.get('tool')}` ({'ok' if s.get('ok', True) else s.get('note', 'err')}): `{s.get('call')}`"
+            for s in tool_steps
+        ) or "- (No filesystem actions executed)"
+
+        full_text = (
+            f"### 👥 CrewAI Multi-Agent Run Complete ({len(stages)} Employees · `{crew_id}`)\n\n"
+            f"**Workspace:** `{ws_root}`\n\n"
+            f"**Stages & Specialists:**\n{stages_md}\n\n"
+            f"**Inter-Agent Communication Log ({len(comms_log)}):**\n{comms_md}\n\n"
+            f"**Shared Knowledge Board ({len(shared_board)}):**\n{kb_md}\n\n"
+            f"**Executed Tool Actions ({len(tool_steps)}):**\n{actions_md}"
+        )
+
+        turn_meta: Dict[str, Any] = {
+            "compile_mode": "crew_orchestration",
+            "crew_mode": True,
+            "agent_mode": True,
+            "agent_role": stages[0][0],
+            "agent_title": f"Crew ({len(stages)} Agents)",
+            "crew_id": crew_id,
+            "workspace_dir": str(ws_root),
+            "crew_comms": comms_log,
+            "shared_knowledge": shared_board,
+            "agent_steps": all_step_logs,
+            "markdown": full_text,
+        }
+        assistant_turn = append_turn(
+            db,
+            thread_id=thread_id,
+            role="assistant",
+            provider_id=chosen_pid,
+            status="ok",
+            latency_ms=latency_ms,
+            content=full_text,
+            metadata=turn_meta,
+        )
+        capsule = get_capsule(db, thread_id)
+        payload = {
+            "success": True,
+            "thread_id": thread_id,
+            "user_turn": user_turn,
+            "assistant_turn": assistant_turn,
+            "capsule": capsule,
+            "provider_used": chosen_pid,
+            "compile_mode": "crew_orchestration",
+            "agent_role": stages[0][0],
+            "agent_title": f"Crew ({len(stages)} Agents)",
+            "workspace_dir": str(ws_root),
+            "crew_comms": comms_log,
+            "shared_knowledge": shared_board,
+            "agent_steps": all_step_logs,
+            "failover_count": 0,
+            "attempts": [{"provider_id": chosen_pid, "mode": "crew_orchestration", "success": True, "latency_ms": latency_ms}],
+        }
+        await self._emit(on_event, {"event": "completed", **payload})
+        return payload
+
     async def _send_multimodal(
         self,
         db: Session,
@@ -1164,15 +2047,40 @@ class ChatOrchestrator:
                 content=user_message.strip(),
                 metadata={"modality": modality, "attachments": user_attachments},
             )
-        await self._emit(on_event, {"event": "dispatching", "provider_id": pid, "compile_mode": modality, "attempt": 1})
+        turn_agent = resolve_turn_agent(thread.get("project_id"), user_message, modality)
+        set_live_chat_agent(
+            thread_id,
+            role=turn_agent.get("role"),
+            title=turn_agent.get("title"),
+            crew_id=str(turn_agent.get("crew_id") or "none"),
+            provider_id=pid,
+        )
+        await self._emit(
+            on_event,
+            {
+                "event": "dispatching",
+                "provider_id": pid,
+                "compile_mode": modality,
+                "attempt": 1,
+                "agent_role": turn_agent.get("role"),
+                "agent_title": turn_agent.get("title"),
+                "crew_id": turn_agent.get("crew_id"),
+            },
+        )
 
         started = time.monotonic()
         assistant_content = ""
-        asst_meta: Dict[str, Any] = {"modality": modality, "compile_mode": modality}
+        asst_meta: Dict[str, Any] = {
+            "modality": modality,
+            "compile_mode": modality,
+            "agent_role": turn_agent.get("role"),
+            "agent_title": turn_agent.get("title"),
+            "crew_id": turn_agent.get("crew_id"),
+        }
 
         if modality == "image":
             explicit_pid = (provider_id or "").strip()
-            _LOCAL_IMAGE_IDS = {"", "auto", "local", "comfyui", "zimage_turbo", "hidream_i1_fast", "minimax_h3_image_edit"}
+            _LOCAL_IMAGE_IDS = {"", "auto", "local", "comfyui", "zimage_turbo", "minimax_h3_image_edit"}
             if explicit_pid in _LOCAL_IMAGE_IDS:
                 from engine.comfyui.art import ART_WORKFLOW_ID, IMAGE_WORKFLOW_IDS, ArtEngine  # noqa: PLC0415
                 from .media_analysis import save_uploaded_media  # noqa: PLC0415
@@ -1506,19 +2414,24 @@ class ChatOrchestrator:
             content=assistant_content,
             metadata=asst_meta,
         )
-        payload = {
-            "success": True,
-            "thread_id": thread_id,
-            "user_turn": user_turn,
-            "assistant_turn": asst_turn,
-            "capsule": get_capsule(db, thread_id),
-            "provider_used": pid,
-            "compile_mode": modality,
-            "failover_count": 0,
-            "attempts": [{"provider_id": pid, "mode": modality, "success": True, "latency_ms": latency_ms}],
-        }
-        await self._emit(on_event, {"event": "completed", **payload})
-        return payload
+        try:
+            payload = {
+                "success": True,
+                "thread_id": thread_id,
+                "user_turn": user_turn,
+                "assistant_turn": asst_turn,
+                "capsule": get_capsule(db, thread_id),
+                "provider_used": pid,
+                "compile_mode": modality,
+                "agent_role": turn_agent.get("role"),
+                "agent_title": turn_agent.get("title"),
+                "failover_count": 0,
+                "attempts": [{"provider_id": pid, "mode": modality, "success": True, "latency_ms": latency_ms}],
+            }
+            await self._emit(on_event, {"event": "completed", **payload})
+            return payload
+        finally:
+            clear_live_chat_agent(thread_id)
 
     async def ask_second_opinion(
         self,

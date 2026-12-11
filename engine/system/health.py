@@ -118,7 +118,7 @@ def check_comfyui(endpoint: str = "http://127.0.0.1:8188") -> CapabilityCheck:
 
 
 def check_comfyui_workflows() -> CapabilityCheck:
-    """Verify the text-to-image workflows (HiDream default, Z-Image) are registered."""
+    """Verify the text-to-image workflow (Z-Image Turbo) is registered."""
     try:
         from engine.comfyui.art import ArtEngine
         from engine.comfyui.client import ComfyUIClient
@@ -128,17 +128,13 @@ def check_comfyui_workflows() -> CapabilityCheck:
         reg = ComfyWorkflowRegistry(client)
         workflows = reg.list_workflows() if hasattr(reg, "list_workflows") else []
 
-        found = [w for w in ("hidream_i1_fast", "zimage_turbo") if w in workflows or Path(f"engine/comfyui/workflows/{w}.api.json").exists()]
-        if len(found) == 2:
-            return CapabilityCheck(name="Image Workflows (HiDream, Z-Image)", category="model", status="ok", available=True,
-                                   details="hidream_i1_fast & zimage_turbo registered")
+        found = [w for w in ("zimage_turbo",) if w in workflows or Path(f"engine/comfyui/workflows/{w}.api.json").exists()]
         if found:
-            return CapabilityCheck(name="Image Workflows (HiDream, Z-Image)", category="model", status="warning", available=True,
-                                   details=f"{found[0]} found, the other text-to-image workflow is missing",
-                                   recommendation="Ensure both hidream_i1_fast.api.json and zimage_turbo.api.json are in engine/comfyui/workflows/")
-        return CapabilityCheck(name="Image Workflows (HiDream, Z-Image)", category="model", status="error", available=False,
-                               details="No text-to-image workflow (hidream_i1_fast) found",
-                               recommendation="Restore engine/comfyui/workflows/hidream_i1_fast.api.json")
+            return CapabilityCheck(name="Image Workflow (Z-Image)", category="model", status="ok", available=True,
+                                   details="zimage_turbo registered")
+        return CapabilityCheck(name="Image Workflow (Z-Image)", category="model", status="error", available=False,
+                               details="No text-to-image workflow (zimage_turbo) found",
+                               recommendation="Restore engine/comfyui/workflows/zimage_turbo.api.json")
     except Exception as exc:
         return CapabilityCheck(
             name="FLUX.2 Klein 4B Workflows",

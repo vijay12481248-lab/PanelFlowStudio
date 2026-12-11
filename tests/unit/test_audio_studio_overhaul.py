@@ -158,6 +158,8 @@ def test_ace_step_does_not_create_stray_nested_audio_dir(tmp_path, monkeypatch):
             return FakeResp(json.dumps({"data": {"task_id": "t123"}}).encode())
         if url.endswith("/query_result"):
             return FakeResp(json.dumps({"data": [{"status": 1, "result": [{"file": "/audio/out.wav"}]}]}).encode())
+        if "/v1/" in url:  # init, lora status/switch: the provider only needs an OK body
+            return FakeResp(json.dumps({"data": {"status": "ok", "success": True, "models_initialized": True}}).encode())
         return FakeResp(wav_bytes)
 
     monkeypatch.setattr(ace_step.urllib.request, "urlopen", fake_urlopen)

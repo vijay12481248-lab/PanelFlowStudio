@@ -299,7 +299,7 @@ def get_providers_status():
         ace_data = json.loads(req.read().decode())
         if ace_data.get("code") == 200 or ace_data.get("data", {}).get("status") == "ok":
             ace_status = "READY"
-            loaded = ace_data.get("data", {}).get("loaded_model", "acestep-v15-turbo")
+            loaded = ace_data.get("data", {}).get("loaded_model", "acestep-v15-sft")
             ace_version = f"ACE-Step 1.5 REST API ({loaded} on CUDA)"
             ace_path = ace_api_url
             ace_details = "Real-time neural music generation server active on port 8001."
@@ -997,6 +997,38 @@ def save_cloud_llm_config(req: CloudLLMConfigRequest):
         is_active=req.is_active,
     )
 
+    try:
+        from engine.api.routers.team import get_services  # noqa: PLC0415
+        from engine.studio_team.auto_config import PROVIDER_PRESETS  # noqa: PLC0415
+        from engine.studio_team.stores import ProviderEntry, _is_loopback_endpoint  # noqa: PLC0415
+
+        svc = get_services()
+        ptype_raw = (req.provider_type or "openrouter").strip().lower()
+        c_pid = "freellmapi" if "free" in ptype_raw else ptype_raw
+        preset = next((p for p in PROVIDER_PRESETS.values() if p.get("provider_id") == c_pid), None)
+        merged_models = list(req.custom_models or [])
+        if req.model_name and req.model_name not in merged_models:
+            merged_models.insert(0, req.model_name)
+        if not merged_models and preset:
+            merged_models = list(preset.get("models") or [])
+        c_loc = _is_loopback_endpoint(req.endpoint_url)
+        clean_key = (key or "").strip() or None
+        from urllib.parse import urlparse  # noqa: PLC0415
+        scheme = urlparse(req.endpoint_url).scheme.lower()
+        svc.providers.put(
+            ProviderEntry(
+                provider_id=c_pid,
+                kind="openrouter" if c_pid == "openrouter" else "openai_compatible",
+                endpoint=req.endpoint_url,
+                models=merged_models[:150],
+                local=c_loc,
+                lan_trusted=False,
+            ),
+            api_key=clean_key if (clean_key and (scheme == "https" or c_loc)) else None,
+        )
+    except Exception:
+        pass
+
     has_key = bool(key and key.strip())
     masked_key = (key[:4] + "••••" + key[-4:]) if len(key) >= 12 else ("••••" if has_key else "")
     return {
@@ -1042,13 +1074,17 @@ async def test_cloud_llm_connection(req: CloudLLMTestRequest):
                 "connected": False,
                 "latency_ms": latency_ms,
                 "models_count": len(models),
-                "models": models[:50],
+                "models": models[:200],
                 "model_verified": False,
                 "response_preview": None,
                 "error": "The endpoint did not return a usable /models response.",
             }
 
-        selected_model = req.model_name or (models[0] if models else "default")
+        req_mdl = (req.model_name or "").strip()
+        if (not req_mdl or req_mdl == "default") and "openrouter.ai" in (req.endpoint_url or "").lower():
+            selected_model = "openrouter/auto"
+        else:
+            selected_model = req_mdl or (models[0] if models else "default")
         response = await test_prov.generate_text(
             "Reply with exactly: PANELFLOW_OK",
             system_prompt="You are a connection test. Follow the requested output exactly.",
@@ -1062,7 +1098,7 @@ async def test_cloud_llm_connection(req: CloudLLMTestRequest):
             "connected": model_verified,
             "latency_ms": latency_ms,
             "models_count": len(models),
-            "models": models[:50],
+            "models": models[:200],
             "model_verified": model_verified,
             "response_preview": response.strip()[:120] if response else None,
             "error": None if model_verified else f"The endpoint is reachable, but model '{selected_model}' returned no text.",
@@ -1229,13 +1265,13 @@ async def get_global_llm_settings():
         },
         {
             "id": "openrouter",
-            "name": "OpenRouter Free Tier",
+            "name": "OpenRouter Free & Paid Catalog",
             "type": "cloud",
             "is_configured": (ptype == "openrouter" and has_cloud_key),
             "is_healthy": ptype == "openrouter" and cloud_healthy and has_cloud_key,
             "endpoint": "https://openrouter.ai/api/v1",
-            "models": ["meta-llama/llama-3.3-70b-instruct:free", "google/gemini-2.0-flash-exp:free", "deepseek/deepseek-r1:free", "qwen/qwen-2.5-vl-72b-instruct:free"],
-            "default_model": "meta-llama/llama-3.3-70b-instruct:free",
+            "models": cloud_models if (ptype == "openrouter" and cloud_models) else ["openrouter/auto", "openrouter/free", "google/gemini-4-hydrogen", "google/gemma-4-31b-it:free"],
+            "default_model": (cloud_cfg.get("model_name") if ptype == "openrouter" and cloud_cfg.get("model_name") else "openrouter/auto"),
         },
         {
             "id": "groq",

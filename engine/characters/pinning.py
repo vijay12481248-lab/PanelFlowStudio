@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from engine.characters.face_verify import FaceIdentityVerifier, FaceVerificationReport
-MAX_REFERENCES = 4  # a reference-capable image model takes up to four pictures (HiDream and Z-Image take none; the H3 edit graph takes four)
+MAX_REFERENCES = 4  # a reference-capable image model takes up to four pictures (Z-Image takes none; the H3 edit graph takes four)
 from engine.chronoflow.pipeline import COMFY_INPUT_DIR
 
 logger = logging.getLogger(__name__)

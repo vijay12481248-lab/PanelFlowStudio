@@ -106,6 +106,9 @@ export interface NetApiEvent {
   completedAt: number;
   text?: string;
   mediaUrls?: string[];
+  isGeneration?: boolean;
+  rpcId?: string;
+  sessionTerminated?: boolean;
   isRateLimit?: boolean;
   rateLimitReason?: string;
   retryAfterSeconds?: number;

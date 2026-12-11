@@ -398,9 +398,10 @@ ollama_pull_manager = OllamaModelPullManager()
 # ---------------------------------------------------------------------------
 
 def comfyui_launch_command(py_exe: Path, main_py: Path, host: str, port: int, disable_dynamic_vram: bool = False) -> List[str]:
-    """How the app starts ComfyUI. Dynamic VRAM is enabled by default to allow HiDream-I1 Fast
-    (17.1 GB + 15.8 GB text encoders) and Z-Image Turbo to run without VRAM exhaustion on RTX 5060 Ti 16 GB.
-    Includes --disable-cuda-malloc and --disable-mmap for Windows memory stability."""
+    """How the app starts ComfyUI. Dynamic VRAM is enabled by default so the 20 GB FastH3/MiniMax H3 weights
+    (int8) can be staged on an RTX 5060 Ti with 16 GB. Includes --disable-cuda-malloc and --disable-mmap for Windows
+    memory stability. A workflow that is slower in this mode (Wan 2.2 5B keeps the 6.4 GB UMT5 encoder resident next
+    to the 9.5 GB DiT: 37 s/step instead of 7.7) ships as an fp8 graph, so the fix travels with the workflow."""
     cmd = [
         str(py_exe),
         str(main_py),
@@ -426,7 +427,7 @@ class ComfyUIManager:
     def __init__(self):
         self._lock = threading.Lock()
         self._proc: Optional[subprocess.Popen] = None
-        self._plain_launch = True  # Dynamic VRAM enabled by default for HiDream-I1 Fast and Z-Image Turbo
+        self._plain_launch = True  # Dynamic VRAM enabled by default for the 20 GB H3 video weights
         self._cached_install: Optional[Dict[str, Any]] = None
 
     def locate(self) -> Dict[str, Any]:

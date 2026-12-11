@@ -1,8 +1,9 @@
 """The image-generation engine of PanelFlow Studio.
 
 Every feature that needs a picture (Original Stories, ChronoFlow, the Comfy image screen, YouTube thumbnails, autopilot) calls
-`ArtEngine.generate`, which runs the default text-to-image workflow `zimage_turbo` (Z-Image Turbo). `hidream_i1_fast`
-(HiDream-I1 Fast, MIT transformer) is the owner's second approved text-to-image model, picked per job. Both are text to image only (no reference pictures).
+`ArtEngine.generate`, which runs the text-to-image workflow `zimage_turbo` (Z-Image Turbo). It is text to image only (no reference
+pictures); the H3 edit graph is the only picture-to-picture one. HiDream-I1 Fast was removed at the owner's request on 2026-12-04
+(weights deleted, entry gone, licence unresolved) - do not offer it again.
 The graphs live in `workflows/*.api.json` and are registered (checksum, models, patch slots) in `workflow_registry.json`.
 FLUX.2 klein was the art model until 2026-11-16 and was removed from disk at the owner's request; Qwen Image 2.1 was retired earlier
 (non-commercial licence). Both ids stay in the registry as `retired_*` entries only.
@@ -17,7 +18,6 @@ import io
 import logging
 import os
 import random
-import re
 import time
 from copy import deepcopy
 from dataclasses import dataclass
@@ -28,42 +28,19 @@ from PIL import Image
 
 from engine.comfyui import ComfyUIClient, ComfyWorkflowRegistry
 
-ZIMAGE_WORKFLOW_ID = "zimage_turbo"  # Z-Image Turbo: the default text-to-image model.
-HIDREAM_WORKFLOW_ID = "hidream_i1_fast"  # HiDream-I1 Fast: the second text-to-image model, chosen per job.
+ZIMAGE_WORKFLOW_ID = "zimage_turbo"  # Z-Image Turbo: the text-to-image model.
 ART_WORKFLOW_ID = ZIMAGE_WORKFLOW_ID
+GAME_SPRITE_WORKFLOW_ID = "zimage_gamedev_sprites"  # Z-Image Turbo + trained game-dev sprite/platform LoRA
+GAME_CONTROLNET_WORKFLOW_ID = "zimage_gamedev_controlnet"  # Z-Image Turbo + game-dev LoRA + ControlNet Union 2.1
 # Qwen Image 2.1 Turbo is under the non-commercial Qwen Research Licence, so it stopped being the art model on 2026-11-16. Its id survives only so the
 # opt-in refine / inpaint code that was built on its weights can say clearly that it is gone; it is not an image workflow any more.
 LEGACY_QWEN_WORKFLOW_ID = "qwen_image_21"
 EDIT_WORKFLOW_ID = "minimax_h3_image_edit"  # MiniMax-H3-Image: edit an existing picture from a written instruction
-# What an image job may run. Z-Image Turbo is the default everywhere; HiDream-I1 Fast and the H3-Image graph with no picture bound
-# (the same registered graph as the edit, not a second text_to_image entry) are chosen per job by their caller.
-IMAGE_WORKFLOW_IDS = (ART_WORKFLOW_ID, HIDREAM_WORKFLOW_ID, EDIT_WORKFLOW_ID)
+# What an image job may run. Z-Image Turbo is the default everywhere; the H3-Image graph with no picture bound
+# (the same registered graph as the edit, not a second text_to_image entry) is chosen per job by its caller.
+IMAGE_WORKFLOW_IDS = (ART_WORKFLOW_ID, EDIT_WORKFLOW_ID, GAME_SPRITE_WORKFLOW_ID, GAME_CONTROLNET_WORKFLOW_ID)
 REFINE_RETIRED = ("Auto-refine was built on Qwen Image 2.1, which is retired (non-commercial licence); turn it off. "
                   "It stays off until the review -> repair loop is rebuilt on the current art model.")
-
-
-# HiDream-I1 Fast (cfg 1, so the negative prompt is ignored) signs most pictures with a scribble in the bottom-right corner, and a prompt that says "no text" or
-# "no speech bubbles" makes it draw lettering and speech bubbles instead (measured 2026-11-17, tools/intel/hidream_text_probe.py: 4/4 pictures signed, 2/4 with a
-# speech bubble of gibberish; with the phrase removed 0/12 bubbles). Drawing the picture taller to cut the band off made it print poster headlines (5/12 vs 0/12), so
-# instead: drop those negations from the prompt, then trim SIGNATURE_TRIM pixels off the bottom and the matching share off the right edge and scale back to the asked size.
-SIGNATURE_TRIM = 64
-_TEXT_NEGATION = re.compile(r",?\s*\bno (?:text|letters?|numbers?|words?|speech bubbles?|sound effect lettering|watermarks?|logos?|captions?|subtitles?|signatures?)\b", re.I)
-
-
-def _drop_text_negations(prompt: str) -> str:
-    return _TEXT_NEGATION.sub("", prompt)
-
-
-def _trim_corner_and_scale(png: bytes, width: int, height: int, trim: int = SIGNATURE_TRIM) -> bytes:
-    """Cut `trim` pixels off the bottom and the same share off the right (the signature sits in that corner), then scale back to width x height (aspect kept)."""
-    if trim * 8 > height:  # too small a picture to lose a corner
-        return png
-    keep_h = height - trim
-    keep_w = round(width * keep_h / height)
-    buf = io.BytesIO()
-    with Image.open(io.BytesIO(png)) as image:
-        image.crop((0, 0, keep_w, keep_h)).resize((width, height), Image.LANCZOS).save(buf, format="PNG")
-    return buf.getvalue()
 
 
 logger = logging.getLogger(__name__)
@@ -103,6 +80,7 @@ def _patch_workflow(
     depth_image: str | None = None,
     pose_weight: float | None = None,
     depth_weight: float | None = None,
+    control_weight: float | None = None,
     duration: float | None = None,
 ) -> dict[str, Any]:
     patched = deepcopy(workflow)
@@ -148,6 +126,8 @@ def _patch_workflow(
         values["pose_weight"] = pose_weight
     if depth_weight is not None and "depth_weight" in patch_slots:
         values["depth_weight"] = depth_weight
+    if control_weight is not None and "control_weight" in patch_slots:
+        values["control_weight"] = control_weight
 
     optional_unsupplied = set()
     ref_slot = patch_slots.get("reference_image", {})
@@ -176,6 +156,8 @@ def _patch_workflow(
         optional_unsupplied.add("pose_weight")
     if depth_weight is None and "depth_weight" in patch_slots:
         optional_unsupplied.add("depth_weight")
+    if control_weight is None and "control_weight" in patch_slots:
+        optional_unsupplied.add("control_weight")
 
     declared = set(patch_slots) - optional_unsupplied
     if declared != set(values):
@@ -455,8 +437,6 @@ class ArtEngine:
                                     dimension_policy=policy)  # rejects a request the workflow cannot honour before any GPU time is spent
         if seed is None:
             seed = random.randint(1, 2**31 - 1)
-        if workflow_id == HIDREAM_WORKFLOW_ID:
-            prompt = _drop_text_negations(prompt)
 
         if (reference_image is not None or reference_images is not None) and "reference_image" not in metadata["patch_slots"]:
             raise ComfyImageGenerationError(f"Workflow {workflow_id} is text to image only and takes no reference pictures")
@@ -493,8 +473,6 @@ class ArtEngine:
             raise ComfyImageGenerationError("ComfyUI returned an invalid image artifact") from exc
         _validate_output_dimensions(actual_width=actual_width, actual_height=actual_height, requested_width=width, requested_height=height,
                                     dimension_policy=policy)
-        if workflow_id == HIDREAM_WORKFLOW_ID:
-            raw = _trim_corner_and_scale(raw, actual_width, actual_height)
 
         decision = None
         if inspect_quality or auto_repair or os.environ.get("PANELFLOW_QUALITY_CHECK") == "1":

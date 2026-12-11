@@ -954,6 +954,9 @@ class ProjectService:
         profile: str = "AUTO",
         page_ids: list[str] | None = None,
         operation_only: bool = False,
+        engine: str = "legacy",
+        cie_detector: str = "auto",
+        replace: bool = True,
     ) -> str:
         record = self.get_project(db, project_id)
         if not record:
@@ -979,6 +982,9 @@ class ProjectService:
                     "min_area_ratio": min_area_ratio,
                     "profile": profile,
                     "page_ids": [page.id for page in pages],
+                    "engine": engine,
+                    "detector": cie_detector,
+                    "replace": replace,
                 },
             )
             job_id = job.job_id
@@ -1001,6 +1007,26 @@ class ProjectService:
 
             total_pages = len(pages)
             overall_seq = 1
+
+            if engine == "cie":
+                import asyncio
+                from engine.comic_intelligence.pipeline import detect_project
+                with SessionLocal() as cie_db:
+                    project = cie_db.get(ProjectRecord, project_id)
+                    ready_pages = [page for page in pages if page.id not in protected_pages]
+                    result = await asyncio.to_thread(
+                        detect_project, cie_db, project, ready_pages,
+                        detector=cie_detector,
+                        reading_mode=reading_direction if reading_direction != "ltr" else "vertical",
+                        progress=lambda fraction, message: progress_cb(max(0.0, min(1.0, fraction)), message),
+                        cancelled=lambda: cancel_token.is_cancelled,
+                        replace=replace,
+                    )
+                    cie_db.commit()
+                with SessionLocal() as inner_db:
+                    self._resequence_project_panels(inner_db, project_id)
+                    self._sync_panels_json(inner_db, project_id)
+                return {**result, "method": "CIE", "preserved_pages": len(set(page.id for page in pages) & protected_pages)}
 
             if not protected_pages and profile.upper() in ("AUTO", "WEBTOON") and reading_direction != "rtl":
                 import asyncio
@@ -1345,6 +1371,18 @@ class ProjectService:
         orig_w = page.width or 1200
         orig_h = page.height or 1800
 
+        if panel.polygon_json:
+            try:
+                import json as _json
+                old_x, old_y, old_w, old_h = panel.x, panel.y, panel.width, panel.height
+                points = _json.loads(panel.polygon_json)
+                sx = width / float(max(1, old_w))
+                sy = height / float(max(1, old_h))
+                panel.polygon_json = _json.dumps([
+                    [round((px - old_x) * sx + x), round((py - old_y) * sy + y)] for px, py in points
+                ])
+            except (ValueError, TypeError):
+                panel.polygon_json = None
         panel.x = x
         panel.y = y
         panel.width = width
@@ -1418,6 +1456,7 @@ class ProjectService:
         panels_dir = resolve_contained_path(ws_path, "panels")
 
         # Update first panel in-place
+        panel.polygon_json = None
         panel.width = p1_box[2]
         panel.height = p1_box[3]
         panel.normalized_x = round(panel.x / float(orig_w), 4)
@@ -1509,6 +1548,7 @@ class ProjectService:
         new_w = max_x - min_x
         new_h = max_y - min_y
 
+        primary.polygon_json = None
         primary.x = min_x
         primary.y = min_y
         primary.width = new_w

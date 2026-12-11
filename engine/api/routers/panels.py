@@ -204,9 +204,13 @@ def detect_panels(
     direction = req.reading_direction if req else "ltr"
     min_area = req.min_area_ratio if req else 0.02
     profile = req.profile if req and hasattr(req, "profile") else "AUTO"
+    engine = req.engine if req else "legacy"
+    detector = req.detector if req else "auto"
+    replace = req.replace if req else True
     try:
         job_id = project_service.detect_panels_project(
-            db, project_id, reading_direction=direction, min_area_ratio=min_area, profile=profile
+            db, project_id, reading_direction=direction, min_area_ratio=min_area, profile=profile,
+            engine=engine, cie_detector=detector, replace=replace,
         )
         return {"job_id": job_id, "message": "Panel detection job queued"}
     except KeyError as e:

@@ -227,8 +227,6 @@ class GenerateImageRequest(BaseModel):
 IMAGE_MODELS = [
     {"id": "zimage_turbo", "label": "Z-Image Turbo", "default": True, "speed": "about 88 s (no stray text)",
      "summary": "Default. Clean illustrations with reliable prompt adherence and no stray lettering. Text to image only: no reference pictures; no auto-refine."},
-    {"id": "hidream_i1_fast", "label": "HiDream-I1 Fast", "default": False, "speed": "about 45 s",
-     "summary": "Fast second model. MIT-licensed transformer. Text to image only: no Character Lock or reference pictures; no auto-refine."},
     {"id": "minimax_h3_image_edit", "label": "MiniMax H3-Image", "default": False, "speed": "about 50 s",
      "summary": "Slower, painted / illustrated look. Its licence excludes the US, EU, UK and South Korea, so check it before publishing. No auto-refine."},
 ]

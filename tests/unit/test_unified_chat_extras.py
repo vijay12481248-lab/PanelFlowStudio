@@ -134,10 +134,9 @@ def test_stop_button_cancels_inflight_thread_and_bridge_command():
         assert "AI Studio" in ui_html
         assert 'id="navMoreBtn"' in ui_html
         assert 'id="navMoreMenu"' in ui_html
-        # Order check: AI Studio comes before More dropdown containing Gallery, Storyboard, Organizer, Web AI Bridge
-        ai_pos = ui_html.index("AI Studio")
+        # AI Studio moved to its own standalone page (the profile switcher replaces its tabs in the shared nav)
+        assert 'id="ucHeaderProfiles"' in ui_html
         more_pos = ui_html.index('id="navMoreBtn"')
-        assert ai_pos < more_pos
         for label in ("Gallery", "Storyboard", "Organizer", "Web AI Bridge"):
             assert label in ui_html[more_pos:]
     finally:

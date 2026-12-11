@@ -19,9 +19,9 @@ from engine.security.local_api import (
 )
 from engine.api.routers import projects, pages, panels, ocr, jobs, adapters, system, story, audio, motion, render, music, comfyui
 from engine.api.routers import chronoflow_library, chronoflow_timeline, history, backgrounds, packaging, autopilot, series, browser_bridge, anime, anime_review, original, youtube, motion_graphics, narration, chronoflow, creative, chronoflow_nle, chronoflow_stories, scene, anatomy, reels, motion_bank, chronoflow_motion, video_watermark, inspector, team, team_manager
-from engine.api.routers import audio_library, audio_studio, script_director, chat
+from engine.api.routers import audio_library, audio_studio, script_director, chat, comic_intelligence
 from engine.api.routers import locations as locations_router
-from engine.api.routers import game_assets
+from engine.api.routers import ai_studio, computer_use, game_assets, game_studio
 from starlette.staticfiles import StaticFiles
 from engine.chronoflow.pipeline import STUDIO_OUTPUT_DIR, COMFY_INPUT_DIR
 from engine.chronoflow.supervisor import JobSupervisor
@@ -133,6 +133,7 @@ def create_app(
     app.include_router(backgrounds.router)
     app.include_router(pages.router)
     app.include_router(panels.router)
+    app.include_router(comic_intelligence.router)
     app.include_router(ocr.router)
     app.include_router(story.router)
     app.include_router(jobs.router)
@@ -173,6 +174,9 @@ def create_app(
     app.include_router(chat.router)
     app.include_router(script_director.router, prefix="/api/script-director", tags=["script-director"])
     app.include_router(game_assets.router)
+    app.include_router(game_studio.router)
+    app.include_router(ai_studio.router)
+    app.include_router(computer_use.router)
 
     @app.get("/chronoflow/ui")
     @app.get("/chronoflow")

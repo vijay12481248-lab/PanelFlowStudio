@@ -1039,5 +1039,54 @@ def test_command_sse_stream_and_long_poll_wakeup(test_client):
         assert "instant response" in body
 
 
+@pytest.mark.asyncio
+async def test_command_result_imports_before_marking_completed(monkeypatch):
+    """Verify record_command_result populates imported_assets BEFORE status becomes COMPLETED."""
+    import asyncio
+    import time
+    from engine.api.routers import browser_bridge
+
+    state_manager = browser_bridge.state_manager
+    cmd_id = "race-check-cmd-1"
+    state_manager.command_history[cmd_id] = {
+        "id": cmd_id,
+        "type": "EXECUTE_AUTOMATED",
+        "providerId": "gemini",
+        "rawPrompt": "Draw wizard",
+        "projectId": "default",
+        "status": "RUNNING",
+        "steps": ["Started"],
+    }
+
+    observed_statuses_during_import: list[str] = []
+
+    def slow_import(req):
+        # Capture command status while asset import is still running
+        observed_statuses_during_import.append(str(state_manager.command_history[cmd_id]["status"]))
+        time.sleep(0.05)
+        return {"asset_id": "asset-race-1", "url": "/assets/asset-race-1", "provider_id": req.provider_id}
+
+    monkeypatch.setattr(browser_bridge, "import_browser_asset", slow_import)
+
+    payload = browser_bridge.CommandResultPayload(
+        command_id=cmd_id,
+        success=True,
+        provider_id="gemini",
+        images=[{"sourceUrl": "https://example.com/gen.png", "width": 1024, "height": 1024}],
+    )
+
+    waiter_task = asyncio.create_task(state_manager.wait_for_command(cmd_id, timeout_seconds=5.0))
+    await asyncio.sleep(0.01)
+    await asyncio.to_thread(browser_bridge.record_command_result, payload)
+    waited_cmd = await waiter_task
+
+    assert observed_statuses_during_import == ["RUNNING"]
+    assert waited_cmd is not None
+    assert waited_cmd["status"] == "COMPLETED"
+    assert len(waited_cmd["imported_assets"]) == 1
+    assert waited_cmd["imported_assets"][0]["asset_id"] == "asset-race-1"
+
+
+
 
 

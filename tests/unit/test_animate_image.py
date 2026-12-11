@@ -145,6 +145,13 @@ def test_animate_image_accepts_the_fast_wan_graph(tmp_path, fake_comfy):
     assert res["workflow"] == animate.WAN21_I2V_FAST_ID
 
 
+def test_animate_image_accepts_the_wan22_5b_graph(tmp_path, fake_comfy):
+    pic = tmp_path / "frog.png"
+    pic.write_bytes(b"png")
+    res = animate.animate_image(pic, tmp_path / "o.mp4", "p", seed=4, workflow_id=animate.WAN22_I2V_ID, client=FakeClient())
+    assert res["workflow"] == "wan22_5b_i2v" and animate.WAN22_I2V_ID in animate.GAME_VIDEO_IDS
+
+
 def test_route_passes_the_workflow_and_rejects_h3(tmp_path, monkeypatch):
     from engine.api.routers import game_assets
 
@@ -166,7 +173,7 @@ def test_mcp_tool_offers_the_workflow_choice():
     from engine.mcp.registry import registry
 
     props = registry.get_tool("panelflow_animate_image").input_schema["properties"]
-    assert props["workflow"]["enum"] == ["wan21_14b_i2v_fast", "wan21_14b_i2v", "wan_animate_2"]
+    assert props["workflow"]["enum"] == ["wan22_14b_i2v_fast", "wan22_14b_i2v", "wan21_14b_i2v_fast", "wan21_14b_i2v", "wan22_5b_i2v", "wan_animate_2"]
     assert "driver" in props and "pose_prompt" in props
 
 

@@ -103,6 +103,10 @@ class DetectPanelsRequest(BaseModel):
     reading_direction: str = Field(default="ltr", pattern="^(ltr|rtl|vertical|auto|custom)$")
     min_area_ratio: float = Field(default=0.02, ge=0.005, le=0.5)
     profile: str = "AUTO"
+    # "cie" uses the Comic Intelligence Engine; "legacy" keeps the old cutter.
+    engine: str = Field(default="legacy", pattern="^(legacy|cie)$")
+    detector: str = Field(default="auto", pattern="^(auto|classical|rtdetr)$")
+    replace: bool = True
 
 
 class PanelCreateRequest(BaseModel):

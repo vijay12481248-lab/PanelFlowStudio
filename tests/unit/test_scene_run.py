@@ -126,7 +126,7 @@ def test_ledger_learns_from_first_attempts_and_feeds_later_runs(tmp_path, monkey
         prompts.append(eng.calls[0]["prompt"])
     assert "fully extended" not in prompts[0] and "fully extended" not in prompts[1]  # one sighting is not a lesson yet
     assert "fully extended" in prompts[2]  # the second sighting made it one
-    assert led.load_mistakes("scene:hidream_i1_fast:fight")[0].recurrence_count == 3
+    assert led.load_mistakes("scene:zimage_turbo:fight")[0].recurrence_count == 3
 
 
 def test_a_draw_failure_after_a_candidate_delivers_the_best_one(tmp_path, monkeypatch):

@@ -16,7 +16,7 @@ from engine.audio.studio.sources.base import Availability
 API = "https://api.openverse.org/v1/audio/"
 MAX_BYTES = 5 * 1024 * 1024
 MAX_SFX_MS = 60_000
-_UA = "audio-studio/1.0"
+_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 PanelFlowAudio/1.0"
 
 
 def _default_get(url: str) -> tuple[bytes, str]:

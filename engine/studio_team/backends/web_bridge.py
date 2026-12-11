@@ -147,7 +147,22 @@ class WebBridgeBackend:
                 if not cmd_id:
                     raise BrainError("failed to queue browser bridge text command")
 
-                cmd = await state_manager.wait_for_command(cmd_id, timeout_seconds=wait_timeout)
+                try:
+                    from engine.memory.orchestrator import _track_thread_command, _untrack_thread_command  # noqa: PLC0415
+
+                    _track_thread_command(cmd_id)
+                except Exception:
+                    _untrack_thread_command = None  # type: ignore[assignment]
+                try:
+                    cmd = await state_manager.wait_for_command(cmd_id, timeout_seconds=wait_timeout)
+                except asyncio.CancelledError:
+                    state_manager.cancel_command(cmd_id)
+                    raise
+                finally:
+                    if _untrack_thread_command is not None:
+                        _untrack_thread_command(cmd_id)
+                if cmd and (cmd.get("status") == "CANCELLED" or cmd.get("cancelled")):
+                    raise BrainError("Stopped by user")
                 if cmd and cmd.get("status") == "FAILED":
                     err = cmd.get("error") or "browser bridge text generation failed"
                     if cmd.get("rate_limited") or cmd.get("http_status") == 429:

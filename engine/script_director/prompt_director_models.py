@@ -1,7 +1,7 @@
 """Data contracts for the Prompt Director (AI Technical Director & Showrunner).
 
 Manages model-specific compilation contracts for:
-  - ComfyUI Image Generation (HiDream-I1 Fast, Z-Image Turbo, SDXL) with 4-tier style anchors
+  - ComfyUI Image Generation (Z-Image Turbo, SDXL) with 4-tier style anchors
   - AI Video Motion Generation (FastH3, MiniMax H3) with camera-lock anti-zoom controls
   - Voice / Narration TTS (Qwen3-TTS, Kokoro) with strict word-per-second (WPS) budgets
   - Music & Foley Generation (ACE-Step, AudioCraft) with exact BPM, keys, and ducking profiles
@@ -15,8 +15,7 @@ from pydantic import BaseModel, Field
 
 
 class ImageEngineModel(str, Enum):
-    HIDREAM_I1_FAST = "hidream_i1_fast"   # HiDream-I1 Fast (MIT transformer, CFG 1, positive-only framing)
-    ZIMAGE_TURBO = "zimage_turbo"         # Z-Image Turbo (stickman/stylized alternative)
+    ZIMAGE_TURBO = "zimage_turbo"         # Z-Image Turbo: the only local text-to-image model
     SDXL_LEGACY = "sdxl_legacy"           # SDXL conditioning / inpaint / matting substrate
 
 
@@ -56,7 +55,7 @@ class TechnicalConstraints(BaseModel):
     max_actors_per_frame: int = Field(default=2, description="Maximum simultaneous characters to prevent model identity bleed")
     words_per_second_ceiling: float = Field(default=2.8, description="Strict speech pace ceiling (Kokoro measured 2.86 wps)")
     camera_drift_lock: bool = Field(default=True, description="Strictly forbid camera move verbs in motion prompts to stop 38% zoom drift")
-    positive_framing_required: bool = Field(default=True, description="Enforce zero negative words in prompts (crucial for HiDream CFG 1)")
+    positive_framing_required: bool = Field(default=True, description="Enforce zero negative words in prompts (keeps Z-Image prompts clean)")
     aspect_ratio: str = Field(default="16:9", description="'16:9' or '9:16'")
     resolution: Tuple[int, int] = Field(default=(1344, 768), description="(width, height) resolution")
     total_duration_s: float = Field(default=30.0)
@@ -64,9 +63,9 @@ class TechnicalConstraints(BaseModel):
 
 class CompiledImagePrompt(BaseModel):
     """Precision-compiled prompt contract for ComfyUI image models."""
-    workflow_id: str = Field(description="'hidream_i1_fast' or 'zimage_turbo'")
+    workflow_id: str = Field(description="'zimage_turbo'")
     positive_prompt: str = Field(description="Fully compiled, camera-word-free positive prompt")
-    negative_prompt: str = Field(default="", description="Negative prompt (empty for CFG 1 models like HiDream)")
+    negative_prompt: str = Field(default="", description="Negative prompt")
     style_anchor: FourTierStyleAnchor
     unnamed_subjects: List[str] = Field(default_factory=list, description="Visual identity tags replacing proper names")
     resolution: Tuple[int, int]

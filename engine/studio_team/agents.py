@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 
-from .defaults import ROLE_IDS
+from .defaults import ROLE_IDS, crew_role_ids
 from .tools import FORBIDDEN_NAME_PARTS, ToolRegistry
 
 MAX_PROMPT_CHARS = 1200
@@ -40,6 +40,7 @@ class AgentDef:
     atlas_guides: Tuple[str, ...]
     handoff_to: Tuple[str, ...]
     ask_when_stuck: Optional[str]
+    max_steps: Optional[int] = None
 
 
 def _agent(role, title, job, tools_extra=(), guides=(), handoff=(), ask=None) -> AgentDef:
@@ -97,19 +98,50 @@ AGENTS: Dict[str, AgentDef] = {a.role: a for a in (
 )}
 
 
-def get_agent(role: str) -> AgentDef:
-    if role not in AGENTS:
-        raise ValueError(f"unknown agent role {role!r}; expected one of {', '.join(ROLE_IDS)}")
-    return AGENTS[role]
+CREW_AGENTS: Dict[str, Dict[str, AgentDef]] = {"video_crew": AGENTS}
 
 
-def validate_registry(registry: ToolRegistry, agents: Optional[Dict[str, AgentDef]] = None) -> None:
+def register_crew_agents(crew_id: str, crew_agents: Dict[str, AgentDef]) -> None:
+    """Register agent definitions for an additional crew (e.g. ``game_studio``)."""
+    if not crew_id or crew_id == "video_crew":
+        raise ValueError("cannot overwrite built-in video_crew agents")
+    CREW_AGENTS[crew_id] = dict(crew_agents)
+
+
+def get_crew_agents(crew_id: str = "video_crew") -> Dict[str, AgentDef]:
+    if crew_id not in CREW_AGENTS:
+        raise ValueError(f"unknown crew {crew_id!r}")
+    return CREW_AGENTS[crew_id]
+
+
+def get_agent(role: str, crew_id: Optional[str] = None) -> AgentDef:
+    if crew_id is not None:
+        crew = get_crew_agents(crew_id)
+        if role not in crew:
+            raise ValueError(f"unknown agent role {role!r} in crew {crew_id!r}")
+        return crew[role]
+    if role in AGENTS:
+        return AGENTS[role]
+    for cid, crew in CREW_AGENTS.items():
+        if cid != "video_crew" and role in crew:
+            return crew[role]
+    raise ValueError(f"unknown agent role {role!r}; expected one of {', '.join(ROLE_IDS)}")
+
+
+def validate_registry(
+    registry: ToolRegistry,
+    agents: Optional[Dict[str, AgentDef]] = None,
+    *,
+    expected_roles: Optional[Tuple[str, ...]] = None,
+    max_prompt_chars: int = MAX_PROMPT_CHARS,
+) -> None:
     """Raise ``ValueError`` listing every problem: wrong role set, unknown tool, approval-like tool, bad target,
     over-long prompt, missing guide file."""
     agents = agents if agents is not None else AGENTS
+    roles_tuple = expected_roles if expected_roles is not None else ROLE_IDS
     problems = []
-    if set(agents) != set(ROLE_IDS):
-        problems.append(f"roles must be exactly {sorted(ROLE_IDS)}")
+    if set(agents) != set(roles_tuple):
+        problems.append(f"roles must be exactly {sorted(roles_tuple)}")
     for role, agent in agents.items():
         for tool in agent.tools:
             if registry.get(tool) is None:
@@ -117,10 +149,10 @@ def validate_registry(registry: ToolRegistry, agents: Optional[Dict[str, AgentDe
             if any(part in tool.lower() for part in FORBIDDEN_NAME_PARTS):
                 problems.append(f"{role}: approval-like tool {tool!r}")
         for target in (*agent.handoff_to, *((agent.ask_when_stuck,) if agent.ask_when_stuck else ())):
-            if target not in ROLE_IDS:
+            if target not in roles_tuple:
                 problems.append(f"{role}: unknown target {target!r}")
-        if len(agent.system_prompt) > MAX_PROMPT_CHARS:
-            problems.append(f"{role}: prompt longer than {MAX_PROMPT_CHARS} characters")
+        if len(agent.system_prompt) > max_prompt_chars:
+            problems.append(f"{role}: prompt longer than {max_prompt_chars} characters")
         for guide in agent.atlas_guides:
             if not (GUIDES_DIR / f"{guide}.md").exists():
                 problems.append(f"{role}: guide {guide!r} does not exist")

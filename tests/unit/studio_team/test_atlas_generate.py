@@ -31,10 +31,11 @@ def test_retired_workflow_is_marked_retired():
     for wid in ("qwen_image_21", "flux2_klein_4b"):
         e = by_id[f"workflow:{wid}"]
         assert "retired" in e.tags and "Do not choose it" in e.text
-    hidream = by_id["workflow:hidream_i1_fast"]
-    assert "NOT checked" in hidream.text and "49 s (one run 126 s)" in hidream.text
-    assert "cleared" not in hidream.text.lower()
-    assert "NOT checked" in by_id["workflow:zimage_turbo"].text
+    assert "workflow:hidream_i1_fast" not in by_id  # removed 2026-12-04: no registry row, so no entry
+    zimage = by_id["workflow:zimage_turbo"]
+    assert "NOT checked" in zimage.text and "9-14 s" in zimage.text
+    assert "cleared" not in zimage.text.lower()
+    assert "draws no stray lettering" in zimage.text
 
 
 def test_unnoted_workflow_says_not_measured():

@@ -24,10 +24,12 @@ from engine.studio_team.atlas import service as atlas_service
 from engine.studio_team.atlas.models import AtlasBuildError, AtlasNotBuilt
 from engine.studio_team.backends.agy import AgyBackend
 from engine.studio_team.backends.base import BrainBackend
+from engine.studio_team.backends.opencode import OpenCodeBackend
 from engine.studio_team.backends.openai_compat import OpenAICompatBackend, ollama_backend
 from engine.studio_team.backends.openai_compat import _KEY_OK
 from engine.studio_team.backends.sdk import GEMINI_SECRET_REF, SdkBackend
 from engine.studio_team.backends.web_bridge import web_bridge_backend
+from engine.studio_team.defaults import crew_role_ids, list_crews
 from engine.studio_team.ledger import Ledger
 from engine.studio_team.router import BrainRouter
 from engine.studio_team.schemas import (
@@ -90,6 +92,7 @@ def build_services(config_dir: Path) -> TeamServices:
         Backend.SDK: SdkBackend(secrets),
         # Off until the owner switches it on (PUT /api/team/settings); the switch is read on every call.
         Backend.AGY: AgyBackend(team_settings),
+        Backend.OPENCODE: OpenCodeBackend(team_settings, secrets=secrets),
         Backend.WEB_BRIDGE: lambda target: web_bridge_backend(),
     }
     brain_router = BrainRouter(profiles, providers, ledger, backends)
@@ -106,6 +109,13 @@ def get_services() -> TeamServices:
     with _SERVICES_LOCK:
         if _SERVICES is None:
             _SERVICES = build_services(settings.app_data_dir / "config")
+            if not _SERVICES.settings.has_settings_file():
+                try:
+                    from engine.studio_team.auto_config import auto_configure_environment  # noqa: PLC0415
+
+                    auto_configure_environment(_SERVICES, force_enable=False)
+                except Exception as exc:  # noqa: BLE001
+                    log.debug("auto_configure skipped (%s)", type(exc).__name__)
         return _SERVICES
 
 
@@ -347,12 +357,17 @@ def delete_sdk_key() -> dict:
         return _sdk_key_view(services)
 
 
-# -- profiles -------------------------------------------------------------------------------------
+# -- crews & profiles -----------------------------------------------------------------------------
+@router.get("/crews")
+def list_team_crews() -> list:
+    return [{"crew_id": cid, "roles": list(crew_role_ids(cid))} for cid in list_crews()]
+
+
 @router.get("/profiles")
-def list_profiles() -> list:
+def list_profiles(crew: Optional[str] = Query(default=None)) -> list:
     services = get_services()
     with _guard():
-        return [p.model_dump(mode="json") for p in services.profiles.list()]
+        return [p.model_dump(mode="json") for p in services.profiles.list(crew_id=crew)]
 
 
 @router.get("/profiles/{agent_id}")

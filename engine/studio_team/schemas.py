@@ -18,6 +18,7 @@ class Tier(IntEnum):
 class Backend(str, Enum):
     SDK = "sdk"
     AGY = "agy"
+    OPENCODE = "opencode"
     GATEWAY = "gateway"
     OLLAMA = "ollama"
     WEB_BRIDGE = "web_bridge"

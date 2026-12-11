@@ -872,38 +872,11 @@ def record_command_result(payload: CommandResultPayload) -> Dict[str, Any]:
         if payload.tab_url:
             prov_state["url"] = payload.tab_url
 
-    if cmd:
-        if cmd.get("status") == "CANCELLED" or cmd.get("cancelled"):
-            state_manager.notify_command(payload.command_id)
-            return {"success": False, "cancelled": True, "imported_assets": [], "imported_videos": []}
-        cmd["status"] = "COMPLETED" if payload.success else "FAILED"
-        cmd["error"] = payload.error
-        cmd["rate_limited"] = is_rate_limited
-        cmd["http_status"] = payload.http_status
-        cmd["retry_after_seconds"] = payload.retry_after_seconds
-        cmd["images"] = payload.images
-        cmd["text"] = payload.text
-        cmd["markdown"] = payload.markdown
-        cmd["dialogue_segments"] = payload.dialogue_segments
-        cmd["verdict"] = payload.verdict
-        cmd["defects"] = payload.defects
-        cmd["asset_id"] = payload.asset_id
-        if payload.error:
-            prefix = "⚠️ Rate limit hit" if is_rate_limited else "❌ Error during generation"
-            cmd["steps"].append(f"{prefix}: {payload.error}")
-        else:
-            if cmd and cmd.get("type") == "TEST_SELECTORS":
-                cmd["steps"].append(f"✓ Selector test finished: {payload.text or 'OK'}")
-            elif payload.verdict:
-                cmd["steps"].append(f"✓ [6/6] Vision inspection complete! Verdict: {payload.verdict} ({len(payload.defects)} defect(s))")
-            elif payload.text:
-                cmd["steps"].append(f"✓ [6/6] Screenplay / Narration generated! Scraped {len(payload.text)} characters")
-            elif payload.videos:
-                cmd["steps"].append(f"✓ [6/6] Automated video generation complete! Scraped {len(payload.videos)} video(s)")
-            else:
-                cmd["steps"].append(f"✓ [6/6] Automated generation complete! Scraped {len(payload.images)} image(s)")
+    if cmd and (cmd.get("status") == "CANCELLED" or cmd.get("cancelled")):
+        state_manager.notify_command(payload.command_id)
+        return {"success": False, "cancelled": True, "imported_assets": [], "imported_videos": []}
 
-    # If this was an inspection on an existing asset, save critique to provenance
+    # If this was an inspection on an existing asset, save critique to provenance first
     if payload.asset_id and payload.verdict:
         try:
             with SessionLocal() as db:
@@ -923,7 +896,8 @@ def record_command_result(payload: CommandResultPayload) -> Dict[str, Any]:
         except Exception as exc:
             logger.warning("Failed to persist vision review to asset: %s", exc)
 
-    # Automatically import any images returned in the payload
+    # Import any returned images/videos BEFORE marking cmd terminal so wait_for_command()
+    # never wakes up with empty imported_assets/imported_videos.
     imported_assets: List[Dict[str, Any]] = []
     for img_data in payload.images:
         try:
@@ -944,7 +918,6 @@ def record_command_result(payload: CommandResultPayload) -> Dict[str, Any]:
         except Exception as exc:
             logger.warning("Failed to auto-import browser image candidate: %s", exc)
 
-    # Automatically import any videos returned in the payload
     imported_videos: List[Dict[str, Any]] = []
     for vid_data in (payload.videos or []):
         try:
@@ -967,8 +940,37 @@ def record_command_result(payload: CommandResultPayload) -> Dict[str, Any]:
             logger.warning("Failed to auto-import browser video candidate: %s", exc)
 
     if cmd:
+        if cmd.get("status") == "CANCELLED" or cmd.get("cancelled"):
+            state_manager.notify_command(payload.command_id)
+            return {"success": False, "cancelled": True, "imported_assets": imported_assets, "imported_videos": imported_videos}
+        cmd["error"] = payload.error
+        cmd["rate_limited"] = is_rate_limited
+        cmd["http_status"] = payload.http_status
+        cmd["retry_after_seconds"] = payload.retry_after_seconds
+        cmd["images"] = payload.images
+        cmd["text"] = payload.text
+        cmd["markdown"] = payload.markdown
+        cmd["dialogue_segments"] = payload.dialogue_segments
+        cmd["verdict"] = payload.verdict
+        cmd["defects"] = payload.defects
+        cmd["asset_id"] = payload.asset_id
         cmd["imported_assets"] = imported_assets
         cmd["imported_videos"] = imported_videos
+        if payload.error:
+            prefix = "⚠️ Rate limit hit" if is_rate_limited else "❌ Error during generation"
+            cmd["steps"].append(f"{prefix}: {payload.error}")
+        else:
+            if cmd.get("type") == "TEST_SELECTORS":
+                cmd["steps"].append(f"✓ Selector test finished: {payload.text or 'OK'}")
+            elif payload.verdict:
+                cmd["steps"].append(f"✓ [6/6] Vision inspection complete! Verdict: {payload.verdict} ({len(payload.defects)} defect(s))")
+            elif payload.text:
+                cmd["steps"].append(f"✓ [6/6] Screenplay / Narration generated! Scraped {len(payload.text)} characters")
+            elif payload.videos:
+                cmd["steps"].append(f"✓ [6/6] Automated video generation complete! Scraped {len(payload.videos)} video(s)")
+            else:
+                cmd["steps"].append(f"✓ [6/6] Automated generation complete! Scraped {len(payload.images)} image(s)")
+        cmd["status"] = "COMPLETED" if payload.success else "FAILED"
         state_manager.notify_command(payload.command_id)
 
     return {"success": True, "imported_assets": imported_assets, "imported_videos": imported_videos}

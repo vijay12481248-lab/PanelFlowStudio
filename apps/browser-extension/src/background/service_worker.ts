@@ -127,18 +127,61 @@ async function enrichVideoWithExtensionFetch(
 }
 
 /** Safely send a message to a tab, dynamically injecting/reloading stale or discarded tabs if needed. */
+async function waitForContentScriptReady(tabId: number, maxWaitMs = 2500): Promise<void> {
+  const deadline = Date.now() + maxWaitMs;
+  while (Date.now() < deadline) {
+    const alive = await new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(false), 600);
+      chrome.tabs.sendMessage(tabId, { type: "GET_STATUS" }, (res) => {
+        clearTimeout(timer);
+        if (chrome.runtime.lastError || !res) {
+          resolve(false);
+        } else {
+          resolve(true);
+        }
+      });
+    });
+    if (alive) return;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+
 async function sendTabMessageSafe<T = any>(
   tabId: number,
-  message: any
+  message: any,
+  timeoutMs?: number
 ): Promise<{ response?: T; error?: string }> {
+  const msgType = String(message?.type || "");
+  const effectiveTimeoutMs =
+    timeoutMs ??
+    (msgType.startsWith("EXECUTE_") ? 175000 : 15000);
+
   const attemptSend = () =>
     new Promise<{ response?: T; error?: string }>((resolve) => {
+      let settled = false;
+      const done = (result: { response?: T; error?: string }) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        (chrome.tabs.onRemoved as any)?.removeListener?.(onRemoved);
+        resolve(result);
+      };
+      const onRemoved = (closedId: number) => {
+        if (closedId === tabId) {
+          done({ error: "Target provider tab was closed during execution" });
+        }
+      };
+      const timer = setTimeout(() => {
+        done({ error: `Timed out waiting for tab response (${msgType || "message"})` });
+      }, effectiveTimeoutMs);
+      (chrome.tabs.onRemoved as any)?.addListener?.(onRemoved);
+
       chrome.tabs.sendMessage(tabId, message, (res) => {
         const lastError = chrome.runtime.lastError;
         if (lastError) {
-          resolve({ error: lastError.message });
+          done({ error: lastError.message });
         } else {
-          resolve({ response: res as T });
+          done({ response: res as T });
         }
       });
     });
@@ -156,7 +199,7 @@ async function sendTabMessageSafe<T = any>(
   if (cur?.discarded || cur?.status === "unloaded") {
     if (typeof tabsApi.reload === "function") await tabsApi.reload(tabId).catch(() => {});
     await waitForTabComplete(tabId, 12000);
-    await new Promise((r) => setTimeout(r, 1200));
+    await waitForContentScriptReady(tabId, 1800);
   } else if (cur?.status === "loading") {
     await waitForTabComplete(tabId, 8000);
   }
@@ -174,7 +217,7 @@ async function sendTabMessageSafe<T = any>(
       target: { tabId },
       files: ["dist/content/content_script.js"],
     });
-    await new Promise((r) => setTimeout(r, 500));
+    await waitForContentScriptReady(tabId, 1500);
     const retry1 = await attemptSend();
     if (!isConnErr(retry1.error)) {
       return retry1;
@@ -184,7 +227,7 @@ async function sendTabMessageSafe<T = any>(
     if (typeof tabsApi.reload === "function") {
       await tabsApi.reload(tabId);
       await waitForTabComplete(tabId, 12000);
-      await new Promise((r) => setTimeout(r, 1500));
+      await waitForContentScriptReady(tabId, 2000);
       return await attemptSend();
     }
     return retry1;
@@ -696,6 +739,17 @@ async function handleNativeMessage(msg: NativeHostMessage): Promise<void> {
       break;
     }
 
+    case "CANCEL_EXECUTION": {
+      const p = (msg.payload || {}) as { command_id?: string; commandId?: string; provider_id?: string; providerId?: string };
+      await dispatchCancelCommands([
+        {
+          command_id: p.command_id || p.commandId || msg.requestId,
+          provider_id: p.provider_id || p.providerId || "auto",
+        },
+      ]);
+      break;
+    }
+
     case "OPEN_TAB": {
       const pId = (msg.payload as any)?.providerId;
       const customUrl = (msg.payload as any)?.url;
@@ -742,9 +796,12 @@ async function reportCommandResultHttp(
 ): Promise<void> {
   if (!commandId) return;
   try {
-    await fetch("http://127.0.0.1:8765/api/browser-bridge/command-result", {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 12000);
+    await fetch(`${ENGINE_BASE_URL}/api/browser-bridge/command-result`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal: ctrl.signal,
       body: JSON.stringify({
         command_id: commandId,
         success,
@@ -764,36 +821,42 @@ async function reportCommandResultHttp(
         error: error || null,
       }),
     });
+    clearTimeout(timer);
   } catch {}
 }
 
 async function reportCommandStepHttp(commandId: string, step: string): Promise<void> {
   if (!commandId) return;
   try {
-    await fetch("http://127.0.0.1:8765/api/browser-bridge/command-step", {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4000);
+    await fetch(`${ENGINE_BASE_URL}/api/browser-bridge/command-step`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal: ctrl.signal,
       body: JSON.stringify({
         command_id: commandId,
         step,
         status: "RUNNING",
       }),
     });
+    clearTimeout(timer);
   } catch {}
 }
 
-// Helper to find open tab matching provider
+// Helper to find open tab matching provider (prefer active, non-discarded tab)
 async function findTabForProvider(providerId: ProviderId): Promise<chrome.tabs.Tab | null> {
   const adapter = providerRegistry.get(providerId);
   if (!adapter) return null;
 
   const tabs = await chrome.tabs.query({});
-  for (const tab of tabs) {
-    if (tab.url && adapter.matchesTab(tab.url)) {
-      return tab;
-    }
-  }
-  return null;
+  const matches = tabs.filter((tab) => Boolean(tab.url && adapter.matchesTab(tab.url)));
+  if (matches.length === 0) return null;
+  const preferred =
+    matches.find((t: any) => t.active && !t.discarded) ||
+    matches.find((t: any) => !t.discarded) ||
+    matches[0];
+  return preferred;
 }
 
 type ResolvedTarget = { tab: chrome.tabs.Tab; providerId: ProviderId; launchedFresh: boolean };
@@ -838,11 +901,11 @@ async function launchFreshTabForProvider(
   }
 
   await waitForTabComplete(targetTabId, 14000);
-  // Brief pause for client-side SPA / DOM hydration
-  await new Promise((r) => setTimeout(r, 2500));
+  // Wait adaptively for content script & SPA hydration instead of a fixed 2.5s sleep
+  await waitForContentScriptReady(targetTabId, 2500);
 
   const updatedTab = await chrome.tabs.get(targetTabId).catch(() => newTab);
-  await syncTabsToEngineHttp();
+  await syncTabsToEngineHttp(true);
   return { tab: updatedTab || newTab, providerId, launchedFresh: true };
 }
 
@@ -863,7 +926,7 @@ async function ensureTabForProvider(
       }
       await chrome.tabs.update(tab.id, { url: targetUrlOverride, active: true });
       await waitForTabComplete(tab.id, 14000);
-      await new Promise((r) => setTimeout(r, 2000));
+      await waitForContentScriptReady(tab.id, 2000);
       return (await chrome.tabs.get(tab.id).catch(() => tab)) || tab;
     }
     try {
@@ -902,7 +965,7 @@ async function ensureTabForProvider(
   return await launchFreshTabForProvider(defaultFallbackProvider, commandId, targetUrlOverride);
 }
 
-/** Dispatch a command to the provider tab, automatically launching a fresh tab and retrying once if the existing tab is down. */
+/** Dispatch a command to the provider tab, automatically launching a fresh tab only on transport/missing-DOM errors. */
 async function sendCommandToProviderTab<T extends { success?: boolean; rateLimited?: boolean; httpStatus?: number; error?: string }>(opts: {
   providerId: ProviderId;
   capability?: keyof ProviderCapabilities;
@@ -924,17 +987,23 @@ async function sendCommandToProviderTab<T extends { success?: boolean; rateLimit
   }
 
   let res = await sendTabMessageSafe<T>(target.tab.id, opts.message);
+  const respErr = String(res.response?.error || "");
+  const isMissingInputOrTransport =
+    Boolean(res.error) ||
+    !res.response ||
+    respErr.includes("Could not find");
   const failedOnExistingTab =
     !target.launchedFresh &&
-    (Boolean(res.error) || !res.response || res.response.success === false) &&
+    isMissingInputOrTransport &&
     !res.response?.rateLimited &&
-    res.response?.httpStatus !== 429;
+    res.response?.httpStatus !== 429 &&
+    !respErr.includes("Stopped by user");
 
   if (failedOnExistingTab) {
     if (opts.commandId) {
       reportCommandStepHttp(
         opts.commandId,
-        `🔄 ${target.providerId} tab did not respond — launching a fresh tab and retrying...`
+        `🔄 ${target.providerId} tab unavailable (${res.error || respErr || "disconnected"}) — launching a fresh tab...`
       );
     }
     const freshTarget = await launchFreshTabForProvider(target.providerId, opts.commandId, opts.targetUrlOverride);
@@ -1006,15 +1075,33 @@ chrome.runtime.onMessage.addListener((message: NativeHostMessage, sender, sendRe
   }
 });
 
-/** Sync open provider tab states back to the local PanelFlow engine. */
-async function syncTabsToEngineHttp(): Promise<void> {
+let lastSyncedSignature = "";
+let lastSyncedAtMs = 0;
+
+/** Sync open provider tab states back to the local PanelFlow engine (deduplicated between 10s heartbeats). */
+async function syncTabsToEngineHttp(force = false): Promise<void> {
   try {
     const status = await collectBridgeStatus();
-    await fetch(`${ENGINE_BASE_URL}/api/browser-bridge/sync-tabs`, {
+    const signature = JSON.stringify(
+      Object.entries(status.providers).map(([k, v]) => [k, Boolean(v?.isOpen), v?.url || ""])
+    );
+    const now = Date.now();
+    if (!force && signature === lastSyncedSignature && now - lastSyncedAtMs < 10000) {
+      return;
+    }
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4000);
+    const resp = await fetch(`${ENGINE_BASE_URL}/api/browser-bridge/sync-tabs`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal: ctrl.signal,
       body: JSON.stringify({ providers: status.providers }),
     });
+    clearTimeout(timer);
+    if (resp.ok) {
+      lastSyncedSignature = signature;
+      lastSyncedAtMs = now;
+    }
   } catch {}
 }
 
@@ -1031,16 +1118,33 @@ chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
           url: tab.url,
         },
       });
-      syncTabsToEngineHttp();
+      syncTabsToEngineHttp(true);
+      pollEngineCommandsHttpLoop();
     }
   }
 });
 
 chrome.tabs.onRemoved.addListener(() => {
-  syncTabsToEngineHttp();
+  syncTabsToEngineHttp(true);
 });
 
-let pollTick = 0;
+async function dispatchCancelCommands(cancelCmds: Array<{ command_id?: string; provider_id?: string }>): Promise<void> {
+  if (!cancelCmds.length) return;
+  const allTabs = await chrome.tabs.query({});
+  for (const c of cancelCmds) {
+    const pid = (c.provider_id || "auto") as ProviderId;
+    const directTab = pid && pid !== ("auto" as any) ? await findTabForProvider(pid) : null;
+    if (directTab?.id) {
+      sendTabMessageSafe(directTab.id, { type: "CANCEL_EXECUTION", payload: { command_id: c.command_id } }).catch(() => {});
+      continue;
+    }
+    for (const tab of allTabs) {
+      if (tab.id && tab.url && providerRegistry.findByUrl(tab.url)) {
+        sendTabMessageSafe(tab.id, { type: "CANCEL_EXECUTION", payload: { command_id: c.command_id } }).catch(() => {});
+      }
+    }
+  }
+}
 
 let longPollActive = false;
 
@@ -1048,45 +1152,54 @@ let longPollActive = false;
 async function pollEngineCommandsHttpLoop() {
   if (longPollActive) return;
   longPollActive = true;
-  while (true) {
-    try {
-      if (!nativePort) {
-        const resp = await fetch(`${ENGINE_BASE_URL}/api/browser-bridge/poll-commands?wait_s=18`);
-        if (resp.ok) {
-          const data = await resp.json();
-          const cancelCmds = data.cancel_commands || [];
-          for (const c of cancelCmds) {
-            const tab = await findTabForProvider((c.provider_id || "auto") as ProviderId);
-            if (tab?.id) {
-              sendTabMessageSafe(tab.id, { type: "CANCEL_EXECUTION", payload: { command_id: c.command_id } }).catch(() => {});
-            }
-          }
-          const commands = data.commands || [];
-          for (const cmd of commands) {
-            handleNativeMessage({
-              type: cmd.type || "EXECUTE_AUTOMATED",
-              requestId: cmd.id,
-              payload: cmd,
+  try {
+    while (true) {
+      try {
+        if (!nativePort) {
+          const ctrl = new AbortController();
+          const abortTimer = setTimeout(() => ctrl.abort(), 24000);
+          let resp: Response;
+          try {
+            resp = await fetch(`${ENGINE_BASE_URL}/api/browser-bridge/poll-commands?wait_s=18`, {
+              signal: ctrl.signal,
             });
+          } finally {
+            clearTimeout(abortTimer);
+          }
+          if (resp.ok) {
+            const data = await resp.json();
+            const cancelCmds = data.cancel_commands || [];
+            await dispatchCancelCommands(cancelCmds);
+            const commands = data.commands || [];
+            for (const cmd of commands) {
+              handleNativeMessage({
+                type: cmd.type || "EXECUTE_AUTOMATED",
+                requestId: cmd.id,
+                payload: cmd,
+              });
+            }
+          } else {
+            await new Promise((r) => setTimeout(r, 1200));
           }
         } else {
-          await new Promise((r) => setTimeout(r, 1500));
+          await new Promise((r) => setTimeout(r, 2000));
         }
-      } else {
-        await new Promise((r) => setTimeout(r, 2000));
+      } catch {
+        await new Promise((r) => setTimeout(r, 1000));
       }
-    } catch {
-      await new Promise((r) => setTimeout(r, 1500));
     }
+  } finally {
+    longPollActive = false;
   }
 }
 
 pollEngineCommandsHttpLoop();
 setInterval(() => {
-  syncTabsToEngineHttp();
+  syncTabsToEngineHttp(false);
+  pollEngineCommandsHttpLoop();
 }, 4000);
 
-// Periodic keep-alive alarm
+// Periodic keep-alive alarm & lifecycle wakeups so MV3 SW suspension never strands queued commands
 if (typeof chrome !== "undefined" && chrome.alarms) {
   try {
     chrome.alarms.create("panelflow_keepalive", { periodInMinutes: 1 });
@@ -1095,11 +1208,27 @@ if (typeof chrome !== "undefined" && chrome.alarms) {
         if (!nativePort) {
           connectNativeHost();
         }
+        pollEngineCommandsHttpLoop();
+        syncTabsToEngineHttp(false);
       }
     });
   } catch (err) {
     console.warn("[PanelFlow Bridge SW] Alarms setup error:", err);
   }
+}
+
+const chromeRuntimeAny = typeof chrome !== "undefined" ? (chrome.runtime as any) : undefined;
+if (chromeRuntimeAny) {
+  chromeRuntimeAny.onStartup?.addListener(() => {
+    connectNativeHost();
+    pollEngineCommandsHttpLoop();
+    syncTabsToEngineHttp(true);
+  });
+  chromeRuntimeAny.onInstalled?.addListener(() => {
+    connectNativeHost();
+    pollEngineCommandsHttpLoop();
+    syncTabsToEngineHttp(true);
+  });
 }
 
 // Initial connection on startup

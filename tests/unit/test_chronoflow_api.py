@@ -428,5 +428,5 @@ def test_image_models_lists_all_with_zimage_default_even_when_comfyui_is_offline
                 return {"comfy_online": False}
     monkeypatch.setattr(chronoflow, "ArtEngine", Offline)
     body = client.get("/api/chronoflow/image_models").json()
-    assert [m["id"] for m in body["models"]] == ["zimage_turbo", "hidream_i1_fast", "minimax_h3_image_edit"] and body["default"] == "zimage_turbo"
+    assert [m["id"] for m in body["models"]] == ["zimage_turbo", "minimax_h3_image_edit"] and body["default"] == "zimage_turbo"
     assert all(m["missing_models"] is None for m in body["models"]), "offline: nothing is disabled, the picker still works"

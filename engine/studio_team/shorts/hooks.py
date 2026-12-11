@@ -62,8 +62,12 @@ def alt_recipe_hook() -> Hook:
         s, cur = failure.stage_key, failure.settings
         if s == "pictures":
             now = cur.get("img_wf") or _default_wf()
-            other = next(w for w in IMG_WORKFLOWS if w != now)
-            return Offer(filter_settings(s, {"img_wf": other}), f"alternative recipe: draw with {other} instead of {now}")
+            other = next((w for w in IMG_WORKFLOWS if w != now), None)
+            if other:
+                return Offer(filter_settings(s, {"img_wf": other}), f"alternative recipe: draw with {other} instead of {now}")
+            bump = int(cur.get("seed_bump", 0)) + 5
+            return Offer(filter_settings(s, {"seed_bump": bump}),
+                         f"alternative recipe: another picture seed ({now} is the only text-to-image model)")
         if s == "animation":
             now = cur.get("clip_mode") or os.environ.get("REEL_CLIP_MODE", "turbo4")
             other = next(m for m in CLIP_MODES if m != now)
@@ -95,7 +99,7 @@ def _agent_hook(runtime: Any, who: Callable[[Failure], Optional[str]], why: str)
             return None
         task = (f"Stage {failure.stage_key} of a Short failed: {failure.error[:300]}. Latest settings: {json.dumps(failure.settings)[:300]}. "
                 "Ask the Atlas if useful. Answer with a final JSON object {\"settings\": {...changed settings...}} using only "
-                "img_wf (zimage_turbo|hidream_i1_fast), clip_mode (turbo4|fast8) or seed_bump (0-50), or {} if you have no concrete change.")
+                "img_wf (zimage_turbo), clip_mode (turbo4|fast8) or seed_bump (0-50), or {} if you have no concrete change.")
         run = await runtime.run(agent, task, channel_id=failure.channel_id, work_order_id=failure.work_order_id, stage_key=failure.stage_key,
                                 brief_id=ctx.brief_id, contains_rights_gated=ctx.rights_gated, max_steps=4, max_tokens=2048)
         if run.status != "final":

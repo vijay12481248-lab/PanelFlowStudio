@@ -72,7 +72,7 @@ def _persist(db: Session, project_id: str, workspace: Path, wav: bytes, asset_ty
 
 
 def generate_music_operation(db: Session, progress, is_cancelled, *, project_id: str, prompt: str, seconds: float, bpm: int, key_scale: str, seed: int,
-                             model: str = "acestep-v15-turbo", inference_steps: int = 8) -> dict[str, Any]:
+                             model: str = "acestep-v15-sft", inference_steps: int = 50) -> dict[str, Any]:
     from engine.audio.providers.ace_step import ACEStepProvider  # lazy: heavy
 
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
@@ -452,7 +452,7 @@ def _qwen3_speech(db: Session, progress, is_cancelled, project_id: str, text: st
 def build_music_operation(project_id: str, payload: dict[str, Any]):
     return lambda db, progress, is_cancelled: generate_music_operation(
         db, progress, is_cancelled, project_id=project_id, prompt=payload["prompt"], seconds=payload["seconds"], bpm=payload["bpm"],
-        key_scale=payload["key_scale"], seed=payload["seed"], model=payload.get("model", "acestep-v15-turbo"), inference_steps=payload.get("inference_steps", 8))
+        key_scale=payload["key_scale"], seed=payload["seed"], model=payload.get("model", "acestep-v15-sft"), inference_steps=payload.get("inference_steps", 50))
 
 
 def build_speech_operation(project_id: str, payload: dict[str, Any]):

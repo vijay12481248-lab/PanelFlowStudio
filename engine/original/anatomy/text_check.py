@@ -8,15 +8,22 @@ from __future__ import annotations
 
 import asyncio
 import io
+import re
 import time
 from dataclasses import dataclass, field
 
 from PIL import Image
 
-from engine.comfyui.art import _drop_text_negations
 from engine.original.anatomy.loop import SEED_STEP
 from engine.original.anatomy.questions import parse_yes_no
 from engine.original.anatomy.rules import text_requested
+
+_TEXT_NEGATION = re.compile(r",?\s*\bno (?:text|letters?|numbers?|words?|speech bubbles?|sound effect lettering|watermarks?|logos?|captions?|subtitles?|signatures?)\b", re.I)
+
+
+def _drop_text_negations(prompt: str) -> str:
+    """'no text, no letters' removed from a prompt: negations about writing make CFG-1 models draw it instead."""
+    return _TEXT_NEGATION.sub("", prompt)
 
 TEXT_PROMPT = ("Look at this picture. Is there any text in it: letters, words, numbers, a title, a caption, a speech bubble with writing, a sign with writing, a signature "
                "or a watermark? Answer with the single word yes or no first, then one short sentence naming what you can see.")

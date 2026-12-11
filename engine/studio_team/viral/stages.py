@@ -399,7 +399,7 @@ def pictures(ctx: StageContext) -> dict:
     if img_provider == "meta_ai":
         img_provider = "zimage_turbo"
     _WEB_IMAGE_PORTALS = {"gemini", "chatgpt", "qwen", "grok", "google_flow"}
-    want_frontier_images = (use_frontier_images and img_provider not in ("zimage_turbo", "hidream_i1_fast", "minimax_h3_image_edit", "local", "comfyui")) or (img_provider in _WEB_IMAGE_PORTALS)
+    want_frontier_images = (use_frontier_images and img_provider not in ("zimage_turbo", "minimax_h3_image_edit", "local", "comfyui")) or (img_provider in _WEB_IMAGE_PORTALS)
 
     if want_frontier_images:
         mod = reel_module()
@@ -439,7 +439,7 @@ def pictures(ctx: StageContext) -> dict:
     if missing:
         if avoid_gpu and want_frontier_images:
             log.info("Frontier missed %d scene(s); falling back to local GPU ComfyUI only for missing panels", len(missing))
-        if not ctx.settings and img_provider in ("zimage_turbo", "hidream_i1_fast"):
+        if not ctx.settings and img_provider in ("zimage_turbo",):
             ctx.settings = {"img_wf": img_provider}
         result = shorts_stages.pictures(ctx)
     else:

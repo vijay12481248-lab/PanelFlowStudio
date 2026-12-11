@@ -11,14 +11,19 @@ episodes and original stories into narrated YouTube videos. Everything runs on t
 - Local LLM: Ollama `qwen3.5:9b` (text + vision) on `:11434`. Local-first: never fall back silently to cloud or mock.
 - Images: ComfyUI in `E:\VIJAY SEKAR\ComfyUI` (own venv), start with `venv\Scripts\python.exe main.py --listen 127.0.0.1 --port 8188`;
   set `PANELFLOW_COMFYUI_WORKFLOW_DIR=E:\VIJAY SEKAR\ComfyUI\workflow` so PanelFlow finds the models.
-- **Art workflows (owner's choice, 2026-11-16): `hidream_i1_fast` (HiDream-I1 Fast, MIT transformer) is the default, `zimage_turbo` (Z-Image Turbo) the per-job alternative; both run only through
-  `engine/comfyui/art.py` (`ArtEngine`) and are text to image only (no reference pictures, so no Character Lock until a reference-capable model is added).** FLUX.2 klein was removed from disk and
-  retired on 2026-11-16 at the owner's request (`flux2_klein_4b*` stay in the registry as `retired_*`); Qwen Image 2.1 was retired earlier (non-commercial licence). Do not add a private submit/poll loop - extend
-  `ArtEngine`. The registry keeps exactly one `text_to_image` entry (HiDream); Z-Image is `text_to_image_alt` (`tests/unit/test_art_engine.py`). The owner's earlier exception: an image job may name
-  `minimax_h3_image_edit` as its `workflow_id` (same registered H3-Image graph, no picture bound = text to image; licence excludes the US, EU, UK and South Korea). Measured 2026-11-16 (768x1344, RTX 5060 Ti):
-  HiDream 49 s (one run 126 s), Z-Image 88-90 s; HiDream drew stray lettering despite "no text" (cfg 1 ignores negatives: state things positively, check pictures); Z-Image kept the stickman style and drew none.
-  HiDream fixes (2026-11-17, `engine/comfyui/art.py`): text negations ("no text, no letters") are stripped from its prompt (they made it draw speech bubbles) and the bottom-right signature corner is trimmed; a poster headline made of prompt words still appears in some scenes, so `tools/reels/make_reel.py` judges every HiDream picture with qwen3.5:9b (`engine/original/anatomy/text_check.py`: caught 12/12 text pictures, 3/18 clean flagged) and redraws (`REEL_TEXT_CHECK=0` turns it off, Z-Image takes over from the 3rd attempt (`REEL_TEXT_FALLBACK=` empty keeps HiDream only). Reels draw ALL pictures with Z-Image by default (`REEL_IMG_WORKFLOW`, owner 2026-11-17: one look, no stray text; the HiDream+fallback mix looked like two videos). Measured cost: about 2.7x the drawing time. Licences of HiDream's text encoders and of Z-Image were not checked: check before monetising. `ae.safetensors` is needed by both. The SDXL entries (`purpose: sdxl_conditioning`, `inpaint`, `matting`) are the legacy
-  substrate of the ControlNet / IP-Adapter / inpaint / matting tools, not art workflows. `PANELFLOW_IMAGE_ENGINE` is `qwen` (default) or `sdxl` (for those tools' tests).
+- **Art workflow (owner's choice): `zimage_turbo` (Z-Image Turbo) is the only text-to-image model.** It runs only through
+  `engine/comfyui/art.py` (`ArtEngine`) and is text to image only (no reference pictures, so no Character Lock until a reference-capable
+  model is added). **HiDream-I1 Fast was removed on 2026-12-04 at the owner's request** (weights deleted, registry entry and
+  `hidream_i1_fast.api.json` gone, art-engine special cases removed; licence unresolved). FLUX.2 klein was removed from disk and
+  retired on 2026-11-16 at the owner's request (`flux2_klein_4b*` stay in the registry as `retired_*`); Qwen Image 2.1 was retired
+  earlier (non-commercial licence). Do not add a private submit/poll loop - extend `ArtEngine`. The registry keeps exactly one
+  `text_to_image` entry (Z-Image, `tests/unit/test_art_engine.py`). An image job may name `minimax_h3_image_edit` as its
+  `workflow_id` (same registered H3-Image graph, no picture bound = text to image; licence excludes the US, EU, UK and South Korea).
+  Measured (768x1344, RTX 5060 Ti): Z-Image 9-14 s on 2026-12-04 (the 2026-11-16 figure of 88-90 s was a cold-model run); Z-Image
+  keeps the stickman style and draws no stray lettering. Reels draw ALL pictures with Z-Image (`REEL_IMG_WORKFLOW`, owner 2026-11-17:
+  one look, no stray text). Licence of Z-Image was not checked: check before monetising. `ae.safetensors` is its VAE. The SDXL entries
+  (`purpose: sdxl_conditioning`, `inpaint`, `matting`) are the legacy substrate of the ControlNet / IP-Adapter / inpaint / matting
+  tools, not art workflows. `PANELFLOW_IMAGE_ENGINE` is `qwen` (default) or `sdxl` (for those tools' tests).
 - ComfyUI and Ollama together use ~13 GB of VRAM; the job manager holds GPU jobs back when memory is not free (by design).
 
 ## What exists (read these docs first)
@@ -34,6 +39,9 @@ episodes and original stories into narrated YouTube videos. Everything runs on t
 - `docs/ONE_SERVER.md` - one engine (port 8765) serves PanelFlow and ChronoFlow (API + studio UI), and one MCP server (`scripts/run_mcp_server.py`, profiles `all`
   / `creative` / `chronoflow`) drives both. The old standalone ChronoFlow server (7860) and its two extra MCP servers are gone; do not bring them back.
 - `docs/superpowers/specs/2026-11-15-video-start-modes-design.md` - ChronoFlow "New Video": wizard (text / first / first+last / last / reference / from a video) -> storyboard of N cards -> each card renders in its own mode, approve or redo before the next continues from its tail frame (`engine/chronoflow/start_modes.py`, `scene_render.py`, `static/nle/newvideo.js`). Real clips per mode were NOT yet rendered (page-file limit); see its Measured section.
+- `docs/COMIC_INTELLIGENCE.md` - Comic Intelligence Engine (manhwa/webtoon panels): repo audit and root causes, model/licence
+  comparison, hybrid detector+geometry architecture, QA states, dual rect/polygon extraction with pixel proof, editor/API/training
+  integration, and the measured chapter-928 and synthetic results (`tools/cie_benchmark.py`, `tools/cie_synthetic_benchmark.py`).
 - `docs/STUDIO_TEAM.md` - Studio Team brain layer (`engine/studio_team/`, `/api/team/*`): nine role brains, providers + write-only keys, cloud gate, fallback/escalation, token ledger, `tools/studio_team/brain_smoke.py` real-Ollama check. Spec: `docs/superpowers/specs/2026-11-20-studio-team-agents-design.md`.
 - `docs/UNIVERSAL_WEB_AI_BRIDGE.md` - Universal Web AI Frontier Bridge (`engine/browser_bridge/`, `engine/api/routers/browser_bridge.py`, `apps/browser-extension/`): zero-cost, zero-VRAM multi-modal pipeline connecting consumer browser tabs (ChatGPT, Google Gemini, Meta AI, Google Flow / VideoFX) for art, video, screenplays, and multimodal vision checks directly into Script Director, ChronoFlow NLE, Studio Team brains (`Backend.WEB_BRIDGE`), and `tools/reels/frontier_reel.py`.
 - Code map: `engine/anime/review/` (anime), `engine/original/` (stories), `engine/youtube/` (OAuth + upload), `engine/comfyui/`
@@ -48,6 +56,9 @@ episodes and original stories into narrated YouTube videos. Everything runs on t
   prompts (shot director -> prompt composer); do not hand-write prompts per story. The agent guides and corrects the tool.
 - **Rights.** Never download or scrape from piracy sites. The rights gate must stay (UNKNOWN is refused); no Content-ID evasion.
   Anime reviews keep clips short and capped, narration is the main content.
+- **Picture models.** Stills are drawn with Z-Image Turbo (`zimage_turbo`) or HiDream-I1 Fast (`hidream_i1_fast`).
+  MiniMax-H3-Image (`minimax_h3_image_edit`) and Qwen Image 2.1 must not be used to draw stills at all
+  (licence; owner, 2026-12-04).
 - **Publishing.** YouTube uploads are PRIVATE by default; public or scheduled releases need explicit confirmation; "made for kids" is
   the owner's declaration and has no default. Never commit secrets (OAuth client secret and tokens live in the app-data config).
 - Downloads of models/files need the owner's approval with the exact file, size and source first.
@@ -60,3 +71,11 @@ episodes and original stories into narrated YouTube videos. Everything runs on t
   hard requirements, and surface low confidence instead of hiding it.
 - Not done yet: Shorts (vertical cut), channel watermark on original-story videos, FLUX face-pinning, real-anime and Japanese-audio runs,
   a listening test of the voices, opening the desktop UI in a real window.
+
+
+## Game Music Default — ACE-Step 1.5 (`acestep-v15-sft`)
+
+- **Default Music Generator**: All game BGM generation (`generate_game_music`, `ACEStepProvider`, `/api/game-assets/generate-music`, MCP `panelflow_generate_game_music`, and `studio_audio`) defaults to **ACE-Step 1.5 SFT** (`model="acestep-v15-sft"`, `inference_steps=50`, `use_adg=True`, `guidance_scale=7.5`, `thinking=True` with `acestep-5Hz-lm-1.7B` CoT planning + `lyrics` structure support) installed at `D:\Tools\ACE-Step-1.5\checkpoints\`.
+- **Fast Draft Override**: `acestep-v15-turbo` (`inference_steps=8`) is optional only for rapid scratch previews (`ACESTEP_ON_DEMAND_MODEL_LOAD=true` is enabled when `ACEStepProvider` starts the daemon). Do not make `acestep-v15-turbo` the default.
+- **Prompt Hygiene for Game Loops**: Prefer warm, cohesive, loop-friendly prompts (`warm cello, soft cathedral choir hum, gentle frame drum, smooth analog synth pad`). Avoid descriptors such as `harsh`, `screech`, `dissonant`, `aggressive`, or `steam hiss`, which push high-frequency energy above 2–3 kHz.
+- **Mastering & QA**: Always master BGM/ambience `.ogg` loops with `master_game_audio` (`-14.0 LUFS`, `true_peak_db <= -1.0 dBTP`, `loop_delta <= 0.05`, `44100 Hz`) and validate via `panelflow_game_audio_qa`.

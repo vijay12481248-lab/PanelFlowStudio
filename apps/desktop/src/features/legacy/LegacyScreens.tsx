@@ -69,10 +69,20 @@ export const WebBridgeRoute: React.FC = () => {
   return <ChronoFlowScreen project={null} jobId={null} tab="web-bridge" story={null} onBack={() => navigate(paths.create())} />;
 };
 
-/** Unified Cross-Provider Chat with synced Context Memory & Auto-Failover. */
+/** Unified Cross-Provider AI Studio (standalone #ucShell chat UI with Profiles & Agentic Extension Control). */
 export const UnifiedChatRoute: React.FC = () => {
   const navigate = useNavigate();
-  return <ChronoFlowScreen project={null} jobId={null} tab="unified-chat" story={null} onBack={() => navigate(paths.create())} />;
+  return (
+    <ChronoFlowScreen
+      project={null}
+      jobId={null}
+      tab="unified-chat"
+      story={null}
+      standalone
+      onBack={() => navigate(paths.home())}
+      onNavigate={(to) => navigate(to)}
+    />
+  );
 };
 
 export const EditorRoute: React.FC = () => {

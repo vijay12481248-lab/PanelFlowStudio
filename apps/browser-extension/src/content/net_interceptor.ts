@@ -12,7 +12,9 @@
     "/backend-api/conversation",
     "/backend-api/f/conversation",
     "StreamGenerate",
+    "BardFrontendService",
     "batchexecute",
+    "processSession",
     "/completion",
     "/api/v0/chat/completion",
     "/rest/sse/perplexity_ask",
@@ -42,10 +44,40 @@
     "sentry",
     "analytics",
     "log_event",
+    "play.google.com/log",
+    "googleadservices.com",
+    "pagead/",
+    "ga-audiences",
+    "doubleclick.net",
+    "gemini.gstatic.com",
+    "youtube.com/api/stats",
     ".woff",
     ".css",
     ".js",
   ];
+
+  const GEMINI_NOISE_RPCIDS = new Set([
+    "ESY5D",
+    "PCck7e",
+    "MyzX6c",
+    "VxUbXb",
+    "aPya6c",
+    "otAQ7b",
+    "o30O0e",
+    "K4WWud",
+    "e9Ptnb",
+    "MaZiqc",
+  ]);
+
+  function getQueryParam(url: string, key: string): string {
+    try {
+      const parsed = new URL(url, window.location.origin);
+      return parsed.searchParams.get(key) || "";
+    } catch {
+      const m = new RegExp(`[?&]${key}=([^&#]*)`).exec(url);
+      return m ? decodeURIComponent(m[1]) : "";
+    }
+  }
 
   function isResponsibleApiUrl(url: string): boolean {
     if (!url) return false;
@@ -121,6 +153,43 @@
       if (latestPartsText.length >= assembled.trim().length && latestPartsText) return latestPartsText;
       if (assembled.trim()) return assembled.trim();
     }
+
+    // 2. Google Gemini Wiz / StreamGenerate chunked JSON (`)]}'` anti-XSSI prefix + length-prefixed arrays)
+    if (url.includes("StreamGenerate") || url.includes("BardFrontendService")) {
+      const cleaned = raw.replace(/^\)\]\}['"\s]*/, "");
+      const candidateTexts: string[] = [];
+      for (const line of cleaned.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed || /^\d+$/.test(trimmed)) continue;
+        if (!trimmed.startsWith("[")) continue;
+        try {
+          const parsed = JSON.parse(trimmed);
+          const stack: any[] = [parsed];
+          while (stack.length > 0) {
+            const node = stack.pop();
+            if (typeof node === "string") {
+              if (
+                node.length >= 20 &&
+                !node.startsWith("http") &&
+                !node.startsWith("rc_") &&
+                !node.startsWith("c_") &&
+                !node.startsWith("r_") &&
+                !node.includes("BardChatUi")
+              ) {
+                candidateTexts.push(node);
+              }
+            } else if (Array.isArray(node)) {
+              for (const item of node) stack.push(item);
+            }
+          }
+        } catch {}
+      }
+      if (candidateTexts.length > 0) {
+        // Return longest coherent text block from the latest chunks
+        candidateTexts.sort((a, b) => b.length - a.length);
+        return candidateTexts[0].trim();
+      }
+    }
     return "";
   }
 
@@ -163,10 +232,43 @@
   function emitApiEvent(url: string, method: string, status: number, rawBody: string): void {
     try {
       const endpoint = url.split("?")[0].slice(-120);
+      const rpcId = url.includes("batchexecute") ? getQueryParam(url, "rpcids") : "";
+      const isSessionTerminate = url.includes("processSession") && getQueryParam(url, "TYPE") === "terminate";
+      const isProcessSession = url.includes("processSession");
+      const isNoiseRpc =
+        Boolean(rpcId && rpcId.split(",").every((id) => GEMINI_NOISE_RPCIDS.has(id.trim()))) ||
+        (isProcessSession && !isSessionTerminate);
+
       const mediaUrls = rawBody ? extractMediaUrls(rawBody) : [];
-      const isPostStream = method.toUpperCase() === "POST" && rawBody.includes("data:");
-      const text = status >= 200 && status < 400 && isPostStream ? tryExtractTextFromSseOrJson(url, rawBody) : "";
       const rl = classifyRateLimit(status, rawBody, endpoint);
+
+      // Skip pure Gemini UI telemetry/sidebar/config RPC noise unless it has media, error, or rate limit
+      if (isNoiseRpc && !rl.isRateLimit && mediaUrls.length === 0 && status >= 200 && status < 400) {
+        return;
+      }
+
+      const isPostStream =
+        method.toUpperCase() === "POST" &&
+        (rawBody.includes("data:") || url.includes("StreamGenerate") || url.includes("BardFrontendService"));
+      const text = status >= 200 && status < 400 && isPostStream ? tryExtractTextFromSseOrJson(url, rawBody) : "";
+
+      const isGeneration =
+        !isProcessSession &&
+        !isNoiseRpc &&
+        (url.includes("StreamGenerate") ||
+          url.includes("BardFrontendService") ||
+          url.includes("/backend-api/conversation") ||
+          url.includes("/backend-api/f/conversation") ||
+          url.includes("/completion") ||
+          url.includes("perplexity_ask") ||
+          url.includes("app-chat/conversations") ||
+          url.includes("aisandbox") ||
+          url.includes("flow.google.com") ||
+          url.includes("video-fx") ||
+          url.includes("/generate") ||
+          Boolean(text) ||
+          mediaUrls.length > 0);
+
       window.postMessage(
         {
           source: "panelflow-net",
@@ -178,6 +280,9 @@
           completedAt: Date.now(),
           text,
           mediaUrls,
+          isGeneration,
+          rpcId: rpcId || undefined,
+          sessionTerminated: isSessionTerminate || undefined,
           isRateLimit: rl.isRateLimit,
           rateLimitReason: rl.rateLimitReason,
           retryAfterSeconds: rl.retryAfterSeconds,

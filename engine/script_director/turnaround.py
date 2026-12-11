@@ -6,7 +6,7 @@ Generates canonical 4-view orthographic character turnaround model sheets:
 3. Profile / Side View (90°)
 4. Back View (180°)
 
-Operates under CFG 1.0 positive-only framing rules (crucial for HiDream & Z-Image Turbo),
+Operates under positive-only framing rules (Z-Image Turbo is a CFG-1-style model),
 slices sheets into discrete high-resolution view crops, and registers consistency tags.
 """
 from __future__ import annotations
@@ -60,7 +60,7 @@ def build_turnaround_prompt(
 ) -> Tuple[str, str]:
     """Compiles positive-only prompt for a 4-view horizontal character turnaround sheet.
     
-    CFG 1.0 safe: returns empty negative prompt for HiDream/Z-Image Turbo.
+    CFG 1.0 safe: returns an empty negative prompt for Z-Image Turbo.
     """
     clean_sig = _sanitize_positive_prompt(character.visual_signature)
     

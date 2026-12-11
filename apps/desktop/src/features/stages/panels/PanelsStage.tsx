@@ -21,6 +21,7 @@ import { useFollowedJob } from "../kit/useFollowedJob";
 import { useHistoryMoves } from "../kit/useHistoryMoves";
 import { isTyping } from "../kit/typing";
 import { AddPanelDialog } from "./AddPanelDialog";
+import { CieReviewPanel, cieKeys } from "./CieReviewPanel";
 import { ContentCleanup, type Review } from "./ContentCleanup";
 import { DetectAndReview } from "./DetectReviewControl";
 import { PageStrip } from "./PageStrip";
@@ -78,6 +79,8 @@ export const PanelsStage: React.FC<PanelsStageProps> = ({ project, onConfirmed, 
   const [blurBuster, setBlurBuster] = React.useState(() => Date.now()); // the blur state of panels: changes after any blur or restore
   const [confirming, setConfirming] = React.useState(false);
   const [detectingPage, setDetectingPage] = React.useState(false);
+  const [cieMode, setCieMode] = React.useState(false);
+  const [cieBusy, setCieBusy] = React.useState<"all" | "page" | null>(null);
   const busy = React.useRef(false);
 
   const activePage: Page | undefined = pages[Math.min(pageIndex, Math.max(0, pages.length - 1))];
@@ -108,6 +111,7 @@ export const PanelsStage: React.FC<PanelsStageProps> = ({ project, onConfirmed, 
       if (job.status === "SUCCEEDED") {
         void reloadPanels();
         void queryClient.invalidateQueries({ queryKey: stageKeys.pages(project.id) });
+        if (activePage) void queryClient.invalidateQueries({ queryKey: cieKeys.page(project.id, activePage.id) });
         setCacheBuster(Date.now());
         setCropBuster(Date.now());
         toast.show(detecting ? "Panels detected." : "Pages normalized.");
@@ -149,6 +153,43 @@ export const PanelsStage: React.FC<PanelsStageProps> = ({ project, onConfirmed, 
       setError("Couldn't detect the panels on this page. Check that the engine is running, then try again.");
       reportError({ title: "Panel Detection Failed", message: "Error running automatic panel extraction.", severity: "error", source: "pipeline", projectId: project.id, jobType: "PANEL_DETECTION", rawDetails: err });
     } finally { busy.current = false; setDetectingPage(false); }
+  };
+
+  const detectWithCie = async (scope: "all" | "page") => {
+    if (busy.current || followed.active) return;
+    if (scope === "page" && !activePage) return;
+    busy.current = true;
+    setCieBusy(scope);
+    setError(null);
+    try {
+      if (scope === "all") {
+        const started = await api.detectPanels(project.id, "vertical", 0.02, { engine: "cie", detector: "auto", replace: true });
+        followed.follow(started.job_id);
+      } else {
+        const started = await api.detectCiePage(project.id, activePage!.id, { detector: "auto", reading_mode: "vertical", replace: true });
+        followed.follow(started.job_id);
+      }
+    } catch (err: any) {
+      setError(refusal("Couldn't start Comic Intelligence detection.", err, "Check that the engine is running, then try again."));
+      reportError({ title: "Comic Intelligence Failed", message: "The detector did not start.", severity: "error", source: "pipeline", projectId: project.id, rawDetails: err });
+    } finally { busy.current = false; setCieBusy(null); }
+  };
+
+  const savePolygon = async (id: string, points: Array<{ x: number; y: number }>) => {
+    const panel = panels.find((entry) => entry.id === id);
+    if (!panel) return;
+    try {
+      await api.updatePanelShape(project.id, panel.id, {
+        x: panel.x, y: panel.y, width: panel.width, height: panel.height,
+        polygon_json: JSON.stringify(points.map((point) => [Math.round(point.x), Math.round(point.y)])),
+        panel_type: panel.panel_type ?? "STANDARD",
+      });
+      await reloadPanels();
+      history.refresh();
+      setCropBuster(Date.now());
+    } catch (err) {
+      setError(refusal("Couldn't save the polygon. Undo is available.", err));
+    }
   };
 
   const confirm = async () => {
@@ -230,6 +271,17 @@ export const PanelsStage: React.FC<PanelsStageProps> = ({ project, onConfirmed, 
     const tone = mergeIds.includes(p.id) ? "warn" : (panelStatus(p.status).tone as CanvasBox["tone"]);
     return { id: p.id, box: draft[p.id] ?? { x: p.x, y: p.y, w: p.width, h: p.height }, label: `Panel ${p.page_sequence}`, tone, locked: p.status === "IGNORED" };
   });
+  const polygons = React.useMemo(() => {
+    const result: Record<string, Array<{ x: number; y: number }>> = {};
+    for (const panel of pagePanels) {
+      if (!panel.polygon_json) continue;
+      try {
+        const points = JSON.parse(panel.polygon_json) as Array<[number, number]>;
+        result[panel.id] = points.map(([x, y]) => ({ x, y }));
+      } catch { /* a malformed polygon is ignored on screen; the QA row still reports */ }
+    }
+    return result;
+  }, [pagePanels]);
   const statusChip = confirmed ? <Chip tone="ok">Confirmed</Chip> : panels.length > 0 ? <Chip tone="accent">Needs confirming</Chip> : <Chip>No panels</Chip>;
   const failure = error ?? editing.error;
 
@@ -264,6 +316,11 @@ export const PanelsStage: React.FC<PanelsStageProps> = ({ project, onConfirmed, 
         <Button variant="secondary" size="sm" disabled={followed.active} title="Pages with manual edits, approved panels or panels linked to video scenes are preserved" onClick={() => (panels.length > 0 ? setConfirmDetect(true) : void detect())}>Detect panels</Button>
         <Button variant="secondary" size="sm" loading={detectingPage} disabled={followed.active || !activePage} onClick={() => void detectThisPage()}>Detect this page</Button>
         <Button variant="secondary" size="sm" disabled={panels.length === 0} title="Blur the same area on every panel, for example a site watermark" onClick={() => setBatchOpen(true)}>Blur on every panel</Button>
+        <div className="flex flex-wrap items-center gap-2 rounded-ctl border border-edge px-3 py-2">
+          <Switch checked={cieMode} onCheckedChange={setCieMode} label="Comic Intelligence" />
+          <Button variant="primary" size="sm" loading={cieBusy === "all"} disabled={followed.active} title="Detect panels across the chapter strip in overlapping windows, with QA" onClick={() => void detectWithCie("all")}>Detect with CIE</Button>
+          <Button variant="secondary" size="sm" loading={cieBusy === "page"} disabled={followed.active || !activePage} onClick={() => void detectWithCie("page")}>CIE: this page</Button>
+        </div>
       </GlassPanel>
 
       {!gate.ok && pages.length > 0 && <p className="text-sm text-warn">{gate.reason}</p>}
@@ -312,11 +369,24 @@ export const PanelsStage: React.FC<PanelsStageProps> = ({ project, onConfirmed, 
                     onCommit={(id, box) => void commitMove(id, box)}
                     onDraw={(box) => { setDrawMode(false); void addBox(activePage.id, box); }}
                     onImageSize={(w, h) => setLoaded({ pageId: activePage.id, w, h })}
+                    polygons={cieMode ? polygons : undefined}
+                    onPolygonCommit={(id, points) => void savePolygon(id, points)}
                   />
                 )}
               </div>
             </div>
             <div className="grid min-w-0 content-start gap-4">
+              {cieMode && activePage && (
+                <CieReviewPanel
+                  project={project}
+                  pageId={activePage.id}
+                  panels={pagePanels}
+                  selectedId={selectedId}
+                  onSelect={(id) => setSelectedId(id)}
+                  onChanged={() => { void reloadPanels(); setCropBuster(Date.now()); history.refresh(); }}
+                  onOpenTimeline={() => onOpenStoryEditor(project)}
+                />
+              )}
               {selected && (
                 <PanelInspector
                   projectId={project.id}

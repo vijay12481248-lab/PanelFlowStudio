@@ -16,7 +16,7 @@ const DOCK_ITEMS: DockItem[] = [
   { id: "home", label: "Home", icon: <Home size={20} />, href: paths.home() },
   { id: "projects", label: "Projects", icon: <FolderKanban size={20} />, href: paths.projects() },
   { id: "create", label: "Create", icon: <Sparkles size={20} />, href: paths.create() },
-  { id: "team", label: "Team", icon: <Users size={20} />, href: paths.team() },
+  { id: "ai-studio", label: "AI Studio", icon: <Users size={20} />, href: paths.aiStudio() },
   { id: "jobs", label: "Jobs", icon: <Activity size={20} />, href: paths.jobs() },
   { id: "library", label: "Library", icon: <BookOpen size={20} />, href: paths.library() },
   { id: "settings", label: "Settings", icon: <SlidersHorizontal size={20} />, href: paths.settings() },
@@ -27,6 +27,7 @@ export function isImmersive(pathname: string): boolean {
   return (
     pathname.startsWith("/editor/") ||
     pathname.startsWith("/create/chronoflow") ||
+    pathname.startsWith("/ai-studio") ||
     pathname.startsWith("/create/unified-chat") ||
     pathname === "/unified-chat" ||
     pathname.startsWith("/create/web-bridge") ||
@@ -38,6 +39,7 @@ export function isImmersive(pathname: string): boolean {
 function activeDockId(pathname: string): string {
   const segment = pathname.split("/")[1];
   if (segment === "editor") return "projects";
+  if (segment === "unified-chat" || pathname === "/create/unified-chat") return "ai-studio";
   return DOCK_ITEMS.some((item) => item.id === segment) ? segment : "home";
 }
 

@@ -22,12 +22,12 @@ import json
 import logging
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from .agents import AGENTS, AgentDef
 from .approvals import agent_context
 from .bus import MessageBus
-from .schemas import AllBrainsFailed, BrainError, BrainRequest
+from .schemas import AllBrainsFailed, BrainError, BrainRequest, BrainSchemaError
 from .tools import ToolArgError, ToolContext, ToolError, ToolRegistry, cap_result, validate_args
 
 log = logging.getLogger("panelflow.studio_team.runtime")
@@ -35,18 +35,30 @@ log = logging.getLogger("panelflow.studio_team.runtime")
 ACTION_SCHEMA = {
     "type": "object",
     "properties": {
-        "action": {"type": "string", "enum": ["tool", "final"]},
+        "action": {"type": "string", "enum": ["tool", "batch", "final"]},
         "name": {"type": "string"},
         "args": {"type": "object"},
+        "actions": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "args": {"type": "object"},
+                },
+                "required": ["name"],
+            },
+        },
         "result": {"type": "string"},
     },
     "required": ["action"],
 }
 
 PROTOCOL = (
-    'Reply with ONE JSON object and nothing else. To use a tool: {"action":"tool","name":"<tool>","args":{...}}. '
-    'When the task is done: {"action":"final","result":"<short answer>"}. One tool per reply; its output comes '
-    "back as an OBSERVATION. Use only these tools:\n"
+    'Reply with ONE JSON object and nothing else. '
+    'Single tool: {"action":"tool","name":"<tool>","args":{...}}. '
+    'Multiple tools in sequence: {"action":"batch","actions":[{"name":"<tool>","args":{...}},...]}. '
+    'When completely done & verified: {"action":"final","result":"<summary>"}. Use only these tools:\n'
 )
 
 DEFAULT_MAX_STEPS = 8
@@ -54,6 +66,20 @@ MAX_INVALID_IN_A_ROW = 2
 TOOL_TIMEOUT_SECONDS = 120
 KEEP_FULL_STEPS = 3
 _SAFE_MESSAGE_ERRORS = (ToolError, ValueError, PermissionError)
+_MUTATING_TOOLS = frozenset({
+    "fs_write",
+    "fs_batch_write",
+    "fs_patch",
+    "fs_mkdir",
+    "fs_move",
+    "fs_delete",
+    "game_write_file",
+    "game_batch_write",
+    "game_patch_file",
+    "game_mkdir",
+    "game_move",
+    "game_delete",
+})
 
 
 @dataclass
@@ -96,14 +122,23 @@ class AgentRuntime:
 
     # ----- prompt -----
 
-    def _system(self, agent: AgentDef) -> str:
-        return agent.system_prompt + "\n\n" + PROTOCOL + self._registry.catalog(agent.tools)
+    def _system(
+        self,
+        agent: AgentDef,
+        *,
+        allowed_tools: Optional[Tuple[str, ...]] = None,
+        compact_tools: bool = False,
+    ) -> str:
+        names = allowed_tools if allowed_tools is not None else agent.tools
+        cat = self._registry.compact_catalog(names) if compact_tools else self._registry.catalog(names)
+        return agent.system_prompt + "\n\n" + PROTOCOL + cat
 
     @staticmethod
-    def _prompt(task: str, history: List[dict]) -> str:
+    def _prompt(task: str, history: List[dict], *, keep_full_steps: int = KEEP_FULL_STEPS) -> str:
         lines = [f"TASK: {task}"]
+        keep_n = max(1, int(keep_full_steps))
         for i, step in enumerate(history):
-            recent = i >= len(history) - KEEP_FULL_STEPS
+            recent = i >= len(history) - keep_n
             lines.append(f"STEP {step['n']}: {step['call']}")
             lines.append(f"OBSERVATION: {step['obs'] if recent else '(older output omitted)'}")
         lines.append("Your next reply (one JSON object):")
@@ -137,13 +172,31 @@ class AgentRuntime:
         escalate_reason: Optional[str] = None,
         memory_thread_id: Optional[str] = None,
         memory_project_id: Optional[str] = None,
+        tools_override: Optional[Tuple[str, ...]] = None,
+        compact_tools: bool = False,
+        keep_full_steps: Optional[int] = None,
+        max_invalid_in_a_row: Optional[int] = None,
+        require_mutation: bool = False,
+        on_step: Optional[Callable[[StepRecord, Dict[str, Any]], Awaitable[None] | None]] = None,
     ) -> RunResult:
         agent = self._agents.get(agent_id)
         if agent is None:
             raise ValueError(f"unknown agent {agent_id!r}")
-        cap = max(1, int(max_steps if max_steps is not None else self._default_max_steps))
+        eff_steps = max_steps if max_steps is not None else (
+            agent.max_steps if getattr(agent, "max_steps", None) is not None else self._default_max_steps
+        )
+        cap = max(1, int(eff_steps))
+        eff_max_invalid = max(1, int(max_invalid_in_a_row)) if max_invalid_in_a_row is not None else MAX_INVALID_IN_A_ROW
+        effective_tools: Tuple[str, ...] = (
+            tuple(t for t in tools_override if t in agent.tools)
+            if tools_override is not None
+            else tuple(agent.tools)
+        )
+        if not effective_tools:
+            effective_tools = tuple(agent.tools)
         ctx = ToolContext(agent_id, channel_id or "unassigned", work_order_id, stage_key)
-        system = self._system(agent)
+        system = self._system(agent, allowed_tools=effective_tools, compact_tools=compact_tools)
+        eff_keep_steps = KEEP_FULL_STEPS if keep_full_steps is None else max(1, int(keep_full_steps))
         if memory_thread_id or memory_project_id:
             from .memory_tools import build_agent_memory_preamble  # noqa: PLC0415
 
@@ -157,11 +210,14 @@ class AgentRuntime:
         out = RunResult(status="step_cap")
         gated = contains_rights_gated
         invalid_streak = 0
+        mutated_count = 0
+        premature_final_nudges = 0
+        can_mutate = any(t in _MUTATING_TOOLS for t in effective_tools)
         started = time.monotonic()
 
         for n in range(1, cap + 1):
             req = BrainRequest(
-                agent_id=agent_id, prompt=self._prompt(task, history), system=system, output_schema=ACTION_SCHEMA,
+                agent_id=agent_id, prompt=self._prompt(task, history, keep_full_steps=eff_keep_steps), system=system, output_schema=ACTION_SCHEMA,
                 brief_id=brief_id, channel_id=channel_id, temperature=0.0,
                 contains_rights_gated=gated, max_tokens=max_tokens,
             )
@@ -174,11 +230,18 @@ class AgentRuntime:
             except BrainError as exc:
                 text = str(exc) or type(exc).__name__
                 tried = [r for r in getattr(exc, "reasons", []) if not r.endswith((": cloud_not_allowed", ": rights_gated"))]
-                not_json = isinstance(exc, AllBrainsFailed) and bool(tried) and all("not a JSON object" in r for r in tried)
-                if not_json:  # every target answered, none with JSON: the model's fault; costs a step
+                not_json = isinstance(exc, BrainSchemaError) or (
+                    isinstance(exc, AllBrainsFailed) and bool(tried) and all("JSON object" in r for r in tried)
+                )
+                if not_json:  # model replied with prose instead of JSON: nudge continuously instead of quitting!
                     step.note = "reply was not a JSON object"
-                    observation = "ERROR: your reply was not a single JSON object. Reply with exactly one JSON object."
-                    call_text = "(invalid reply)"
+                    observation = (
+                        "CONTINUATION REQUIRED: Your reply was prose instead of valid action JSON. "
+                        "Do NOT stop or print guides/code in text. Reply ONLY with one JSON object: "
+                        '{"action":"tool","name":"fs_batch_write","args":{"files":[...]}} '
+                        'or {"action":"batch","actions":[...]} or {"action":"final","result":"..."}.'
+                    )
+                    call_text = "(non-JSON reply; re-prompting)"
                 else:
                     out.status, out.error = "error", text[:200]
                     out.steps.append(step)
@@ -190,18 +253,69 @@ class AgentRuntime:
                 data = brain.data
                 action = data.get("action") if isinstance(data, dict) else None
                 if action == "final" and "result" in data:
-                    step.action = "final"
-                    out.status, out.result = "final", data["result"]
-                    out.steps.append(step)
-                    break
-                if action == "tool":
+                    if require_mutation and can_mutate and mutated_count == 0 and premature_final_nudges < 2 and n < cap:
+                        premature_final_nudges += 1
+                        step.note = "premature final blocked (no files written yet)"
+                        observation = (
+                            "STOP BLOCKED: You tried to finish without creating or updating any workspace files yet. "
+                            "Do NOT output plans or code in chat. Execute real workspace tool calls now "
+                            "(fs_mkdir / fs_batch_write / game_batch_write / send_message), verify the result, then return final."
+                        )
+                        call_text = "(premature final nudged)"
+                    else:
+                        step.action = "final"
+                        out.status, out.result = "final", data["result"]
+                        out.steps.append(step)
+                        break
+                elif action == "batch" and isinstance(data.get("actions"), list) and data["actions"]:
+                    batch_items = data["actions"][:8]
+                    batch_obs: List[str] = []
+                    any_ran = False
+                    last_tool_name: Optional[str] = None
+                    for item in batch_items:
+                        if not isinstance(item, dict):
+                            continue
+                        b_name = item.get("name")
+                        b_args = item.get("args", {})
+                        spec = self._registry.get(b_name) if isinstance(b_name, str) else None
+                        if spec is None or b_name not in effective_tools:
+                            batch_obs.append(f"{b_name}: ERROR tool unavailable")
+                            continue
+                        try:
+                            validate_args(spec.params, b_args)
+                        except ToolArgError as exc:
+                            batch_obs.append(f"{b_name}: ERROR bad args ({exc})")
+                            continue
+                        any_ran = True
+                        last_tool_name = b_name
+                        if spec.rights_gated_output:
+                            gated = True
+                        try:
+                            res_b = await self._call_tool(spec, ctx, b_args)
+                            if b_name in _MUTATING_TOOLS:
+                                mutated_count += 1
+                            batch_obs.append(f"{b_name}: {cap_result(res_b, max(400, spec.max_result_chars // 2))}")
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as exc:  # noqa: BLE001
+                            step.ok = False
+                            batch_obs.append(f"{b_name}: ToolError {type(exc).__name__}")
+                    if any_ran:
+                        step.action = "tool"
+                        step.tool = last_tool_name
+                        call_text = f"batch ({len(batch_items)} actions)"
+                        observation = "\n".join(batch_obs)[:3200]
+                    else:
+                        step.note = "empty or invalid batch"
+                        observation = "ERROR: batch contained no valid available tool calls."
+                elif action == "tool":
                     name = data.get("name")
                     spec = self._registry.get(name) if isinstance(name, str) else None
                     args = data.get("args", {})
                     step.tool = name if isinstance(name, str) and spec is not None else None
-                    if spec is None or name not in agent.tools:
+                    if spec is None or name not in effective_tools:
                         step.note = "tool not available to this agent"
-                        observation = f"ERROR: tool {str(name)[:40]!r} is not available. Your tools: {', '.join(agent.tools)}."
+                        observation = f"ERROR: tool {str(name)[:40]!r} is not available. Your tools: {', '.join(effective_tools)}."
                     else:
                         try:
                             validate_args(spec.params, args)
@@ -215,6 +329,8 @@ class AgentRuntime:
                                 gated = True  # before the call: even this tool's error text must not reach a cloud brain
                             try:
                                 result = await self._call_tool(spec, ctx, args)
+                                if name in _MUTATING_TOOLS:
+                                    mutated_count += 1
                                 observation = cap_result(result, spec.max_result_chars)
                             except asyncio.CancelledError:
                                 raise
@@ -229,14 +345,30 @@ class AgentRuntime:
                                 observation = f"ToolError: {detail}"
                 else:
                     step.note = "unknown or incomplete action"
-                    observation = 'ERROR: "action" must be "tool" (with name and args) or "final" (with result).'
+                    observation = 'ERROR: "action" must be "tool" (with name and args), "batch" (with actions), or "final" (with result).'
                 if not call_text:
                     call_text = "(invalid action)"
 
             out.steps.append(step)
+            if on_step is not None:
+                try:
+                    info = {
+                        "step": n,
+                        "max_steps": cap,
+                        "action": step.action,
+                        "tool": step.tool,
+                        "ok": step.ok,
+                        "note": step.note or "",
+                        "call": call_text[:180],
+                    }
+                    maybe = on_step(step, info)
+                    if inspect.isawaitable(maybe):
+                        await maybe
+                except Exception:
+                    pass
             if step.action == "invalid":
                 invalid_streak += 1
-                if invalid_streak >= MAX_INVALID_IN_A_ROW:
+                if invalid_streak >= eff_max_invalid:
                     out.status = "invalid_action"
                     break
             else:
