@@ -1214,5 +1214,91 @@
       "multiple_of": 16
     },
     "notes": "Z-Image Turbo + trained gamedev_art LoRA + ControlNet Union 2.1 (8-step) for pose/edge/depth-guided 2D sprite sheets and platforms."
+  },
+  {
+    "id": "zimage_character_pose",
+    "purpose": "game_asset_generation",
+    "filename": "zimage_character_pose.api.json",
+    "sha256": "581cd3e89d931e15f023804cfbe076e5302373ae6f286d631254bdee3559f15f",
+    "requires_gpu": true,
+    "gpu_vram_mb": 14000,
+    "model_files": [
+      "z_image_turbo_int8_convrot.safetensors",
+      "Z-Image-Turbo-Fun-Controlnet-Union-2.1-2602-8steps.safetensors",
+      "qwen_3_4b.safetensors",
+      "ae.safetensors"
+    ],
+    "required_nodes": [
+      "CLIPLoader",
+      "CLIPTextEncode",
+      "ConditioningZeroOut",
+      "EmptyImage",
+      "GetImageSize",
+      "ImageCrop",
+      "ImagePadForOutpaint",
+      "ImageStitch",
+      "KSampler",
+      "LoadImage",
+      "ModelPatchLoader",
+      "ModelSamplingAuraFlow",
+      "ResizeAndPadImage",
+      "SaveImage",
+      "SetLatentNoiseMask",
+      "StringConcatenate",
+      "UNETLoader",
+      "VAEDecode",
+      "VAEEncode",
+      "VAELoader",
+      "ZImageFunControlnet"
+    ],
+    "patch_slots": {
+      "prompt": {
+        "node_id": "16",
+        "input": "string_b",
+        "class_type": "StringConcatenate"
+      },
+      "seed": {
+        "node_id": "21",
+        "input": "seed",
+        "class_type": "KSampler"
+      },
+      "width": {
+        "node_id": "8",
+        "input": "target_width",
+        "class_type": "ResizeAndPadImage"
+      },
+      "height": {
+        "node_id": "8",
+        "input": "target_height",
+        "class_type": "ResizeAndPadImage"
+      },
+      "reference_image": {
+        "node_id": "5",
+        "input": "image",
+        "class_type": "LoadImage"
+      },
+      "reference_image_b": {
+        "node_id": "6",
+        "input": "image",
+        "class_type": "LoadImage"
+      },
+      "control_weight": {
+        "node_id": "14",
+        "input": "strength",
+        "class_type": "ZImageFunControlnet"
+      },
+      "filename_prefix": {
+        "node_id": "24",
+        "input": "filename_prefix",
+        "class_type": "SaveImage"
+      }
+    },
+    "dimension_policy": {
+      "mode": "exact",
+      "min": 512,
+      "max": 1024,
+      "multiple_of": 16
+    },
+    "notes": "Draws the character of the first reference (opaque, plain background) in the pose of the second (a pose map on black). Reference and map are placed side by side and only the right half is generated, then cropped. No sprite-sheet LoRA: it fills the new half with panels and splatter. Start the prompt with the action (it completes 'right ...'), then describe the character."
   }
 ]

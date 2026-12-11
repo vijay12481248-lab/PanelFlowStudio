@@ -32,11 +32,12 @@ ZIMAGE_WORKFLOW_ID = "zimage_turbo"  # Z-Image Turbo: the text-to-image model.
 ART_WORKFLOW_ID = ZIMAGE_WORKFLOW_ID
 GAME_SPRITE_WORKFLOW_ID = "zimage_gamedev_sprites"  # Z-Image Turbo + trained game-dev sprite/platform LoRA
 GAME_CONTROLNET_WORKFLOW_ID = "zimage_gamedev_controlnet"  # Z-Image Turbo + game-dev LoRA + ControlNet Union 2.1
+CHARACTER_POSE_WORKFLOW_ID = "zimage_character_pose"  # references [character, pose map]: that character in that pose
 # Retired 2026-11-16 (non-commercial licence). The id survives only so old requests get a clear answer.
 LEGACY_QWEN_WORKFLOW_ID = "qwen_image_21"
 EDIT_WORKFLOW_ID = "zimage_edit"  # Z-Image image-to-image: the prompt describes the finished picture
 # What an image job may run. Z-Image Turbo is the default everywhere.
-IMAGE_WORKFLOW_IDS = (ART_WORKFLOW_ID, EDIT_WORKFLOW_ID, GAME_SPRITE_WORKFLOW_ID, GAME_CONTROLNET_WORKFLOW_ID)
+IMAGE_WORKFLOW_IDS = (ART_WORKFLOW_ID, EDIT_WORKFLOW_ID, GAME_SPRITE_WORKFLOW_ID, GAME_CONTROLNET_WORKFLOW_ID, CHARACTER_POSE_WORKFLOW_ID)
 REFINE_RETIRED = ("Auto-refine was built on Qwen Image 2.1, which is retired (non-commercial licence); turn it off. "
                   "It stays off until the review -> repair loop is rebuilt on the current art model.")
 
