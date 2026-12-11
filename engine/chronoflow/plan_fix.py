@@ -246,8 +246,8 @@ class Fixer:
         pr = p["production"]
         longest = max([number(t.get("seconds")) or 0 for t in p["takes"]] or [0])
         clip = number(pr.get("clip_seconds"))
-        if clip is None or not 2 <= clip <= 60:
-            clip = min(60.0, max(2.0, longest or 5.0))
+        if clip is None or not 2 <= clip <= 5:
+            clip = min(5.0, max(2.0, clip or longest or 5.0))
             self.note(f'"clip_seconds" was {pr.get("clip_seconds")!r}: set to {tidy_number(clip)}')
         pr["clip_seconds"] = tidy_number(clip) if pr.get("clip_seconds") != tidy_number(clip) else pr["clip_seconds"]
         join = str(pr.get("join") or "").strip().lower()
@@ -321,9 +321,9 @@ class Fixer:
             t["cast"] = cast
         self.text(i, t, names)
         self.narration(t)
-        if t.get("beats") is not None and (number(pr["clip_seconds"]) or 5) < 8:
+        if t.get("beats") is not None:
             del t["beats"]
-            self.note(f"{tid}: removed beats (they are only for clips of 8 seconds or more)")
+            self.note(f"{tid}: removed beats (one clip holds one action)")
 
     def text(self, i: int, t: dict[str, Any], names: list[str]) -> None:
         tid, way = t["id"], ("to the right" if i % 2 == 0 else "to the left")

@@ -258,10 +258,10 @@ def make_clips(story: OriginalStory, ws: Path, ids: list[str] | None = None, tim
             continue
         try:
             spoken = film.voice_shot(story, ws, p, tts, voices)  # the narration wav, padded to a clip length
+            secs = spoken[1] if spoken else film.silent_seconds(p)  # the clip lasts as long as its line
         except ValueError as exc:
             failed.append({"shot": p.id, "error": str(exc)[:200]})
             continue
-        secs = spoken[1] if spoken else film.clip_seconds(p.seconds or film.HOLD.get(p.shot, 3.75))  # the clip lasts as long as its line
         prompt = clip_prompt(story, p, secs)
         seed = int(hashlib.sha256(f"{story.bible.premise.title}|{p.id}|storyboard{f'|retry{attempt}' if attempt else ''}".encode()).hexdigest()[:12], 16)  # a retry is a new seed, nothing else
         sig = hashlib.sha256(f"{prompt}|{seed}|{secs}|{start.stat().st_mtime_ns}|{end.stat().st_mtime_ns}".encode()).hexdigest()[:16]

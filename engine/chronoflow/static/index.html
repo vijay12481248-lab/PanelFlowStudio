@@ -8926,6 +8926,171 @@ The AI Director is adjusting the prompt and rendering in ComfyUI.`);
       loadCanvasImage(mediaSrc(url), filename);
     }
 
+    let currentImgFilename = "zombie_survivor_anchor.jpg";
+    let isDrawing = false;
+    let currentTool = 'brush'; // 'brush' or 'eraser'
+    let currentBrushSize = 30;
+
+    function initCanvas() {
+      canvas = document.getElementById('inpaintCanvas');
+      if (!canvas) return;
+      ctx = canvas.getContext('2d');
+
+      if (!maskCanvas) {
+        maskCanvas = document.createElement('canvas');
+        maskCtx = maskCanvas.getContext('2d');
+      }
+
+      // Seed the history strip once with the default anchor (token-aware)
+      const strip = document.getElementById('imgHistoryStrip');
+      if (strip && !strip.dataset.seeded) {
+        strip.dataset.seeded = '1';
+        const thumb = document.createElement('div');
+        thumb.className = 'thumb-item active';
+        thumb.onclick = () => loadCanvasImage('/inputs/zombie_survivor_anchor.jpg', 'zombie_survivor_anchor.jpg');
+        thumb.innerHTML = `<img src="${mediaSrc('/inputs/zombie_survivor_anchor.jpg')}" alt="Zombie Anchor">`;
+        strip.prepend(thumb);
+      }
+
+      setupCanvasEvents();
+      if (!currentImgObj) {
+        loadCanvasImage('/inputs/zombie_survivor_anchor.jpg', 'zombie_survivor_anchor.jpg');
+      }
+    }
+
+    function setupCanvasEvents() {
+      const container = document.getElementById('canvasContainer');
+      const cursor = document.getElementById('brushCursor');
+
+      container.onmouseenter = () => { cursor.style.display = 'block'; };
+      container.onmouseleave = () => { cursor.style.display = 'none'; isDrawing = false; };
+      container.onmousemove = (e) => {
+        const rect = container.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        cursor.style.left = `${x}px`;
+        cursor.style.top = `${y}px`;
+
+        if (isDrawing && canvas) {
+          const cRect = canvas.getBoundingClientRect();
+          const canvasX = (e.clientX - cRect.left) * (canvas.width / cRect.width);
+          const canvasY = (e.clientY - cRect.top) * (canvas.height / cRect.height);
+          drawMaskStroke(canvasX, canvasY);
+        }
+      };
+
+      container.onmousedown = (e) => {
+        isDrawing = true;
+        if (canvas) {
+          const cRect = canvas.getBoundingClientRect();
+          const canvasX = (e.clientX - cRect.left) * (canvas.width / cRect.width);
+          const canvasY = (e.clientY - cRect.top) * (canvas.height / cRect.height);
+          drawMaskStroke(canvasX, canvasY);
+        }
+      };
+
+      window.addEventListener('mouseup', () => { isDrawing = false; });
+    }
+
+    function updateBrushSize(val) {
+      currentBrushSize = parseInt(val);
+      document.getElementById('brushSizeVal').textContent = `${val}px`;
+      const cursor = document.getElementById('brushCursor');
+      cursor.style.width = `${val}px`;
+      cursor.style.height = `${val}px`;
+    }
+
+    function setCanvasTool(tool) {
+      currentTool = tool;
+      document.getElementById('btnToolBrush').classList.toggle('active', tool === 'brush');
+      document.getElementById('btnToolEraser').classList.toggle('active', tool === 'eraser');
+    }
+
+    function loadCanvasImage(url, filename) {
+      currentImgFilename = filename;
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        currentImgObj = img;
+        canvas.width = img.naturalWidth || 1344;
+        canvas.height = img.naturalHeight || 768;
+
+        maskCanvas.width = canvas.width;
+        maskCanvas.height = canvas.height;
+        maskCtx.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
+
+        redrawCanvas();
+        updateBrushSize(currentBrushSize);
+      };
+      img.src = mediaSrc(url);
+    }
+
+    function redrawCanvas() {
+      if (!ctx || !currentImgObj) return;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(currentImgObj, 0, 0, canvas.width, canvas.height);
+
+      // Draw semi-transparent crimson overlay where mask exists
+      ctx.save();
+      ctx.globalAlpha = 0.55;
+      ctx.drawImage(maskCanvas, 0, 0);
+      ctx.restore();
+    }
+
+    function drawMaskStroke(x, y) {
+      if (!maskCtx) return;
+      maskCtx.save();
+      if (currentTool === 'eraser') {
+        maskCtx.globalCompositeOperation = 'destination-out';
+        maskCtx.beginPath();
+        maskCtx.arc(x, y, currentBrushSize / 2, 0, Math.PI * 2);
+        maskCtx.fill();
+      } else {
+        maskCtx.globalCompositeOperation = 'source-over';
+        maskCtx.fillStyle = '#f2667a'; // Red mask
+        maskCtx.beginPath();
+        maskCtx.arc(x, y, currentBrushSize / 2, 0, Math.PI * 2);
+        maskCtx.fill();
+      }
+      maskCtx.restore();
+      redrawCanvas();
+    }
+
+    function clearMask() {
+      if (!maskCtx) return;
+      maskCtx.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
+      redrawCanvas();
+    }
+
+    function invertMask() {
+      if (!maskCtx || !maskCanvas) return;
+      const imgData = maskCtx.getImageData(0, 0, maskCanvas.width, maskCanvas.height);
+      const data = imgData.data;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] > 0) {
+          data[i + 3] = 0;
+        } else {
+          data[i] = 239;
+          data[i + 1] = 68;
+          data[i + 2] = 68;
+          data[i + 3] = 255;
+        }
+      }
+      maskCtx.putImageData(imgData, 0, 0);
+      redrawCanvas();
+    }
+
+    function applyPromptTemplate(type) {
+      const p = document.getElementById('imgPrompt');
+      if (type === 'turnaround') {
+        p.value = "Character turnaround model sheet, 4 views: front view, profile side view, 3/4 view, and back view. Consistent lighting, neutral gray studio background, photorealistic 8k, character design sheet.";
+      } else if (type === 'cinematic') {
+        p.value = "Cinematic 8k movie still, anamorphic widescreen lens, dramatic chiaroscuro volumetric lighting, hyper-detailed textures, photorealistic post-apocalyptic cinematic thriller.";
+      } else if (type === 'cyberpunk') {
+        p.value = "Cyberpunk neon-drenched metropolis alleyway, rain reflections on cracked asphalt, holographic advertisements, high-tech tactical gear, photorealistic 8k.";
+      }
+    }
+
     /* --- Image model picker: Z-Image by default. The last choice is remembered; Z-Image is used until you change it. --- */
     let imageModels = [{ id: 'zimage_turbo', label: 'Z-Image Turbo', speed: 'about 15 s', summary: 'Fast and photographic.', missing_models: null }];
     let imageModel = (() => { try { return localStorage.getItem('cf.imageModel') || 'zimage_turbo'; } catch (e) { return 'zimage_turbo'; } })();

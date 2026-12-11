@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from specs import NEGATIVE  # noqa: E402
 
 OUT = ROOT / "output" / "reels"
-IMG_WF = os.environ.get("REEL_IMG_WORKFLOW", "minimax_h3_image_edit")
+IMG_WF = os.environ.get("REEL_IMG_WORKFLOW", "zimage_turbo")
 LOOK = ("funny hand-drawn cartoon doodle, simple stick-figure style with a giant round head, huge dot eyes and an extremely exaggerated facial expression, "
         "very thick black marker outlines, ultra saturated flat colors, strong color contrast, bold simple shapes, vertical 9:16 composition, "
         "dramatic glowing light behind the subject, no text, no letters, no numbers, no words")

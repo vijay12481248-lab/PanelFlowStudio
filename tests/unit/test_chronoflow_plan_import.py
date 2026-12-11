@@ -31,14 +31,6 @@ def test_plan_becomes_a_real_original_story():
     assert t1.shots[0]["characters"] == ["mira", "pip"] and EXAMPLE["takes"][0]["motion"] in t1.shots[0]["action"]
 
 
-def test_beats_become_the_shots_inside_a_take():
-    p = good()
-    p["production"].update(clip_seconds=10, total_seconds=40)
-    p["takes"][0].update(seconds=10, beats=[{"at": 0, "action": "Mira looks up at the grey clouds above the meadow"}, {"at": 5, "action": "Mira points at the bright sunlight breaking through"}])
-    shots = pi.plan_to_story(p).panels[0].shots
-    assert [s["at"] for s in shots] == [0, 5] and "points at the bright sunlight" in shots[1]["action"]
-
-
 def test_custom_style_reaches_the_picture_prompt_through_a_derived_genre():
     p = good()
     p["style"] = "watercolour storybook, soft edges"

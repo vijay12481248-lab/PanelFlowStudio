@@ -6,8 +6,8 @@
   (engine/studio_team/shorts) calls those. The command line behaves as before.
   Order matters for the 16 GB GPU: tts -> music -> art -> clips (one model family at a time), assemble is CPU/ffmpeg only.
 
-Models: Qwen3-TTS (voice clone, D:\\Tools\\Qwen3-TTS) · ACE-Step 1.5 (instrumental bed) · Qwen Image 2.1 Turbo (ArtEngine) ·
-MiniMax FastH3 image-to-video (workflow fastvideo_h3_i2v). Everything is resumable: an existing file is never redone, and a missing
+Models: Qwen3-TTS (voice clone, D:\\Tools\\Qwen3-TTS) · ACE-Step 1.5 (instrumental bed) · Z-Image Turbo (ArtEngine) ·
+Wan 2.2 image-to-video. Everything is resumable: an existing file is never redone, and a missing
 model fails loudly (no silent fallback to another TTS).
 """
 from __future__ import annotations
@@ -30,7 +30,7 @@ import soundfile as sf  # noqa: E402
 from specs import NEGATIVE, NO_REF, REELS, STYLE  # noqa: E402
 
 OUT = ROOT / "output" / os.environ.get("REEL_OUT_DIR", "reels")
-IMG_WF = os.environ.get("REEL_IMG_WORKFLOW", "zimage_turbo")  # reels: Z-Image (one look, no stray text; owner 2026-11-17). hidream_i1_fast = richer art + text check, minimax_h3_image_edit = H3-Image
+IMG_WF = os.environ.get("REEL_IMG_WORKFLOW", "zimage_turbo")  # reels: Z-Image (one look, no stray text; owner 2026-11-17). hidream_i1_fast = richer art + text check
 SR = 48000
 W, H = 1080, 1920
 QWEN_PY = Path(os.environ.get("PANELFLOW_QWEN3_TTS_PYTHON", r"D:\Tools\Qwen3-TTS\.venv\Scripts\python.exe"))
@@ -295,8 +295,7 @@ def stage_art(reels):
         _pictures_one(engine, r, OUT, IMG_WF)
 
 
-# ---------------------------------------------------------------- stage 4: H3 clips
-LORA4 = "minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors"
+# ---------------------------------------------------------------- stage 4: Wan 2.2 clips
 CLIP_W, CLIP_H = int(os.environ.get("REEL_CLIP_W", "480")), int(os.environ.get("REEL_CLIP_H", "832"))
 
 
@@ -316,37 +315,12 @@ def turbo_prompt(r: dict, s: dict) -> str:
 
 
 def turbo_clip(panel: Path, prompt: str, seed: int, tag: str) -> bytes:
-    """5 s clip with the 4-step H3 turbo LoRA (the owner's faster path, same graph ChronoFlow uses): the picture is the first frame."""
-    import asyncio
-    import shutil
-    from engine.chronoflow.pipeline import COMFY_INPUT_DIR, ChronoFlowPipeline
-    pipe = ChronoFlowPipeline()
-    name = f"reel_{tag}.png"
-    shutil.copy2(panel, COMFY_INPUT_DIR / name)
-    graph = pipe.build_h3_prompt(prompt=prompt, width=CLIP_W, height=CLIP_H, length=124, steps=4, lora_name=LORA4, workflow_mode="sliding_window",
-                                 first_frame_filename=name, seed=seed, fast_h3=False)
-    return Path(asyncio.run(pipe.execute_prompt(graph))).read_bytes()
+    """One 5 s Wan 2.2 clip; the picture is the first frame."""
+    from engine.comfyui import wan_video
+    return wan_video.make_clip(prompt, seconds=None, seed=seed, first=panel, size=(CLIP_W, CLIP_H), prefix=f"reels/{tag}")
 
 
-def _clip_setup(mode: str) -> dict:
-    """Release Ollama; for fast8 also load the H3 workflow once."""
-    from engine.original.animate import release_ollama
-    release_ollama()
-    if mode != "fast8":
-        return {}
-    from engine.comfyui.art import _patch_workflow
-    from engine.comfyui.service import _history_videos
-    client, reg, ArtEngine = _engine()
-    wf_id = "fastvideo_h3_i2v"
-    pre = reg.preflight(wf_id)
-    if not pre.get("ready"):
-        raise ReelStageError(f"H3 preflight failed: {pre}")
-    workflow, _ = reg.load(wf_id)
-    return dict(client=client, workflow=workflow, slots=reg.metadata(wf_id)["patch_slots"], engine=ArtEngine(client, reg),
-                patch=_patch_workflow, videos=_history_videos)
-
-
-def _clips_one(r: dict, out: Path, mode: str, setup: dict, seed_bump: int = 0, redraw: bool = False) -> list[str]:
+def _clips_one(r: dict, out: Path, mode: str, seed_bump: int = 0, redraw: bool = False) -> list[str]:
     made = []
     for i, s in enumerate(r["scenes"], 1):
         clip, panel = rdir(r, "clips", f"s{i}.mp4", out=out), rdir(r, "panels", f"s{i}.png", out=out)
@@ -359,16 +333,7 @@ def _clips_one(r: dict, out: Path, mode: str, setup: dict, seed_bump: int = 0, r
         clip.parent.mkdir(parents=True, exist_ok=True)
         seed = 2000 + 10 * ridx(r) + i + seed_bump + int(os.environ.get("REEL_SEED_BUMP", "0"))
         t0 = time.monotonic()
-        if mode == "fast8":
-            prompt = ("For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.\n"
-                      f"integrated_multimodal_description: [Shot 1] {s.get('chars') or r['chars']}. {s['act']}.{listening_clause(r, s)} The camera is a Static Shot, fixed on a tripod. "
-                      "Only the action of this moment moves; " + r.get("clip_style", "everything else stays exactly as drawn in the same flat hand-drawn doodle cartoon style.") + "\n\n"
-                      "overall_soundscape: quiet light room tone, no dialogue.\n\nnon_diegetic_music: none.")
-            patched = setup["patch"](setup["workflow"], setup["slots"], prompt, negative_prompt="", width=480, height=832, seed=seed,
-                                     prefix=f"reels/{r['slug']}_clip{i}", reference_image=setup["client"].upload_image(panel), duration=5.0)
-            raw, _, _ = setup["engine"].run(patched, timeout=900.0, collect=setup["videos"])
-        else:
-            raw = turbo_clip(panel, turbo_prompt(r, s), seed, f"{out.name}_{r['slug']}_s{i}")  # out.name keeps two renders of one reel from sharing an input file name in ComfyUI
+        raw = turbo_clip(panel, turbo_prompt(r, s), seed, f"{out.name}_{r['slug']}_s{i}")
         clip.write_bytes(raw)
         print(f"clip {r['slug']} s{i} ({mode}): {time.monotonic() - t0:.0f}s ({len(raw) // 1024} KB)", flush=True)
         made.append(clip.name)
@@ -376,19 +341,20 @@ def _clips_one(r: dict, out: Path, mode: str, setup: dict, seed_bump: int = 0, r
 
 
 def do_animation(reel: dict, out: Path | None = None, mode: str | None = None, seed_bump: int = 0, redraw: bool = False) -> dict:
-    """mode: turbo4 (default, ~2 min per clip) or fast8 (FastH3 8-step, ~3-5 min); REEL_CLIP_MODE sets the default."""
+    """`mode` (turbo4 / fast8, from saved settings) is kept in the result; both render with Wan 2.2."""
+    from engine.original.animate import release_ollama
     out, mode = Path(out or OUT), mode or os.environ.get("REEL_CLIP_MODE", "turbo4")
-    made = _clips_one(reel, out, mode, _clip_setup(mode), seed_bump, redraw)
+    release_ollama()
+    made = _clips_one(reel, out, mode, seed_bump, redraw)
     return {"files": [f"s{i}.mp4" for i in range(1, len(reel["scenes"]) + 1) if have(rdir(reel, "clips", f"s{i}.mp4", out=out))], "made": len(made), "mode": mode}
 
 
 @_cli
 def stage_clips(reels):
-    """REEL_CLIP_MODE=turbo4 (default, ~2 min per clip) or fast8 (FastH3 8-step, ~3-5 min)."""
-    mode = os.environ.get("REEL_CLIP_MODE", "turbo4")
-    setup = _clip_setup(mode)
+    from engine.original.animate import release_ollama
+    release_ollama()
     for r in reels:
-        _clips_one(r, OUT, mode, setup)
+        _clips_one(r, OUT, os.environ.get("REEL_CLIP_MODE", "turbo4"))
 
 
 # ---------------------------------------------------------------- stage 5: assemble (video + mix), captions, thumbnail

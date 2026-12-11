@@ -302,3 +302,9 @@ test('a first + last card shows the Motion row, other modes do not', () => {
   assert.doesNotMatch(html('first'), /From motion/);
   assert.match(html('first_last', { motion: { id: 'mot_1', start_pct: 0, end_pct: 1 } }), /mot_1/);
 });
+
+test('a saved card in a removed mode opens as a text card instead of breaking the grid', () => {
+  const s = card({ start_mode: 'reference', prompt: 'a fox', ref_images: ['a.png'] });
+  assert.deepEqual(NV.missingInputs(s, 0), []);
+  assert.equal(s.start_mode, 'text');
+});

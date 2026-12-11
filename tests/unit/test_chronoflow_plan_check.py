@@ -71,7 +71,7 @@ def mutate(fn):
     (lambda p: p["cast"][0].update(look="a young woman with copper hair and a green scarf"), "comma-separated"),
     (lambda p: p["takes"][0].update(camera="whip pan"), "camera"),
     (lambda p: p["takes"][0].update(start_picture="Mira stands on the left holding a sign reading RAINBOW with Pip sitting beside her."), "readable text"),
-    (lambda p: p["takes"][0].update(beats=[{"at": 0, "action": "Mira looks up at the clouds above"}]), "beats are only for"),
+    (lambda p: p["takes"][0].update(beats=[{"at": 0, "action": "Mira looks up at the clouds above"}]), "beats are not used"),
     (lambda p: p["production"].update(join="seamless_chain"), "seamless_chain"),
 ])
 def test_checker_catches(fn, expect):
@@ -84,15 +84,16 @@ def test_a_take_that_features_a_character_not_in_its_cast_is_caught():
     assert any("Pip" in m and "not in this take's cast" in m for m in found), found
 
 
-def test_beats_are_accepted_for_long_clips():
+def test_a_plan_with_clips_longer_than_the_model_makes_is_refused():
     p = good()
     p["production"].update(clip_seconds=10, total_seconds=40)
-    for t in p["takes"]:
-        t["seconds"] = 10
-        t["narration"] = "After the rain has stopped, bright sunlight breaks through the thinning clouds above the green meadow today."
-    p["takes"][0]["beats"] = [{"at": 0, "action": "Mira looks up at the grey clouds above the meadow"}, {"at": 5, "action": "Mira points at the bright sunlight breaking through"}]
-    found = [m for m in pc.check(p) if "narration" not in m]
-    assert found == [], found
+    assert any("clip_seconds must be a number from 2 to 5" in m for m in pc.check(p))
+
+
+def test_beats_are_refused_because_one_clip_holds_one_action():
+    p = good()
+    p["takes"][0]["beats"] = [{"at": 0, "action": "Mira looks up at the grey clouds above the meadow"}]
+    assert any("beats are not used" in m for m in pc.check(p))
 
 
 # ---- the kit the owner gives away must carry exactly what the app runs

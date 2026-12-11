@@ -51,6 +51,13 @@ def clip_seconds(seconds: float) -> float:
     return min(frames, wan_video.MAX_FRAMES) / wan_video.FPS
 
 
+def silent_seconds(panel: Panel) -> float:
+    """Clip length of a shot with no spoken line. A planned length one clip cannot hold is refused, not cut short."""
+    if panel.seconds and panel.seconds * wan_video.FPS > wan_video.MAX_FRAMES + 3:
+        raise ValueError(f"shot {panel.id} is planned for {panel.seconds:.1f} s, longer than one {wan_video.MAX_SECONDS:.1f} s clip: split it into more shots")
+    return clip_seconds(panel.seconds or HOLD.get(panel.shot, 3.75))
+
+
 # ------------------------------------------------------------------ first frames
 def film_spec(story: OriginalStory, panel: Panel) -> ShotSpec:
     """A complete ShotSpec from the shot's authored description: no LLM in the loop (the 9B director failed or fell back on 4 of 9 shots and took 23 s
@@ -251,7 +258,7 @@ def make_clips(story: OriginalStory, ws: Path, ids: list[str] | None = None, see
         started = time.monotonic()
         try:
             spoken = voice_shot(story, ws, p, tts, voices)
-            seconds = spoken[1] if spoken else clip_seconds(p.seconds or HOLD.get(p.shot, 3.75))
+            seconds = spoken[1] if spoken else silent_seconds(p)
             prompt = motion_prompt(story, p, camera=camera)
             seed = (seeds or {}).get(p.id, int(hashlib.sha256(f"{story.bible.premise.title}|{p.id}|clip".encode()).hexdigest()[:12], 16))
             sig = hashlib.sha256(f"{prompt}|{seed}|{seconds}|{frame.stat().st_mtime_ns}".encode()).hexdigest()[:16]

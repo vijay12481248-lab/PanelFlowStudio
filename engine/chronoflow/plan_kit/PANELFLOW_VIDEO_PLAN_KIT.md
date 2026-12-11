@@ -45,10 +45,10 @@ Your job: **interview the owner, then write ONE plan file** that PanelFlow can r
 
 ## Round 2: their computer and how scenes connect (skip for workflow C)
 **Q4. Clip length.** Ask exactly: *"What is the longest single video clip your graphics card makes in one go, and how long are you willing to wait for it?"* Then tell them these facts and let them choose the clip length (`clip_seconds`):
-- The video model officially makes clips of 4 to 15 seconds.
-- On the reference PC (16 GB card) a 15-second clip took 6.3 minutes and used almost all of the card's memory; a typical 5-second clip takes about 1.5 to 3.5 minutes.
-- **Shorter clips follow the plan better. Longer clips invent extra things.** The best results so far are one shot, one action, 3 to 6 seconds.
-- Recommended: **5 seconds**. A stronger card can use 8, 10 or 15 seconds; then you will plan each take with **beats** (Part 3, rule 18) and the owner accepts more invention.
+- The video model (Wan 2.2) makes one clip of **at most 5 seconds**, at 480p.
+- On the reference PC (16 GB card) a 3-second clip took about 4 minutes.
+- **Shorter clips follow the plan better.** One shot, one action, 3 to 5 seconds.
+- Recommended: **5 seconds**.
 - Every take lasts at most `clip_seconds`. The number of takes is about `total_seconds / clip_seconds`.
 
 **Q5. How do takes connect?** Explain and ask (`production.join`; there are two ways):
@@ -81,8 +81,8 @@ Evidence tags: **[official]** from the model's documentation, **[measured]** obs
 - **The video prompt is built from the two pictures** (where everyone stands at the start and at the end, the closed cast, the camera). The story text is deliberately *not* sent, because the video model acts out every event it is told. `motion` is checked and kept with the shot, but **the pictures decide the movement**: draw what should happen. [design, measured]
 - **The camera is fixed** unless you ask for one of three slow moves. A push-in sentence in every shot zoomed clips by 38% on average. [measured]
 - **Not possible:** characters speaking on screen or lip-sync, readable text, signs, numbers or speech bubbles in pictures, crowds, more than 3 visible characters per take, a character who is not in the start picture appearing later. [design, measured]
-- **Clip lengths:** 4-15 s [official]. 124 frames (about 5.2 s) per clip is the usual length; times snap to a 17-frame grid. [design]
-- **Rough GPU time on the reference PC** [measured]: a picture 10-30 s; a clip about 85 s median (up to 3.5 min for 5 s, 6.3 min for 15 s). A 60-second video made of 12 five-second clips is roughly 25-40 minutes of GPU time. Tell the owner an honest estimate for their own numbers.
+- **Clip lengths:** at most 5 s (81 frames at 16 fps) per clip. [design]
+- **Rough GPU time on the reference PC** [measured]: a picture 10-30 s; a clip of 2-3 s about 2.5-4 minutes. A 60-second video made of 12 five-second clips is roughly an hour or more of GPU time. Tell the owner an honest estimate for their own numbers.
 - **Narration pace:** about 2.8 words per second, minus 0.8 s for the voice to start and breathe. [measured]
 
 ---
@@ -112,7 +112,7 @@ Evidence tags: **[official]** from the model's documentation, **[measured]** obs
 
 16. **Picture first.** `shows` names the ONE thing the picture shows that carries this take's fact (weather, an object, an event), drawn large, 4 to 25 words. The characters watch it; they are not the subject. If a fact is invisible (heat, charge, ideas), show its visible result.
 17. **Genre and style.** `genre` is one of: `explainer`, `fantasy`, `mythology`, `mystery`, `horror`, `bedtime`, `anime_adventure`, `vox`, or `custom`. Each has a default look, tone and forbidden words (`bedtime` is child-safe: no scary or violent words). `style` is optional extra comma-separated style tags; leave `""` to use the genre's own look. Never put sexual content or gore in any plan.
-18. **Long clips need beats.** Only when `clip_seconds` is 8 or more, a take may list `beats`: `[{"at": 0, "action": "..."}, {"at": 5, "action": "..."}]`, at most one beat per 4 seconds, `at` increasing inside the take, each action at least 6 words, the last beat leading to the end picture. With shorter clips never use beats: write one action.
+18. **No beats.** One clip holds one action: never list `beats`; a longer action becomes two takes.
 19. **Facts must be right.** For explainers, every teaching point must be accurate and concrete.
 20. **Originals only.** Never copy another creator's script, characters or video. If the owner asks to copy a copyrighted character or story, write an original look-alike-free version instead and say so.
 
@@ -264,7 +264,7 @@ Write **one JSON object** exactly like the example below (every key, same spelli
 | `takes[].shows`, `narration` | Rules 15 and 16. Both `""` when there is no narrator. |
 | `takes[].camera` | Rule 11. |
 | `takes[].atmosphere` | The sky and light of this take, 5-14 words; it changes across the video as the story changes. |
-| `takes[].beats` | Optional, rule 18. |
+| `takes[].beats` | Not used (rule 18). |
 
 ## Workflow B (`cards`)
 Same file, `target: "cards"`, `narration: "none"`. Each take becomes one ChronoFlow card (start and end pictures, motion, camera). Nothing is narrated or joined automatically.
@@ -447,8 +447,8 @@ def check(p):
         add(f'"genre" must be one of {sorted(GENRES)}')
     pr = p.get("production", {})
     clip, total = pr.get("clip_seconds"), pr.get("total_seconds")
-    if not isinstance(clip, (int, float)) or not 2 <= clip <= 60:
-        add("production.clip_seconds must be a number from 2 to 60")
+    if not isinstance(clip, (int, float)) or not 2 <= clip <= 5:
+        add("production.clip_seconds must be a number from 2 to 5 (the video model makes one clip of at most 5 seconds)")
         clip = 5
     if not isinstance(total, (int, float)) or total <= 0:
         add("production.total_seconds must be a positive number")
@@ -539,15 +539,8 @@ def check(p):
                 named = [nm for nm in names if re.search(r"\b" + re.escape(nm) + r"\b", clause, re.I)]
                 if len(named) > 1:
                     add_t(f"{field}: one clause names {' and '.join(named)}; write each character in its own clause separated by ';' (otherwise the picture model draws the second one twice)")
-        bt = t.get("beats")
-        if bt is not None:
-            if clip < 8:
-                add_t("beats are only for clip_seconds of 8 or more; with shorter clips write ONE action in motion")
-            ats = [b.get("at") for b in bt if isinstance(b, dict)]
-            if not bt or len(bt) > max(1, int(sec // 4)) or ats != sorted(ats) or any(not isinstance(a, (int, float)) or not 0 <= a < sec for a in ats):
-                add_t(f"beats: use at most one beat per 4 s ({max(1, int(sec // 4))} here), with increasing 'at' seconds inside the take")
-            if any(not isinstance(b, dict) or W(b.get("action", "")) < 6 for b in bt):
-                add_t("each beat needs an 'action' of at least 6 words")
+        if t.get("beats") is not None:
+            add_t("beats are not used: one clip is at most 5 s, so write ONE action in motion")
         if narrated:
             b = int(max(1.0, sec - 0.8) * 2.8)
             wc = W(t.get("narration", ""))

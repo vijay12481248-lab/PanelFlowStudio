@@ -20,7 +20,7 @@ from specs import NEGATIVE, REELS  # noqa: E402
 import os  # noqa: E402
 
 OUT = ROOT / "output" / os.environ.get("REEL_OUT_DIR", "reels")
-IMG_WF = os.environ.get("REEL_IMG_WORKFLOW", "minimax_h3_image_edit")  # MiniMax-H3-Image; set qwen_image_21 for Qwen
+IMG_WF = os.environ.get("REEL_IMG_WORKFLOW", "zimage_turbo")
 W, H = 1080, 1920
 LOOK = ("funny hand-drawn cartoon doodle, simple stick-figure style characters with giant round heads, huge dot eyes and extremely exaggerated "
         "facial expression, very thick black marker outlines, ultra saturated flat colors, strong color contrast, bold simple shapes, "

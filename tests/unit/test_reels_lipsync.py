@@ -175,5 +175,5 @@ def test_lipsync_reel_does_not_render_silent_clips_for_speaking_shots(tmp_path, 
     (d / "panels").mkdir(parents=True)
     for i in range(1, 7):
         (d / "panels" / f"s{i}.png").write_bytes(b"png")
-    made = mr._clips_one(reel, tmp_path, "turbo4", {})
+    made = mr._clips_one(reel, tmp_path, "turbo4")
     assert made == ["s3.mp4", "s5.mp4"]                       # only the boss's lines (boy listens) get a silent clip

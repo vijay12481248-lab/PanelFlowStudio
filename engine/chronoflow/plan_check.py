@@ -80,8 +80,8 @@ def check(p):
         add(f'"genre" must be one of {sorted(GENRES)}')
     pr = p.get("production", {})
     clip, total = pr.get("clip_seconds"), pr.get("total_seconds")
-    if not isinstance(clip, (int, float)) or not 2 <= clip <= 60:
-        add("production.clip_seconds must be a number from 2 to 60")
+    if not isinstance(clip, (int, float)) or not 2 <= clip <= 5:
+        add("production.clip_seconds must be a number from 2 to 5 (the video model makes one clip of at most 5 seconds)")
         clip = 5
     if not isinstance(total, (int, float)) or total <= 0:
         add("production.total_seconds must be a positive number")
@@ -172,15 +172,8 @@ def check(p):
                 named = [nm for nm in names if re.search(r"\b" + re.escape(nm) + r"\b", clause, re.I)]
                 if len(named) > 1:
                     add_t(f"{field}: one clause names {' and '.join(named)}; write each character in its own clause separated by ';' (otherwise the picture model draws the second one twice)")
-        bt = t.get("beats")
-        if bt is not None:
-            if clip < 8:
-                add_t("beats are only for clip_seconds of 8 or more; with shorter clips write ONE action in motion")
-            ats = [b.get("at") for b in bt if isinstance(b, dict)]
-            if not bt or len(bt) > max(1, int(sec // 4)) or ats != sorted(ats) or any(not isinstance(a, (int, float)) or not 0 <= a < sec for a in ats):
-                add_t(f"beats: use at most one beat per 4 s ({max(1, int(sec // 4))} here), with increasing 'at' seconds inside the take")
-            if any(not isinstance(b, dict) or W(b.get("action", "")) < 6 for b in bt):
-                add_t("each beat needs an 'action' of at least 6 words")
+        if t.get("beats") is not None:
+            add_t("beats are not used: one clip is at most 5 s, so write ONE action in motion")
         if narrated:
             b = int(max(1.0, sec - 0.8) * 2.8)
             wc = W(t.get("narration", ""))

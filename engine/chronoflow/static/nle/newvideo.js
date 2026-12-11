@@ -121,7 +121,10 @@
     if (s.start_mode === 'from_video' || (s.start_mode === 'text' && i >= 1 && s.inherits_tail)) return 'first';
     return s.start_mode;
   }
+  // screenplays saved before a start mode was removed (reference) open as text cards, never as a broken grid
+  function upgradeMode(s) { if (s.start_mode && !MODE_LABEL[s.start_mode]) s.start_mode = 'text'; }
   function missingInputs(s, i) {
+    upgradeMode(s);
     const need = { text: [], first: ['first'], first_last: ['first', 'last'], last: ['last'] }[effectiveMode(s, i)];
     const out = need.filter((k) => !getSlot(s, k));
     if (out.includes('first') && s.inherits_tail) out.splice(out.indexOf('first'), 1); // the tail frame is supplied at render time
@@ -300,6 +303,7 @@
 
   function cardHtml(scenes, i) {
     const s = scenes[i], e = ctx.esc;
+    upgradeMode(s);
     const opts = Object.keys(MODE_LABEL).map((m) => `<option value="${m}"${m === s.start_mode ? ' selected' : ''}>${MODE_LABEL[m]}</option>`).join('');
     const slots = slotsFor(s.start_mode).filter((k) => k !== 'ref2' || getSlot(s, 'ref1')).map((k) => slotWidget(s, i, k)).join('');
     const motionBar = s.start_mode === 'first_last'
@@ -758,7 +762,7 @@
     } finally { plan.renderingAll = false; ctx.rerender(); }
   }
 
-  const api = { SEG_SECONDS, MAX_SECONDS, slotsFor, segmentCount, lengthLabel, canRender, prevTail, markRendered, approve, markRedo, mount,
+  const api = { missingInputs, SEG_SECONDS, MAX_SECONDS, slotsFor, segmentCount, lengthLabel, canRender, prevTail, markRendered, approve, markRedo, mount,
     applyPictureItems, pictureCounts, renderAllQueue, planResultHtml, planBarHtml, planDraw, planApprovePictures, planRenderAll, planStop() { plan.stop = true; }, renderPlanBar, getSlot, setSlot, relink, newCard, chainKeyframe, motionRequest, applyMotionFrames, __ctx(c) { ctx = c; }, displayState, effectiveMode, missingInputs, sizeWarning, setMode, modeLabel: (s, i) => MODE_LABEL[effectiveMode(s, i)], ...cardApi };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.NewVideo = api;
 })(typeof window !== 'undefined' ? window : globalThis);

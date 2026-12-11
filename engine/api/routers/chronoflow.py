@@ -568,7 +568,7 @@ async def run_chunk_regeneration(
 
         width = job.get("width", 1344)
         height = job.get("height", 768)
-        graph = await pipeline.build_video_graph(adjusted_prompt, width, height, min(duration_sec, wan_video.MAX_SECONDS),
+        graph = await pipeline.build_video_graph(adjusted_prompt, width, height, duration_sec,
                                                  first_frame_filename=guide_frame)
 
         chunk_output = await pipeline.execute_prompt(graph, on_step=on_step)
@@ -707,6 +707,10 @@ async def submit_generate_job(req: GenerateRequest) -> dict[str, Any]:
 async def submit_regenerate_chunk(req: RegenerateChunkRequest) -> dict[str, Any]:
     if req.job_id not in active_jobs:
         raise HTTPException(status_code=404, detail="Job not found")
+    try:
+        wan_video.wan_frames(req.duration)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
     task_name = f"{req.job_id}_regen_{req.chunk_index}"
     supervisor.start_task(
