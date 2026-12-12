@@ -37,7 +37,12 @@ CHARACTER_POSE_WORKFLOW_ID = "zimage_character_pose"  # references [character, p
 LEGACY_QWEN_WORKFLOW_ID = "qwen_image_21"
 EDIT_WORKFLOW_ID = "zimage_edit"  # Z-Image image-to-image: the prompt describes the finished picture
 # What an image job may run. Z-Image Turbo is the default everywhere.
-IMAGE_WORKFLOW_IDS = (ART_WORKFLOW_ID, EDIT_WORKFLOW_ID, GAME_SPRITE_WORKFLOW_ID, GAME_CONTROLNET_WORKFLOW_ID, CHARACTER_POSE_WORKFLOW_ID)
+# The *_candidate / pose_control_candidate ids below are BENCHMARK candidates registered
+# 2026-12-11 (docs/IMAGE_MODEL_RESEARCH_REPORT.md): selectable by explicit workflow_id for
+# measurement, never the default. Production callers keep using ART_WORKFLOW_ID.
+IMAGE_WORKFLOW_IDS = (ART_WORKFLOW_ID, EDIT_WORKFLOW_ID, GAME_SPRITE_WORKFLOW_ID, GAME_CONTROLNET_WORKFLOW_ID, CHARACTER_POSE_WORKFLOW_ID,
+                      "flux1_schnell", "flux2_klein_4b", "flux2_klein_4b_ref", "sdxl_base", "sdxl_pose",
+                      "zimage_base", "zimage_turbo_pose", "zimage_base_pose", "qwen_image_edit_2509")
 REFINE_RETIRED = ("Auto-refine was built on Qwen Image 2.1, which is retired (non-commercial licence); turn it off. "
                   "It stays off until the review -> repair loop is rebuilt on the current art model.")
 
@@ -196,6 +201,10 @@ def _patch_workflow(
                 inputs[input_name] = [load_id, 0]
         else:
             inputs[input_name] = value
+            # CLIPTextEncodeFlux encodes the same text through CLIP-L and T5-XXL; the approved
+            # prompt slot patches clip_l, so mirror it into t5xxl or the two encoders diverge.
+            if slot.get("class_type") == "CLIPTextEncodeFlux" and input_name == "clip_l" and "t5xxl" in inputs:
+                inputs["t5xxl"] = value
 
     # Unsupplied reference slots: clean their null placeholders from the conditioning node.
     for unsupplied_slot in [n for n in ("reference_image", "reference_image_b", "reference_image_c", "reference_image_d")

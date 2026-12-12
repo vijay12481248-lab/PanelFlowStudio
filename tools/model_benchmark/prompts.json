@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "negative": "blurry, deformed hands, extra limbs, missing limbs, text, watermark, noisy, low detail",
+  "prompts": [
+    {"id": "t01_hero_side", "category": "platformer character", "prompt": "side-view 2D platformer game character, young adventurer with red scarf and brass goggles running, cel-shaded game art, clean silhouette, plain light background, full body"},
+    {"id": "t02_boss", "category": "enemy/boss", "prompt": "giant lava golem boss for a 2D action game, front view, molten cracked rock armor, glowing orange core, dramatic lighting, full body, plain dark background"},
+    {"id": "t03_weapon", "category": "equipment", "prompt": "ornate fantasy longsword game asset, side profile view, glowing blue runes along the blade, gold hilt with red gem, centered on plain background, high detail"},
+    {"id": "t04_environment", "category": "environment asset", "prompt": "2D game environment asset, mossy stone platform with wooden signpost and mushrooms, hand-painted style, floating island chunk, plain solid background"},
+    {"id": "t05_knight", "category": "character concept", "prompt": "anime-style character concept art, girl knight with teal hair and silver armor holding a shield, front view standing pose, plain white background, full body"},
+    {"id": "t06_pixel_slime", "category": "pixel art", "prompt": "pixel art sprite of a green slime monster with big eyes, retro 16-bit game style, front view, plain background, crisp pixels"},
+    {"id": "t07_goblin", "category": "enemy", "prompt": "cute goblin enemy character for a casual mobile game, big ears, holding a frying pan, three-quarter view, plain background, cartoon style"},
+    {"id": "t08_chef_anchor", "category": "consistency anchor", "prompt": "portrait of a cheerful chef character wearing a tall white chef hat and red neckerchief, holding a ladle, cartoon game art style, head and shoulders, plain cream background"}
+  ]
+}

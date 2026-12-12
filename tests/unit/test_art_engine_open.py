@@ -1,4 +1,6 @@
-"""Z-Image Turbo is the only art model; HiDream-I1 Fast (removed 2026-12-04), FLUX.2 klein and Qwen Image 2.1 are gone."""
+"""Z-Image Turbo is the only PRODUCTION art model; HiDream-I1 Fast (removed 2026-12-04) and Qwen Image 2.1 are gone.
+FLUX.2 klein returned 2026-12-11 as a benchmark CANDIDATE (owner-approved re-download, Apache-2.0 verified) -
+selectable by explicit workflow_id for measurement, never the default. See docs/IMAGE_MODEL_RESEARCH_REPORT.md."""
 import hashlib
 import json
 from pathlib import Path
@@ -20,9 +22,12 @@ def test_zimage_is_the_art_model_and_hidream_klein_and_qwen_are_not_selectable()
     assert not (COMFY / "workflows" / "hidream_i1_fast.api.json").exists()
     for wid in TEXT_TO_IMAGE:
         assert wid in art_mod.IMAGE_WORKFLOW_IDS
-    assert LEGACY_QWEN_WORKFLOW_ID not in REGISTRY  # Qwen Image weights deleted (licence)
-    for retired in ("flux2_klein_4b", "flux2_klein_4b_ref"):
-        assert retired not in art_mod.IMAGE_WORKFLOW_IDS and REGISTRY[retired]["purpose"].startswith("retired")
+    assert LEGACY_QWEN_WORKFLOW_ID not in REGISTRY  # Qwen Image 2.1 weights deleted (research licence)
+    # klein is a benchmark candidate again (2026-12-11): selectable by explicit id, purpose is
+    # *_candidate (not text_to_image), and the production default is still zimage_turbo.
+    for candidate, purpose in (("flux2_klein_4b", "text_to_image_candidate"), ("flux2_klein_4b_ref", "image_edit_candidate")):
+        assert candidate in art_mod.IMAGE_WORKFLOW_IDS and REGISTRY[candidate]["purpose"] == purpose
+    assert ART_WORKFLOW_ID == "zimage_turbo"
 
 
 def test_only_one_text_to_image_entry_is_left():

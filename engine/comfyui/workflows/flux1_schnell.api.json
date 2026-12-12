@@ -1,0 +1,45 @@
+{
+  "1": {
+    "class_type": "CheckpointLoaderSimple",
+    "inputs": {"ckpt_name": "flux1-schnell-fp8.safetensors"}
+  },
+  "2": {
+    "class_type": "ModelSamplingFlux",
+    "inputs": {"model": ["1", 0], "max_shift": 1.15, "base_shift": 0.5, "width": 1024, "height": 1024}
+  },
+  "3": {
+    "class_type": "CLIPTextEncodeFlux",
+    "inputs": {"clip": ["1", 1], "clip_l": "prompt", "t5xxl": "prompt", "guidance": 2.5}
+  },
+  "4": {
+    "class_type": "ConditioningZeroOut",
+    "inputs": {"conditioning": ["3", 0]}
+  },
+  "5": {
+    "class_type": "EmptySD3LatentImage",
+    "inputs": {"width": 1024, "height": 768, "batch_size": 1}
+  },
+  "6": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": ["2", 0],
+      "positive": ["3", 0],
+      "negative": ["4", 0],
+      "latent_image": ["5", 0],
+      "seed": 1,
+      "steps": 4,
+      "cfg": 1.0,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "denoise": 1.0
+    }
+  },
+  "7": {
+    "class_type": "VAEDecode",
+    "inputs": {"samples": ["6", 0], "vae": ["1", 2]}
+  },
+  "8": {
+    "class_type": "SaveImage",
+    "inputs": {"images": ["7", 0], "filename_prefix": "panelflow_flux1_schnell"}
+  }
+}

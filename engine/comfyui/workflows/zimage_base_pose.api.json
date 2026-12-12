@@ -1,0 +1,71 @@
+{
+  "1": {
+    "class_type": "UNETLoader",
+    "inputs": {"unet_name": "z_image_int8_convrot.safetensors", "weight_dtype": "default"}
+  },
+  "2": {
+    "class_type": "CLIPLoader",
+    "inputs": {"clip_name": "qwen_3_4b.safetensors", "type": "lumina2", "device": "default"}
+  },
+  "3": {
+    "class_type": "VAELoader",
+    "inputs": {"vae_name": "ae.safetensors"}
+  },
+  "4": {
+    "class_type": "ModelPatchLoader",
+    "inputs": {"name": "Z-Image-Fun-Controlnet-Union-2.1.safetensors"}
+  },
+  "5": {
+    "class_type": "LoadImage",
+    "inputs": {"image": "pose.png"}
+  },
+  "6": {
+    "class_type": "QwenImageDiffsynthControlnet",
+    "inputs": {
+      "model": ["1", 0],
+      "model_patch": ["4", 0],
+      "vae": ["3", 0],
+      "image": ["5", 0],
+      "strength": 1.0
+    }
+  },
+  "7": {
+    "class_type": "ModelSamplingAuraFlow",
+    "inputs": {"model": ["6", 0], "shift": 3.0}
+  },
+  "8": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {"clip": ["2", 0], "text": "prompt"}
+  },
+  "9": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {"clip": ["2", 0], "text": "blurry, deformed hands, extra limbs, text, watermark"}
+  },
+  "10": {
+    "class_type": "EmptySD3LatentImage",
+    "inputs": {"width": 1024, "height": 1024, "batch_size": 1}
+  },
+  "11": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": ["7", 0],
+      "positive": ["8", 0],
+      "negative": ["9", 0],
+      "latent_image": ["10", 0],
+      "seed": 1,
+      "steps": 28,
+      "cfg": 4.0,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "denoise": 1.0
+    }
+  },
+  "12": {
+    "class_type": "VAEDecode",
+    "inputs": {"samples": ["11", 0], "vae": ["3", 0]}
+  },
+  "13": {
+    "class_type": "SaveImage",
+    "inputs": {"images": ["12", 0], "filename_prefix": "panelflow_zimage_base_pose"}
+  }
+}

@@ -290,7 +290,7 @@
   },
   {
     "id": "flux2_klein_4b",
-    "purpose": "retired_text_to_image",
+    "purpose": "text_to_image_candidate",
     "filename": "flux2_klein_4b.api.json",
     "sha256": "14e7de83fb64785364ff30d371fd19132b4232d16b0a1925f375f99be0b4e088",
     "requires_gpu": true,
@@ -352,7 +352,7 @@
   },
   {
     "id": "flux2_klein_4b_ref",
-    "purpose": "retired_image_edit",
+    "purpose": "image_edit_candidate",
     "filename": "flux2_klein_4b_ref.api.json",
     "sha256": "3bdd216cc41634a4742d5ce861325fcc526d3646d70cfdd4f30b5af39de30fb0",
     "requires_gpu": true,
@@ -1300,5 +1300,251 @@
       "multiple_of": 16
     },
     "notes": "Draws the character of the first reference (opaque, plain background) in the pose of the second (a pose map on black). Reference and map are placed side by side and only the right half is generated, then cropped. No sprite-sheet LoRA: it fills the new half with panels and splatter. Start the prompt with the action (it completes 'right ...'), then describe the character."
+  },
+  {
+    "id": "flux1_schnell",
+    "purpose": "text_to_image_candidate",
+    "filename": "flux1_schnell.api.json",
+    "sha256": "cdfb827b02c71a82ac1b0a844d71fc63ab56e30625ca5ee22b426dfee1b8f948",
+    "requires_gpu": true,
+    "gpu_vram_mb": 15000,
+    "model_files": [
+      "flux1-schnell-fp8.safetensors"
+    ],
+    "required_nodes": [
+      "CheckpointLoaderSimple",
+      "CLIPTextEncodeFlux",
+      "ConditioningZeroOut",
+      "EmptySD3LatentImage",
+      "KSampler",
+      "ModelSamplingFlux",
+      "SaveImage",
+      "VAEDecode"
+    ],
+    "patch_slots": {
+      "prompt": {"node_id": "3", "input": "clip_l", "class_type": "CLIPTextEncodeFlux"},
+      "seed": {"node_id": "6", "input": "seed", "class_type": "KSampler"},
+      "width": {"node_id": "5", "input": "width", "class_type": "EmptySD3LatentImage"},
+      "height": {"node_id": "5", "input": "height", "class_type": "EmptySD3LatentImage"},
+      "filename_prefix": {"node_id": "8", "input": "filename_prefix", "class_type": "SaveImage"}
+    },
+    "dimension_policy": {"mode": "exact", "min": 256, "max": 2048, "multiple_of": 16},
+    "notes": "BENCHMARK CANDIDATE (not production default): FLUX.1 schnell all-in-one fp8 checkpoint (Apache-2.0), 4 steps cfg 1 euler, guidance 2.5 via CLIPTextEncodeFlux (prompt slot patches clip_l; art._patch_workflow mirrors it to t5xxl). 16 GB checkpoint streams/offloads on a 16 GB card. See docs/IMAGE_MODEL_RESEARCH_REPORT.md."
+  },
+  {
+    "id": "sdxl_base",
+    "purpose": "text_to_image_candidate",
+    "filename": "sdxl_base.api.json",
+    "sha256": "ee3ec22f4f364b58072ae798b0959204e52ce3b70bc23abdc2219d686b6fea2e",
+    "requires_gpu": true,
+    "gpu_vram_mb": 8000,
+    "model_files": [
+      "sd_xl_base_1.0.safetensors"
+    ],
+    "required_nodes": [
+      "CheckpointLoaderSimple",
+      "CLIPTextEncode",
+      "EmptySD3LatentImage",
+      "KSampler",
+      "SaveImage",
+      "VAEDecode"
+    ],
+    "patch_slots": {
+      "prompt": {"node_id": "2", "input": "text", "class_type": "CLIPTextEncode"},
+      "negative_prompt": {"node_id": "3", "input": "text", "class_type": "CLIPTextEncode"},
+      "seed": {"node_id": "5", "input": "seed", "class_type": "KSampler"},
+      "width": {"node_id": "4", "input": "width", "class_type": "EmptySD3LatentImage"},
+      "height": {"node_id": "4", "input": "height", "class_type": "EmptySD3LatentImage"},
+      "filename_prefix": {"node_id": "7", "input": "filename_prefix", "class_type": "SaveImage"}
+    },
+    "dimension_policy": {"mode": "exact", "min": 256, "max": 2048, "multiple_of": 8},
+    "notes": "BENCHMARK ONLY (owner-approved exception 2026-12-11): SDXL base 1.0 under CreativeML OpenRAIL++ - commercial permitted, NOT Apache-2.0, contrary to the Apache-only production policy. Walled off: never the production default. No refiner (base-only comparison)."
+  },
+  {
+    "id": "sdxl_pose",
+    "purpose": "pose_control_candidate",
+    "filename": "sdxl_pose.api.json",
+    "sha256": "0c57def8282ad708f168d6f2272aa00efecaef2727a1b5d14c240fe76b266b69",
+    "requires_gpu": true,
+    "gpu_vram_mb": 10500,
+    "model_files": [
+      "sd_xl_base_1.0.safetensors",
+      "xinsir-controlnet-union-sdxl.safetensors"
+    ],
+    "required_nodes": [
+      "CheckpointLoaderSimple",
+      "CLIPTextEncode",
+      "ControlNetApplyAdvanced",
+      "ControlNetLoader",
+      "EmptySD3LatentImage",
+      "KSampler",
+      "LoadImage",
+      "SaveImage",
+      "SetUnionControlNetType",
+      "VAEDecode"
+    ],
+    "patch_slots": {
+      "prompt": {"node_id": "2", "input": "text", "class_type": "CLIPTextEncode"},
+      "negative_prompt": {"node_id": "3", "input": "text", "class_type": "CLIPTextEncode"},
+      "seed": {"node_id": "9", "input": "seed", "class_type": "KSampler"},
+      "width": {"node_id": "8", "input": "width", "class_type": "EmptySD3LatentImage"},
+      "height": {"node_id": "8", "input": "height", "class_type": "EmptySD3LatentImage"},
+      "pose_image": {"node_id": "6", "input": "image", "class_type": "LoadImage"},
+      "control_weight": {"node_id": "7", "input": "strength", "class_type": "ControlNetApplyAdvanced"},
+      "filename_prefix": {"node_id": "11", "input": "filename_prefix", "class_type": "SaveImage"}
+    },
+    "dimension_policy": {"mode": "exact", "min": 256, "max": 2048, "multiple_of": 8},
+    "notes": "BENCHMARK ONLY: SDXL base + xinsir ControlNet Union (Apache-2.0 weights) set to openpose; pose_image is a pre-rendered skeleton PNG (tools/model_benchmark/render_pose.py), strength via control_weight. Base checkpoint is OpenRAIL++ - see sdxl_base note."
+  },
+  {
+    "id": "zimage_base",
+    "purpose": "text_to_image_candidate",
+    "filename": "zimage_base.api.json",
+    "sha256": "63a9babbf97fc1acd7d70f03a0f281b62aa40c72dfc5883a805ea351a199ddc8",
+    "requires_gpu": true,
+    "gpu_vram_mb": 12000,
+    "model_files": [
+      "z_image_int8_convrot.safetensors",
+      "qwen_3_4b.safetensors",
+      "ae.safetensors"
+    ],
+    "required_nodes": [
+      "CLIPLoader",
+      "CLIPTextEncode",
+      "EmptySD3LatentImage",
+      "KSampler",
+      "ModelSamplingAuraFlow",
+      "SaveImage",
+      "UNETLoader",
+      "VAEDecode",
+      "VAELoader"
+    ],
+    "patch_slots": {
+      "prompt": {"node_id": "5", "input": "text", "class_type": "CLIPTextEncode"},
+      "negative_prompt": {"node_id": "6", "input": "text", "class_type": "CLIPTextEncode"},
+      "seed": {"node_id": "8", "input": "seed", "class_type": "KSampler"},
+      "width": {"node_id": "7", "input": "width", "class_type": "EmptySD3LatentImage"},
+      "height": {"node_id": "7", "input": "height", "class_type": "EmptySD3LatentImage"},
+      "filename_prefix": {"node_id": "10", "input": "filename_prefix", "class_type": "SaveImage"}
+    },
+    "dimension_policy": {"mode": "exact", "min": 256, "max": 2048, "multiple_of": 16},
+    "notes": "BENCHMARK CANDIDATE: Z-Image Base (undistilled, Apache-2.0) int8 convrot, 28 steps cfg 4 euler with a real negative prompt. Shares qwen_3_4b encoder + ae VAE with zimage_turbo. Undistilled sampling is the hypothesis for stronger ControlNet adherence (see zimage_base_pose)."
+  },
+  {
+    "id": "zimage_turbo_pose",
+    "purpose": "pose_control_candidate",
+    "filename": "zimage_turbo_pose.api.json",
+    "sha256": "a91c2b0ff83f3b31c76af1fbbc07544a602d3dfc6ee656804b51fd1c523f9771",
+    "requires_gpu": true,
+    "gpu_vram_mb": 14000,
+    "model_files": [
+      "z_image_turbo_int8_convrot.safetensors",
+      "Z-Image-Turbo-Fun-Controlnet-Union-2.1-2602-8steps.safetensors",
+      "qwen_3_4b.safetensors",
+      "ae.safetensors"
+    ],
+    "required_nodes": [
+      "CLIPLoader",
+      "CLIPTextEncode",
+      "ConditioningZeroOut",
+      "EmptySD3LatentImage",
+      "KSampler",
+      "LoadImage",
+      "ModelPatchLoader",
+      "ModelSamplingAuraFlow",
+      "QwenImageDiffsynthControlnet",
+      "SaveImage",
+      "UNETLoader",
+      "VAEDecode",
+      "VAELoader"
+    ],
+    "patch_slots": {
+      "prompt": {"node_id": "8", "input": "text", "class_type": "CLIPTextEncode"},
+      "seed": {"node_id": "11", "input": "seed", "class_type": "KSampler"},
+      "width": {"node_id": "10", "input": "width", "class_type": "EmptySD3LatentImage"},
+      "height": {"node_id": "10", "input": "height", "class_type": "EmptySD3LatentImage"},
+      "pose_image": {"node_id": "5", "input": "image", "class_type": "LoadImage"},
+      "control_weight": {"node_id": "6", "input": "strength", "class_type": "QwenImageDiffsynthControlnet"},
+      "filename_prefix": {"node_id": "13", "input": "filename_prefix", "class_type": "SaveImage"}
+    },
+    "dimension_policy": {"mode": "exact", "min": 256, "max": 2048, "multiple_of": 16},
+    "notes": "BENCHMARK BASELINE for pose: current production stack (Z-Image Turbo distilled + Fun ControlNet Union 2.1 patch) without the gamedev LoRA, pose_image = pre-rendered skeleton PNG. This is the workflow whose pose adherence the mission asks to beat."
+  },
+  {
+    "id": "zimage_base_pose",
+    "purpose": "pose_control_candidate",
+    "filename": "zimage_base_pose.api.json",
+    "sha256": "8d96d544926ebc51e04a861f040285d26ff7e298a80b2e77d3b588aa1b47f50b",
+    "requires_gpu": true,
+    "gpu_vram_mb": 14000,
+    "model_files": [
+      "z_image_int8_convrot.safetensors",
+      "Z-Image-Fun-Controlnet-Union-2.1.safetensors",
+      "qwen_3_4b.safetensors",
+      "ae.safetensors"
+    ],
+    "required_nodes": [
+      "CLIPLoader",
+      "CLIPTextEncode",
+      "EmptySD3LatentImage",
+      "KSampler",
+      "LoadImage",
+      "ModelPatchLoader",
+      "ModelSamplingAuraFlow",
+      "QwenImageDiffsynthControlnet",
+      "SaveImage",
+      "UNETLoader",
+      "VAEDecode",
+      "VAELoader"
+    ],
+    "patch_slots": {
+      "prompt": {"node_id": "8", "input": "text", "class_type": "CLIPTextEncode"},
+      "negative_prompt": {"node_id": "9", "input": "text", "class_type": "CLIPTextEncode"},
+      "seed": {"node_id": "11", "input": "seed", "class_type": "KSampler"},
+      "width": {"node_id": "10", "input": "width", "class_type": "EmptySD3LatentImage"},
+      "height": {"node_id": "10", "input": "height", "class_type": "EmptySD3LatentImage"},
+      "pose_image": {"node_id": "5", "input": "image", "class_type": "LoadImage"},
+      "control_weight": {"node_id": "6", "input": "strength", "class_type": "QwenImageDiffsynthControlnet"},
+      "filename_prefix": {"node_id": "13", "input": "filename_prefix", "class_type": "SaveImage"}
+    },
+    "dimension_policy": {"mode": "exact", "min": 256, "max": 2048, "multiple_of": 16},
+    "notes": "BENCHMARK CANDIDATE: undistilled Z-Image Base + Base-trained Fun Union 2.1 patch (alibaba-pai/Z-Image-Fun-Controlnet-Union-2.1, Apache-2.0). MEASURED 2026-12-12: the Turbo-trained patch on Base produces pure noise - patches are weight-specific; this graph now uses the Base patch. 28 steps cfg 4 with real negative."
+  },
+  {
+    "id": "qwen_image_edit_2509",
+    "purpose": "image_edit_candidate",
+    "filename": "qwen_image_edit_2509.api.json",
+    "sha256": "ad7af8c6ceb947cfd22dede1867a2ccaad08ce0e4d797801ab2e6bdeb8d82c18",
+    "requires_gpu": true,
+    "gpu_vram_mb": 15000,
+    "model_files": [
+      "Qwen-Image-Edit-2509-Q4_K_M.gguf",
+      "qwen_2.5_vl_7b_fp8_scaled.safetensors",
+      "qwen_image_vae.safetensors"
+    ],
+    "required_nodes": [
+      "CLIPLoader",
+      "ConditioningZeroOut",
+      "ImageScale",
+      "KSampler",
+      "LoadImage",
+      "ModelSamplingAuraFlow",
+      "SaveImage",
+      "TextEncodeQwenImageEditPlus",
+      "UnetLoaderGGUF",
+      "VAEDecode",
+      "VAEEncode",
+      "VAELoader"
+    ],
+    "patch_slots": {
+      "prompt": {"node_id": "6", "input": "prompt", "class_type": "TextEncodeQwenImageEditPlus"},
+      "seed": {"node_id": "10", "input": "seed", "class_type": "KSampler"},
+      "width": {"node_id": "8", "input": "width", "class_type": "ImageScale"},
+      "height": {"node_id": "8", "input": "height", "class_type": "ImageScale"},
+      "reference_image": {"node_id": "5", "input": "image", "class_type": "LoadImage"},
+      "filename_prefix": {"node_id": "12", "input": "filename_prefix", "class_type": "SaveImage"}
+    },
+    "dimension_policy": {"mode": "exact", "min": 256, "max": 2048, "multiple_of": 16},
+    "notes": "BENCHMARK CANDIDATE: Qwen-Image-Edit-2509 (Apache-2.0) GGUF Q4_K_M via ComfyUI-GGUF + fp8-scaled Qwen2.5-VL encoder. Instruction editing (unlike zimage_edit img2img). 20 steps cfg 4 euler."
   }
 ]

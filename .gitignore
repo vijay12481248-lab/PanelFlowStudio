@@ -38,6 +38,10 @@ ENV/
 # Scratch / debug artifacts
 scratch/
 scratch/*.png
+
+# Model benchmark run outputs + downloaded measurement assets (regenerable: render_pose.py; DWPose onnx via download_candidates.py)
+tools/model_benchmark/results/
+tools/model_benchmark/assets/
 scratch/**/*.png
 scratch/**/*.jpg
 scratch/**/*.wav
