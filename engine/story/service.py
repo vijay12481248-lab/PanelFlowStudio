@@ -1104,7 +1104,7 @@ class StoryService:
         )
         if rec and rec.document:
             doc = NarrativeDocument.model_validate(rec.document)
-            if doc.analysis_metadata.get("engine") == "vision-story-v1":
+            if str(doc.analysis_metadata.get("engine") or "").startswith("vision-story-"):
                 # Normalized records are the editable review layer. Reconcile them
                 # with the evidence snapshot before returning it to narration/UI.
                 for attribute, record_type, entity_type, id_field in (
@@ -1433,7 +1433,7 @@ class StoryService:
             raise ValueError("Approve the chapter story before generating narration.")
 
         adaptation_profile = AdaptationProfile(profile)
-        if narrative.analysis_metadata.get("engine") == "vision-story-v1":
+        if str(narrative.analysis_metadata.get("engine") or "").startswith("vision-story-"):
             from engine.story.visual import VisualStoryEngine
             pinned_provider = (
                 self.resolve_pinned_script_provider(provider_id, model_name)

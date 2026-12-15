@@ -30,7 +30,7 @@ def run_speech_process(command, *, timeout, cancelled=None):
                     return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
                 except subprocess.TimeoutExpired:
                     if time.monotonic() - started >= timeout:
-                        raise
+                        raise subprocess.TimeoutExpired(command, timeout)
         finally:
             if process.poll() is None:
                 process.kill()

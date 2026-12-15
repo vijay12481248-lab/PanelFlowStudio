@@ -381,6 +381,9 @@ class StoryNarrationService:
                 requested_provider_id=provider_id,
                 requested_model=model_name,
             )
+            if not prov or (getattr(prov, "provider_id", "") != "mock_llm" and not await prov.health_check()):
+                prov = await llm_registry.get_active_provider()
+                model_to_use = getattr(prov, "narration_model", None) or getattr(prov, "model_name", None) or model_to_use
             if prov and (await prov.health_check() or getattr(prov, "provider_id", "") == "mock_llm"):
                 supports_vision = getattr(prov, "supports_vision", True)
                 if hasattr(prov, "model_metadata"):

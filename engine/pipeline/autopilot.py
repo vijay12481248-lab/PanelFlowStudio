@@ -2444,16 +2444,28 @@ class AutoPilotRunner:
             PanelRecord.status != 'IGNORED'
         ).order_by(PanelRecord.sequence).all()
 
+        cleanup_report = dict((project.settings or {}).get('content_cleanup_report') or {}).get('panels', {})
+
         excluded_any = False
         for p in all_panels:
+            cleanup_item = cleanup_report.get(p.id, {})
+            cleanup_action = cleanup_item.get('action')
+            # Skip already-redacted watermark regions; otherwise corner-blurred story panels get falsely excluded.
             txt_parts = []
-            if p.ocr_result and p.ocr_result.full_text:
+            if p.ocr_result and p.ocr_result.full_text and cleanup_action != 'BLUR':
                 txt_parts.append(p.ocr_result.full_text)
             for tr in getattr(p, "text_regions", []) or []:
+                if getattr(tr, "detection_method", None) == "AUTO_CLEANUP":
+                    continue
+                if getattr(tr, "status", None) in ("BLURRED", "IGNORED") or getattr(tr, "region_type", None) == "REDACTED":
+                    continue
+                corr = getattr(tr, "corrected_text", None) or ""
+                if "[BLURRED" in corr or "REDACTED" in corr:
+                    continue
                 if getattr(tr, "raw_text", None):
                     txt_parts.append(tr.raw_text)
-                if getattr(tr, "corrected_text", None):
-                    txt_parts.append(tr.corrected_text)
+                if corr:
+                    txt_parts.append(corr)
             txt = " ".join(txt_parts)
             res = PanelClassifier.classify_panel(
                 panel_id=p.id,
@@ -2463,6 +2475,7 @@ class AutoPilotRunner:
                 ocr_text=txt,
                 is_first_on_first_page=(p.page_id == first_page_id),
                 is_last_on_last_page=(p.page_id == last_page_id),
+                story_content_present=(cleanup_action in ('BLUR', 'KEEP')),
             )
             if res.classification == PanelClassificationKind.NON_STORY_CONTENT:
                 p.status = 'IGNORED'
@@ -2575,7 +2588,10 @@ class AutoPilotRunner:
 
 
 
-                    is_visual = bool((project.settings or {}).get("visual_storytelling"))
+                    is_visual = bool((project.settings or {}).get("visual_storytelling")) or (
+                        self.options.get("visual_storytelling") is not False
+                        and (project.settings or {}).get("visual_storytelling") is None
+                    )
 
 
 
@@ -5507,6 +5523,7 @@ class AutoPilotRunner:
 
 
 
+                active_p = None
                 if not pref_provider:
 
 
@@ -5540,6 +5557,24 @@ class AutoPilotRunner:
 
 
                     raise ValueError("Automatic video generation requires a real story model; mock providers are not supported.")
+
+                # Default unattended manhua/comic review runs to VisualStoryEngine when vision is available.
+                if (
+                    self.options.get("visual_storytelling") is not False
+                    and (project.settings or {}).get("visual_storytelling") is None
+                ):
+                    try:
+                        resolved_p = active_p or llm_registry.get_provider(pref_provider)
+                        if resolved_p and resolved_p.model_metadata().supports_vision:
+                            from copy import deepcopy
+                            from sqlalchemy.orm.attributes import flag_modified
+                            new_settings = deepcopy(project.settings or {})
+                            new_settings["visual_storytelling"] = True
+                            project.settings = new_settings
+                            flag_modified(project, "settings")
+                            db.commit()
+                    except Exception:
+                        pass
 
 
 
@@ -6982,7 +7017,9 @@ class AutoPilotRunner:
 
 
 
-                self.log(f"Audio Stage: Synthesizing {len(clips_to_synthesize)} narration lines with Chatterbox Turbo...")
+                from engine.audio.synthesis import QWEN3_TTS_PYTHON, QWEN3_TTS_RUNNER
+                tts_label = "Qwen3-TTS 1.7B" if (QWEN3_TTS_PYTHON.exists() and QWEN3_TTS_RUNNER.exists()) else "Chatterbox Turbo"
+                self.log(f"Audio Stage: Synthesizing {len(clips_to_synthesize)} narration lines with {tts_label}...")
 
 
 
@@ -8264,9 +8301,15 @@ class AutoPilotRunner:
 
 
 
-                m_dur = max(4.5, dur / m_count)
-                dur = m_dur * m_count
-                sc["duration_sec"] = dur
+                has_synced_audio = bool(se_state.get("narration_clips")) and bool(m_layers) and all(
+                    float(ly.get("duration_sec", 0.0) or 0.0) > 0.0 for ly in m_layers
+                )
+                if has_synced_audio:
+                    m_dur = max(1.2, dur / m_count)
+                else:
+                    m_dur = max(4.5, dur / m_count)
+                    dur = m_dur * m_count
+                    sc["duration_sec"] = dur
 
 
 
@@ -8387,6 +8430,12 @@ class AutoPilotRunner:
 
 
 
+            # Keep scene start_time_sec monotonic and aligned with measured scene durations.
+            running_t = 0.0
+            for sc in se_scenes:
+                sc["start_time_sec"] = round(running_t, 6)
+                running_t += float(sc.get("duration_sec", 0.0) or 0.0)
+
             # AI Quality Gate: Self-Review & Auto-Healing
 
 
@@ -8411,6 +8460,7 @@ class AutoPilotRunner:
 
 
 
+                has_any_synced_audio = bool(se_state.get("narration_clips"))
                 qc_report, healed_scenes = PanelQualityReviewer.audit_and_heal_timeline(
 
 
@@ -8435,7 +8485,8 @@ class AutoPilotRunner:
 
 
 
-                    auto_heal=False,
+                    auto_heal=True,
+                    preserve_timing=has_any_synced_audio,
 
 
 
@@ -9044,6 +9095,7 @@ class AutoPilotRunner:
 
 
                     timeline_data=se_state if (se_state and se_state.get("scenes")) else None,
+                    min_panel_duration=None if (se_state and se_state.get("narration_clips")) else 4.0,
 
 
 
