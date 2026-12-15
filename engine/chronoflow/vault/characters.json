@@ -233,5 +233,181 @@
     "model_sheet": "",
     "views": {},
     "face_embedding": null
+  },
+  {
+    "id": "char_aef566",
+    "name": "Test Hero",
+    "role": "Leader",
+    "image": "hero.png",
+    "description": "Armor with crimson cloak",
+    "tag": "<Picture 27>",
+    "model_sheet": "",
+    "views": {},
+    "face_embedding": null
+  },
+  {
+    "id": "char_1bf4ba",
+    "name": "Kieran (Throne Whistle)",
+    "role": "Protagonist",
+    "image": "tw_kieran_ref.png",
+    "description": "Gaunt disgraced mortal soldier-acolyte in a tattered mud-caked dark brown-indigo hood and scarf over dented rusted iron shoulder pauldrons, weathered leather straps, chainmail beneath, tired hollow eyes, pale ash-smudged stubble, NO knight helmet, painterly dark-fantasy gothic oil realism.",
+    "tag": "<Picture 28>",
+    "model_sheet": "",
+    "views": {},
+    "face_embedding": null
+  },
+  {
+    "id": "char_914b16",
+    "name": "Possessing Soul (Throne Whistle)",
+    "role": "Deuteragonist / Spectral Wrath",
+    "image": "tw_soul_ref.png",
+    "description": "Ancient Black Echo spectral warrior wearing a tattered dark hood and scarred iron pauldrons with an obsidian faceless shadow void inside the hood, piercing glowing violet-white eyes (#9B5DE5), swirling black-ash and void-violet smoke tendrils (#5B2A86), painterly dark-fantasy gothic oil realism.",
+    "tag": "<Picture 29>",
+    "model_sheet": "",
+    "views": {},
+    "face_embedding": null
+  },
+  {
+    "id": "char_02675e",
+    "name": "Test Hero",
+    "role": "Leader",
+    "image": "hero.png",
+    "description": "Armor with crimson cloak",
+    "tag": "<Picture 30>",
+    "model_sheet": "",
+    "views": {},
+    "face_embedding": null
+  },
+  {
+    "id": "char_d180b5",
+    "name": "Test Hero",
+    "role": "Leader",
+    "image": "hero.png",
+    "description": "Armor with crimson cloak",
+    "tag": "<Picture 31>",
+    "model_sheet": "",
+    "views": {},
+    "face_embedding": null
+  },
+  {
+    "id": "char_fa0471",
+    "name": "Test Hero",
+    "role": "Leader",
+    "image": "hero.png",
+    "description": "Armor with crimson cloak",
+    "tag": "<Picture 32>",
+    "model_sheet": "",
+    "views": {},
+    "face_embedding": null
+  },
+  {
+    "id": "char_816cb3",
+    "name": "Test Hero",
+    "role": "Leader",
+    "image": "hero.png",
+    "description": "Armor with crimson cloak",
+    "tag": "<Picture 33>",
+    "model_sheet": "",
+    "views": {},
+    "face_embedding": null
+  },
+  {
+    "id": "char_2d2c62",
+    "name": "Test Hero",
+    "role": "Leader",
+    "image": "hero.png",
+    "description": "Armor with crimson cloak",
+    "tag": "<Picture 34>",
+    "model_sheet": "",
+    "views": {},
+    "face_embedding": null
+  },
+  {
+    "id": "char_deba48",
+    "name": "Test Hero",
+    "role": "Leader",
+    "image": "hero.png",
+    "description": "Armor with crimson cloak",
+    "tag": "<Picture 35>",
+    "model_sheet": "",
+    "views": {},
+    "face_embedding": null
+  },
+  {
+    "id": "ACT_MARGIN",
+    "name": "Margin",
+    "role": "Protagonist",
+    "image": "inkbound_margin_ref.png",
+    "description": "Slender agile East Asian paper-cut calligrapher hero cut from crisp cream-white parchment (#F7F0DC), black topknot tied with flowing vermilion ribbons, jade-green watercolor tunic with dark sumi ink collar, red waist sash, dark sumi ink hakama fading to white paper cuffs, wielding a bamboo calligraphy brush with brass-gold ferrule.",
+    "tag": "<Picture 36>",
+    "model_sheet": "",
+    "views": {},
+    "face_embedding": null
+  },
+  {
+    "id": "ACT_SHEN",
+    "name": "Master Scribe Shen",
+    "role": "Creator / Mentor",
+    "image": "inkbound_shen_ref.png",
+    "description": "Middle-aged East Asian master calligrapher in flowing indigo-charcoal scholar robes (#2A3042) with ink-splattered sleeves and red sash, weathered kind eyes, short beard, streaked black-and-silver topknot pinned by a brass ferrule hairpin, ink-stained knuckles holding a bamboo brush.",
+    "tag": "<Picture 37>",
+    "model_sheet": "",
+    "views": {},
+    "face_embedding": null
+  },
+  {
+    "id": "ACT_MEI",
+    "name": "Mei",
+    "role": "Lost Daughter / Catalyst",
+    "image": "inkbound_mei_ref.png",
+    "description": "Young 8-year-old East Asian girl with bright dark eyes, twin braided black hair tied with vermilion paper ribbons, wearing a soft cream-ivory tunic with vermilion trim (#C83228) over dark ink-grey trousers, cradling a glowing warm amber paper lantern and a red origami paper crane.",
+    "tag": "<Picture 38>",
+    "model_sheet": "",
+    "views": {},
+    "face_embedding": null
+  },
+  {
+    "id": "ACT_ARCHIVIST",
+    "name": "The Archivist",
+    "role": "Camp Keeper / Guide",
+    "image": "inkbound_archivist_ref.png",
+    "description": "Elderly East Asian paper-keeper scholar wearing mottled jade-grey ink robes with crimson waist sash, tall black scholar cap, white eyebrows and long white goatee, reading a rolled cream scroll and carrying an iron ink-lantern.",
+    "tag": "<Picture 39>",
+    "model_sheet": "",
+    "views": {},
+    "face_embedding": null
+  },
+  {
+    "id": "ACT_BLOT_SHADE",
+    "name": "The Blot / Unwritten Shade",
+    "role": "Antagonist",
+    "image": "inkbound_blot_shade_ref.png",
+    "description": "Towering horned mass of swirling liquid black sumi ink (#09070D) with mottled jade-grey and vermilion paint splatters, jagged dripping brushstroke tendrils, and a single luminous molten-gold eye (#E8B84A).",
+    "tag": "<Picture 40>",
+    "model_sheet": "",
+    "views": {},
+    "face_embedding": null
+  },
+  {
+    "id": "ACT_ELDER_REED",
+    "name": "Elder Reed",
+    "role": "Marsh Witness",
+    "image": "inkbound_elder_reed_ref.png",
+    "description": "Elderly East Asian marsh sage wearing a wide woven bamboo conical hat, flowing pale sage-green scholar robes (#4E8C6F) with black ink trim, white eyebrows and goatee, holding a tall bamboo walking staff and glowing warm amber paper lantern.",
+    "tag": "<Picture 42>",
+    "model_sheet": "",
+    "views": {},
+    "face_embedding": null
+  },
+  {
+    "id": "char_aa276e",
+    "name": "Test Hero",
+    "role": "Leader",
+    "image": "hero.png",
+    "description": "Armor with crimson cloak",
+    "tag": "<Picture 42>",
+    "model_sheet": "",
+    "views": {},
+    "face_embedding": null
   }
 ]
