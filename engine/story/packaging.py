@@ -89,15 +89,26 @@ def generate_heuristic_packaging(
     custom_hook: str | None = None,
 ) -> YouTubePackagingData:
     """Generate high-CTR, SEO-optimized YouTube packaging deterministically from project data."""
-    title = project.title.strip() or "Untitled Manga Project"
+    raw_title = project.title.strip() or "Untitled Manga Project"
+    # Strip trailing scanlation site suffixes (e.g. " - ManhuaPlus", " - Asura Scans") from public metadata.
+    title = re.sub(
+        r"\s*[-–|]\s*(?:manhuaplus|manhuaus|asura\s*scans?|reaper\s*scans?|flame\s*scans?|kakamanga)\s*$",
+        "",
+        raw_title,
+        flags=re.IGNORECASE,
+    ).strip() or raw_title
     clean_title = re.sub(r"[^\w\s]", "", title).strip()
 
-    # Discover characters
+    # Discover characters (prefer PROTAGONIST when available)
     characters: List[CharacterRecord] = list(project.characters or [])
     focus_char_name = focus_character
     focus_char_desc = ""
     if not focus_char_name and characters:
-        first_char = characters[0]
+        protagonist = next(
+            (c for c in characters if str(getattr(c, "role", "")).upper().endswith("PROTAGONIST")),
+            None,
+        )
+        first_char = protagonist or characters[0]
         focus_char_name = getattr(first_char, "display_name", None) or getattr(first_char, "canonical_name", None) or getattr(first_char, "name", "The Protagonist")
         traits = getattr(first_char, "visual_traits", []) or []
         traits_str = ", ".join(traits) if isinstance(traits, list) else str(traits)
@@ -116,21 +127,32 @@ def generate_heuristic_packaging(
         focus_char_name = "The Protagonist"
         focus_char_desc = "young adult warrior with intense glowing eyes, expressive facial emotion, flowing hair and dramatic attire"
 
-    # Discover scenes and calculate chapters
+    # Discover scenes and calculate chapters using measured story_editor_state durations when available.
     scenes: List[SceneRecord] = list(project.scenes or [])
     scenes.sort(key=lambda s: getattr(s, "sequence", 0))
+    se_scenes = (
+        (project.settings or {}).get("story_editor_state", {}).get("scenes", [])
+        if isinstance(project.settings, dict)
+        else []
+    )
+    se_by_id = {str(s.get("id")): s for s in se_scenes if isinstance(s, dict) and s.get("id")}
 
     chapters: List[YouTubeChapter] = []
     current_time = 0.0
     for idx, sc in enumerate(scenes):
         sc_title = sc.title or f"Scene {idx + 1}"
-        duration = float(getattr(sc, "duration_sec", 4.0) or 4.0)
+        se_sc = se_by_id.get(str(getattr(sc, "id", "")), {})
+        if not se_sc and idx < len(se_scenes) and isinstance(se_scenes[idx], dict):
+            se_sc = se_scenes[idx]
+        duration = float(se_sc.get("duration_sec") or getattr(sc, "duration_sec", None) or 4.0)
+        start_at = se_sc.get("start_time_sec")
+        ts_sec = float(start_at) if start_at is not None else current_time
         chapters.append(YouTubeChapter(
-            timestamp=_format_timestamp(current_time),
-            seconds=current_time,
+            timestamp=_format_timestamp(ts_sec),
+            seconds=ts_sec,
             title=sc_title,
         ))
-        current_time += duration
+        current_time = ts_sec + duration
 
     if not chapters:
         chapters = [

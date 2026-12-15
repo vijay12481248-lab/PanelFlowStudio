@@ -164,6 +164,7 @@ class PanelQualityReviewer:
         scenes: List[Dict[str, Any]],
         narration_clips: Optional[List[Dict[str, Any]]] = None,
         auto_heal: bool = True,
+        preserve_timing: bool = False,
     ) -> Tuple[TimelineAuditResult, List[Dict[str, Any]]]:
         """
         Audits timeline pacing, narration alignment, and panel duplication,
@@ -200,7 +201,7 @@ class PanelQualityReviewer:
                 # Visual safety check: vertical pan on landscape/widescreen slides
                 m_preset = ly.get("motion_preset")
                 if m_preset in ("cinematic_vertical_pan", "cinematic_pan"):
-                    img_u = ly.get("image_url", "")
+                    img_u = ly.get("disk_image_path") or ly.get("image_url", "")
                     if img_u and Path(img_u).exists():
                         try:
                             with Image.open(img_u) as test_im:
@@ -245,7 +246,7 @@ class PanelQualityReviewer:
                 # 1b. Auto-heal invalid motion presets on widescreen slides
                 for ly in merged_layers:
                     if ly.get("motion_preset") in ("cinematic_vertical_pan", "cinematic_pan"):
-                        img_u = ly.get("image_url", "")
+                        img_u = ly.get("disk_image_path") or ly.get("image_url", "")
                         if img_u and Path(img_u).exists():
                             try:
                                 with Image.open(img_u) as test_im:
@@ -260,7 +261,7 @@ class PanelQualityReviewer:
                 min_hold = 2.5
                 n_layers = len(merged_layers)
 
-                if n_layers * min_hold <= sc_dur:
+                if not preserve_timing and n_layers * min_hold <= sc_dur:
                     # Allocate at least 2.5s
                     cur_off = 0.0
                     for ly in merged_layers:

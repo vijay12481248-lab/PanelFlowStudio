@@ -99,8 +99,8 @@ class FFmpegEncoder:
         fps = plan.profile.fps
         total_frames = plan.total_frames
 
-        # FFmpeg command line with hardware acceleration if available
-        use_nvenc = bool(runtime.get("h264_hardware_nvenc"))
+        # FFmpeg command line with hardware acceleration if available (NVENC requires >= 160px)
+        use_nvenc = bool(runtime.get("h264_hardware_nvenc")) and w >= 160 and h >= 160
         if use_nvenc:
             v_codec_args = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "20"]
         else:

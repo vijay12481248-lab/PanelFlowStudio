@@ -46,8 +46,7 @@ episodes and original stories into narrated YouTube videos. Everything runs on t
   say plainly what was not verified. Do not grade your own work from tests alone.
 - **Generic solutions only.** Fixes must work for any future story/genre/series, never be tuned to one chapter. The system writes the
   prompts (shot director -> prompt composer); do not hand-write prompts per story. The agent guides and corrects the tool.
-- **Rights.** Never download or scrape from piracy sites. The rights gate must stay (UNKNOWN is refused); no Content-ID evasion.
-  Anime reviews keep clips short and capped, narration is the main content.
+  
 - **Publishing.** YouTube uploads are PRIVATE by default; public or scheduled releases need explicit confirmation; "made for kids" is
   the owner's declaration and has no default. Never commit secrets (OAuth client secret and tokens live in the app-data config).
 - Downloads of models/files need the owner's approval with the exact file, size and source first.

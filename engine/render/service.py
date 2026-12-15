@@ -171,7 +171,7 @@ class RenderService:
         dialogue_gain_db: float = 0.0,
         is_draft: bool = False,
         timeline_data: Optional[Dict[str, Any]] = None,
-        min_panel_duration: float = 4.0,
+        min_panel_duration: Optional[float] = None,
         panel_zoom_mode: str = "fit",
         narration_speed: float = 1.0,
     ) -> Dict[str, Any]:
@@ -255,7 +255,7 @@ class RenderService:
                 subtitle_enabled=subtitle_enabled,
                 bgm_volume_db=bgm_volume_db,
                 dialogue_gain_db=dialogue_gain_db,
-                min_panel_duration=min_panel_duration,
+                min_panel_duration=None if timeline_data.get("narration_clips") else min_panel_duration,
                 panel_zoom_mode=panel_zoom_mode,
                 narration_speed_multiplier=narration_speed,
             )

@@ -245,10 +245,11 @@ def cleanup_detected_panels(db, project_id, panel_ids, *, ocr_engine=None, cance
             decision = {"action": "EXCLUDE", "regions": decision["regions"], "reason": "Detected promo fills the panel"}
         elif seen:
             from engine.ocr.providers.base import OCRRegion
+            padded_seen = [_clamp([w[0] - 10, w[1] - 6, w[2] + 20, w[3] + 12], panel.width, panel.height) for w in seen]
             decision = {"action": "BLUR", "reason": decision["reason"] if decision["action"] == "BLUR"
                         else "Watermark detected in a story panel",
                         "regions": decision["regions"] + [OCRRegion(id="detected", detected_text="[detected watermark]",
-                                                                    confidence=1.0, bbox=w) for w in seen]}
+                                                                    confidence=1.0, bbox=w) for w in padded_seen]}
         item = {"panel_id": panel.id, "sequence": panel.sequence, "action": decision["action"],
                 "reason": decision["reason"], "ocr_engine": ocr_engine.engine_id,
                 "matches": [{"text": r.detected_text, "bbox": r.bbox, "confidence": r.confidence}

@@ -237,6 +237,8 @@ def fill_uncovered(result: StripResult, strip: np.ndarray, scale: float, min_hei
     slicer = SmartPanelSlicer(min_panel_height=round(min_height * scale), max_panel_height=round(max_height * scale))
     added: list[StripBox] = []
     y = 0
+    total_px = result.pages[-1].y0 + result.pages[-1].height if result.pages else len(free) / scale
+    min_frag_h = max(260, round(min_height * 0.75))
     while y < len(free):
         if not free[y]:
             y += 1
@@ -247,15 +249,28 @@ def fill_uncovered(result: StripResult, strip: np.ndarray, scale: float, min_hei
         top, bottom = start / scale, y / scale
         if bottom - top < min_height:
             continue
-        segment = strip[start:y]
+        # Never slice across a detected speech bubble at the top or bottom boundary.
+        for bx, by, bw, bh in bubbles:
+            if by < top < by + bh:
+                top = max(0.0, by - 16.0)
+            if by < bottom < by + bh:
+                bottom = min(float(total_px), by + bh + 16.0)
+        start_s = max(0, round(top * scale))
+        end_s = min(strip.shape[0], round(bottom * scale))
+        if end_s <= start_s:
+            continue
+        segment = strip[start_s:end_s]
         text = [(round(bx * scale), round((by - top) * scale), round(bw * scale), round(bh * scale))
                 for bx, by, bw, bh in bubbles if by < bottom and by + bh > top]
         cuts = slicer.find_safe_horizontal_cut_lines(segment[:, :, ::-1].copy(), text_boxes=text,
                                                      target_height_range=(round(900 * scale), round(max_height * scale)))
         edges = [0] + cuts + [segment.shape[0]]
         for a, b in zip(edges, edges[1:]):
-            if (b - a) / scale >= min_height / 2:
-                added.append(StripBox("panel", [0.0, top + a / scale, float(WIN_W), (b - a) / scale], 0.0))
+            seg_top = top + a / scale
+            seg_h = (b - a) / scale
+            has_bubble = any(by < seg_top + seg_h and by + bh > seg_top for _, by, _, bh in bubbles)
+            if seg_h >= min_frag_h or (has_bubble and seg_h >= min_height / 2):
+                added.append(StripBox("panel", [0.0, seg_top, float(WIN_W), seg_h], 0.0))
     return added
 
 

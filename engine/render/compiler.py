@@ -726,8 +726,8 @@ class TimelineCompiler:
 
 
 
-        # Enforce minimum panel duration (at least 4.5s) for smooth recap presentation
-        effective_min = max(4.0, float(min_panel_duration or 4.5))
+        # Respect explicit editor/audio-synced timing; only enforce min_panel_duration when requested and no narration sync exists.
+        effective_min = None if state.get("narration_clips") else min_panel_duration
         scenes = self._resolve_scene_timing(state.get("scenes", []), min_panel_duration=effective_min)
 
         if not scenes:
@@ -818,19 +818,19 @@ class TimelineCompiler:
 
             
 
-            # Pacing Guard: Ensure panels are shown with adequate reading/observing time
+            # Pacing Guard: Ensure panels are shown with adequate reading/observing time when no audio sync dictates timing
 
             duration = float(sc.get("duration_sec", raw_duration))
 
-            if min_panel_duration is not None and min_panel_duration > 0:
+            if effective_min is not None and effective_min > 0:
 
-                effective_min = max(1.5, float(min_panel_duration))
+                guard_min = max(1.5, float(effective_min))
 
-                needs_pacing = len(layers) > 1 and any(float(ly.get("duration_sec", raw_duration)) < effective_min for ly in layers)
+                needs_pacing = len(layers) > 1 and any(float(ly.get("duration_sec", raw_duration)) < guard_min for ly in layers)
 
                 rescale_layers = unsequenced or needs_pacing
 
-                panel_dur = max(effective_min, duration / max(1, len(layers))) if rescale_layers else duration
+                panel_dur = max(guard_min, duration / max(1, len(layers))) if rescale_layers else duration
 
             else:
 

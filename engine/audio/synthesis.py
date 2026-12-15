@@ -216,6 +216,20 @@ def resolve_voice_reference(voice_identifier: str) -> Optional[str]:
         if found:
             return found
 
+    # Deterministic distinct character voice assignment across available reference files.
+    voice_pool = [
+        VOICE_REF_DIR / "marcus_male.wav",
+        VOICE_REF_DIR / "marcus_deep.wav",
+        VOICE_REF_DIR / "marcus_young.wav",
+        VOICE_REF_DIR / "marcus_boy.wav",
+        VOICE_REF_DIR / "seraphina_main.wav",
+        VOICE_REF_DIR / "aria_bright.wav",
+    ]
+    available_pool = [p for p in (_check_voice_file(cand) for cand in voice_pool) if p]
+    if available_pool:
+        idx = int(hashlib.sha256(key.encode("utf-8")).hexdigest(), 16) % len(available_pool)
+        return available_pool[idx]
+
     return _check_voice_file(VOICE_MAP.get("marcus_male")) or _check_voice_file(VOICE_MAP.get("aria_female"))
 
 
@@ -607,8 +621,9 @@ with open({repr(batch_output_path)}, 'w', encoding='utf-8') as f:
         try:
             if progress_cb:
                 progress_cb(0.15, f"Loading {provider_label} on GPU...")
+            batch_timeout = max(300, 120 + len(prepared_tasks) * 20)
             res = run_speech_process(
-                runner_cmd, timeout=300, cancelled=cancelled_cb,
+                runner_cmd, timeout=batch_timeout, cancelled=cancelled_cb,
             )
             if res.returncode != 0:
                 logger.error(f"{provider_label} batch error: {res.stderr}")
@@ -648,16 +663,37 @@ with open({repr(batch_output_path)}, 'w', encoding='utf-8') as f:
                 results.append(br)
 
         finally:
-            Path(batch_input_path).unlink(missing_ok=True)
-            Path(batch_output_path).unlink(missing_ok=True)
-            if runner_py_path:
-                Path(runner_py_path).unlink(missing_ok=True)
+            # Rescue any valid finished temp WAVs if the batch timed out partway so retries hit cache.
             for pt in prepared_tasks:
                 temporary = Path(pt["target_path"])
+                target_wav = Path(pt["authoritative_path"])
+                try:
+                    if temporary.exists() and temporary.stat().st_size > 4096 and not target_wav.exists():
+                        clean_info = postprocess_speech_audio(temporary)
+                        root = target_wav.parents[2]
+                        promote_contained_file(root, temporary, target_wav)
+                        write_contained_json(root, Path(pt["meta_path"]), {
+                            "text": pt["raw_text"],
+                            "formatted_text": pt["text"],
+                            "voice": pt["voice"],
+                            "emotion": pt["emotion"],
+                            "duration": clean_info["duration"],
+                            "sample_rate": clean_info["sample_rate"],
+                            "channels": clean_info["channels"],
+                            "provider": provider_id,
+                            "text_revision": pt["text_revision"],
+                            "created_at": time.time(),
+                        })
+                except Exception:
+                    pass
                 try:
                     unlink_contained_file(temporary.parents[2], temporary)
                 except FileNotFoundError:
                     pass
+            Path(batch_input_path).unlink(missing_ok=True)
+            Path(batch_output_path).unlink(missing_ok=True)
+            if runner_py_path:
+                Path(runner_py_path).unlink(missing_ok=True)
 
         return results
 

@@ -117,20 +117,43 @@ class ScriptAdapter:
                     return False
                 if any(p.search(t) for p in PROMO_PATTERNS):
                     return False
+                # Reject heavily corrupted OCR strings in dramatic recap mode (e.g. "$1xrg", "THOUeH", "eo OUT ON A IT'S").
+                if profile in (AdaptationProfile.DRAMATIC_NARRATION, AdaptationProfile.ACCESSIBLE_RECAP):
+                    import re as _re
+                    if _re.search(r"[$@#*=~^]|(?=[a-zA-Z0-9]*[a-zA-Z])(?=[a-zA-Z0-9]*\d)[a-zA-Z0-9]{2,}", t):
+                        return False
+                    words = [w for w in t.split() if any(ch.isalpha() for ch in w)]
+                    noisy_words = sum(
+                        1 for w in words
+                        if (any(ch.islower() for ch in w) and any(ch.isupper() for ch in w) and not w.istitle())
+                        or (len(w) == 1 and w.lower() not in ("i", "a"))
+                    )
+                    if words and (noisy_words / len(words)) >= 0.25:
+                        return False
                 return True
 
             valid_scene_u = [u for u in scene_utterances if _is_valid_u(u)]
 
             # Iterate through beats to maintain dramatic narrative recap flow
-            for beat in scene_beats:
+            emitted_intro = bool(
+                profile in (AdaptationProfile.DRAMATIC_NARRATION, AdaptationProfile.ACCESSIBLE_RECAP)
+                or (profile == AdaptationProfile.FAITHFUL and scene.summary and len(narrative.scenes) > 1)
+            ) and bool(scene.summary or scene.title)
+            for b_idx, beat in enumerate(scene_beats):
                 beat_panel_set = set(beat.panel_ids) if beat.panel_ids else scene_pids_set
                 beat_u = [u for u in valid_scene_u if u.panel_id in beat_panel_set and u.utterance_id not in seen_utterances]
 
-                # CONTINUOUS RECAP VOICE:
-                # If dramatic recap profile OR if beat has no character dialogue, emit narrator recap line!
+                # Avoid repeating the scene summary verbatim when the first/only beat mirrors it.
+                same_as_scene = bool(
+                    emitted_intro and b_idx == 0 and beat.summary
+                    and (beat.summary.strip().lower() == (scene.summary or "").strip().lower() or len(scene_beats) == 1)
+                )
                 should_narrate_beat = (
-                    (profile in (AdaptationProfile.DRAMATIC_NARRATION, AdaptationProfile.ACCESSIBLE_RECAP) and beat.summary)
-                    or (not beat_u and beat.summary)
+                    not same_as_scene
+                    and (
+                        (profile in (AdaptationProfile.DRAMATIC_NARRATION, AdaptationProfile.ACCESSIBLE_RECAP) and beat.summary)
+                        or (not beat_u and beat.summary)
+                    )
                 )
                 if should_narrate_beat:
                     dur = estimate_segment_duration(beat.summary, segment_type="NARRATOR")

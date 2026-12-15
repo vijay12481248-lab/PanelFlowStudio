@@ -52,7 +52,22 @@ IMAGE_CAPTION_PATTERNS = [
     re.compile(r"\b(a speech bubble (reads|says|shows))\b", re.IGNORECASE),
     re.compile(r"\b(sound effect text)\b", re.IGNORECASE),
     re.compile(r"\b(the drawing shows)\b", re.IGNORECASE),
+    re.compile(
+        r"\b(?:(?:a|an|the)\s+)?(?:(?:back|side|front|low[- ]angle|high[- ]angle)\s+view\s+of|"
+        r"(?:close[- ]up|wide[- ]shot|medium[- ]shot)\s+(?:profile\s+view\s+)?(?:shot\s+)?(?:shows?|depicts?|focuses\s+on|of)|"
+        r"camera\s+(?:pans|tilts|zooms)\s+(?:across|over|in\s+on|out\s+from)|"
+        r"(?:(?:close[- ]up|wide[- ]shot|medium[- ]shot)\s+(?:of\s+)?)?"
+        r"(?:(?:manga|comic|webtoon|manhua)\s+)?(?:panel|frame|image|drawing)\s+"
+        r"(?:showing|depicting|illustrating|featuring|of))\b\s*",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\b(?:the\s+scene\s+fades\s+out(?:\s+to\s+black)?|fades\s+to\s+black)\b[,.]*\s*", re.IGNORECASE),
 ]
+
+PREMATURE_ENDING_PATTERN = re.compile(
+    r"\b(?:the\s+chapter\s+concludes|chapter\s+concludes|until\s+next\s+chapter|the\s+story\s+ends\s+here)\b[^.!?]*[.!?]?\s*",
+    re.IGNORECASE,
+)
 
 # Forbidden mechanical/cliche narration openings
 CLICHE_OPENING_PATTERNS = [
@@ -235,7 +250,7 @@ class NarrativeEditor:
                     "sfx_intent": raw_b.get("sfx_intent", "NONE"),
                 })
 
-        # Check semantic opening repetition across adjacent beats
+        # Check semantic opening repetition and mid-chapter premature conclusions
         for idx in range(1, len(refined_beats)):
             prev_words = refined_beats[idx - 1]["narration"].split()[:3]
             curr_words = refined_beats[idx]["narration"].split()[:3]
@@ -247,6 +262,40 @@ class NarrativeEditor:
                         new_text = " ".join(varied_words[1:])
                         if new_text:
                             refined_beats[idx]["narration"] = new_text[0].upper() + new_text[1:]
+
+        if len(refined_beats) > 3:
+            deduped_refined: List[Dict[str, Any]] = []
+            for idx, b in enumerate(refined_beats):
+                txt = b["narration"]
+                is_final_window = idx >= len(refined_beats) - 2
+                if not is_final_window and PREMATURE_ENDING_PATTERN.search(txt):
+                    stripped = PREMATURE_ENDING_PATTERN.sub("", txt).strip()
+                    stripped = re.sub(r"\s+", " ", stripped).strip(" ,.-")
+                    if len(stripped.split()) >= 3:
+                        b["narration"] = stripped[0].upper() + stripped[1:]
+                        repairs.append(f"Stripped premature chapter-ending phrase from beat {idx + 1}.")
+                    else:
+                        repairs.append(f"Pruned premature chapter-ending beat at position {idx + 1}.")
+                        continue
+                curr_toks = set(re.findall(r"[a-z0-9_]{3,}", b["narration"].lower()))
+                is_repeat = False
+                if curr_toks and len(deduped_refined) >= 1:
+                    for prev_b in deduped_refined[-6:]:
+                        prev_toks = set(re.findall(r"[a-z0-9_]{3,}", prev_b["narration"].lower()))
+                        if not prev_toks:
+                            continue
+                        inter = len(curr_toks & prev_toks)
+                        if (inter / len(curr_toks | prev_toks)) >= 0.78 or (
+                            inter >= 5 and (inter / min(len(curr_toks), len(prev_toks))) >= 0.82
+                        ):
+                            is_repeat = True
+                            break
+                if is_repeat:
+                    repairs.append(f"Removed near-duplicate repeated narration beat at position {idx + 1}.")
+                    continue
+                deduped_refined.append(b)
+            if deduped_refined:
+                refined_beats = deduped_refined
 
         # 4. Chronology & Coverage Check
         all_cited_panels = []
