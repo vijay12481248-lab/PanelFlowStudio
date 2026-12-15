@@ -75,3 +75,16 @@ def test_the_prompt_continues_the_sentence_about_the_right_hand_figure():
 def test_needs_exactly_a_character_and_a_pose_map(references):
     with pytest.raises(ComfyImageGenerationError):
         _generate(_Client(), references)
+
+
+def test_reference_is_scaled_down_in_its_cell_and_the_new_half_starts_white():
+    """The full-height reference made the model draw the character that big (clipped at the edge); the grey outpaint
+    fill made the background grey. Measured on real generations: background 227 -> 254, no clipping."""
+    graph = json.loads(RAW)
+    scaled = [n for n in graph.values() if n["class_type"] == "ImageScaleBy"]
+    assert len(scaled) == 1 and 0.5 <= scaled[0]["inputs"]["scale_by"] < 1.0
+    fill = [n for n in graph.values() if n["class_type"] == "EmptyImage" and n["inputs"]["color"] == 0xFFFFFF]
+    assert fill, "the half that is generated must start white, not the outpaint grey"
+    inpaint = graph[graph["14"]["inputs"]["inpaint_image"][0]]
+    assert inpaint["class_type"] == "ImageStitch" and inpaint["inputs"]["direction"] == "right"
+    assert graph["19"]["inputs"]["pixels"] == graph["14"]["inputs"]["inpaint_image"]
