@@ -24,13 +24,19 @@ assets (`POST /api/browser-bridge/import-asset` with `data_base64` imports one).
 - The character picture should be opaque with a plain background. Whatever is behind the character is copied into the
   new cell (a green slope came along in testing).
 - No sprite-sheet LoRA: with `zimage_gamedev_sprites_v1` loaded the new half filled with panels and splatter.
+- The reference is drawn at 70% of its cell and the half to be generated starts white. Without this the model drew
+  the new character as big as a reference that filled the cell, so a long tail ran off the edge, and the background came
+  out grey (the outpaint node fills with grey).
 
-## Measured (2026-12-11, seed 4242 and 777, 1024 px, RTX 5060 Ti)
+## Measured (2026-12-11/12, 1024 px, RTX 5060 Ti)
 
-Monkey and human characters, run, jump and landing poses from Animora's planners: every pose followed and the character
-stayed recognisable, including a reference that was not made by this model. One hair-colour change in a human landing.
-A second pose map of the standing pose on the left made no difference. Not measured: peak VRAM, more than two seeds,
-non-humanoid characters.
+Monkey, run, jump and landing from Animora's planners, judged by eye and with a script that finds the background colour,
+the character's box and any edge it touches. Before the fix (seed 4242): background about 226 (grey), the character
+cut off at the left edge in all three, and the fur drifted grey or purple. After (seeds 4242 and 777): background
+252-254, nothing cut off, scarf knot and orange knees back, fur closer to the reference's navy. The run's tail still
+reaches within 8 px of the left edge on seed 4242. Not measured: pose accuracy as a number, peak VRAM, non-humanoid
+characters. A human character and a reference not made by this model worked before the fix and were not re-run after it.
+A second pose map of the standing pose on the left made no difference.
 
 ## Licences
 

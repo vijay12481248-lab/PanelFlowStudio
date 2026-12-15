@@ -1219,7 +1219,7 @@
     "id": "zimage_character_pose",
     "purpose": "game_asset_generation",
     "filename": "zimage_character_pose.api.json",
-    "sha256": "581cd3e89d931e15f023804cfbe076e5302373ae6f286d631254bdee3559f15f",
+    "sha256": "48b70390df04afb251fe11e72b503677736bad5568548d55df8a9f75b604eec4",
     "requires_gpu": true,
     "gpu_vram_mb": 14000,
     "model_files": [
@@ -1231,11 +1231,14 @@
     "required_nodes": [
       "CLIPLoader",
       "CLIPTextEncode",
+      "ComfyMathExpression",
       "ConditioningZeroOut",
       "EmptyImage",
       "GetImageSize",
+      "ImageCompositeMasked",
       "ImageCrop",
       "ImagePadForOutpaint",
+      "ImageScaleBy",
       "ImageStitch",
       "KSampler",
       "LoadImage",

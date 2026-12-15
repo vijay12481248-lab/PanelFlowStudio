@@ -148,7 +148,7 @@
         0
       ],
       "inpaint_image": [
-        "11",
+        "35",
         0
       ],
       "mask": [
@@ -202,7 +202,7 @@
     "class_type": "VAEEncode",
     "inputs": {
       "pixels": [
-        "11",
+        "35",
         0
       ],
       "vae": [
@@ -294,6 +294,108 @@
         0
       ],
       "filename_prefix": "character_pose"
+    }
+  },
+  "30": {
+    "class_type": "ImageScaleBy",
+    "inputs": {
+      "image": [
+        "8",
+        0
+      ],
+      "upscale_method": "lanczos",
+      "scale_by": 0.7
+    }
+  },
+  "31": {
+    "class_type": "EmptyImage",
+    "inputs": {
+      "width": [
+        "9",
+        0
+      ],
+      "height": [
+        "9",
+        1
+      ],
+      "batch_size": 1,
+      "color": 16777215
+    }
+  },
+  "33": {
+    "class_type": "GetImageSize",
+    "inputs": {
+      "image": [
+        "30",
+        0
+      ]
+    }
+  },
+  "36": {
+    "class_type": "ComfyMathExpression",
+    "inputs": {
+      "expression": "(a-b)//2",
+      "values.a": [
+        "9",
+        0
+      ],
+      "values.b": [
+        "33",
+        0
+      ]
+    }
+  },
+  "37": {
+    "class_type": "ComfyMathExpression",
+    "inputs": {
+      "expression": "(a-b)//2",
+      "values.a": [
+        "9",
+        1
+      ],
+      "values.b": [
+        "33",
+        1
+      ]
+    }
+  },
+  "34": {
+    "class_type": "ImageCompositeMasked",
+    "inputs": {
+      "destination": [
+        "31",
+        0
+      ],
+      "source": [
+        "30",
+        0
+      ],
+      "x": [
+        "36",
+        1
+      ],
+      "y": [
+        "37",
+        1
+      ],
+      "resize_source": false
+    }
+  },
+  "35": {
+    "class_type": "ImageStitch",
+    "inputs": {
+      "image1": [
+        "34",
+        0
+      ],
+      "image2": [
+        "31",
+        0
+      ],
+      "direction": "right",
+      "match_image_size": false,
+      "spacing_width": 0,
+      "spacing_color": "white"
     }
   }
 }
