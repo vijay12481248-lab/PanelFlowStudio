@@ -1,0 +1,6 @@
+workspace/raw/*
+workspace/stems/*
+workspace/mastered/*
+!workspace/audio_manifest.json
+__pycache__/
+*.pyc

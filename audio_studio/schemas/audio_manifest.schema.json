@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "panelflow/audio_manifest.schema.json",
+  "title": "PanelFlow audio_manifest",
+  "type": "object",
+  "required": ["schema_version", "project", "assets"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"type": "string", "const": "1.0.0"},
+    "project": {"type": "string"},
+    "assets": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/asset"}
+    }
+  },
+  "$defs": {
+    "asset": {
+      "type": "object",
+      "required": ["asset_id", "bus", "description", "status", "active_version", "must_loop", "variations"],
+      "additionalProperties": false,
+      "properties": {
+        "asset_id": {"type": "string", "minLength": 1},
+        "bus": {"type": "string", "enum": ["sfx", "ui", "voice", "bgm", "ambience"]},
+        "description": {"type": "string"},
+        "status": {"type": "string", "enum": ["draft", "approved", "needs_human_review"]},
+        "active_version": {"type": "integer", "minimum": 0},
+        "must_loop": {"type": "boolean"},
+        "tags": {"type": "array", "items": {"type": "string"}},
+        "variations": {"type": "array", "items": {"$ref": "#/$defs/variation"}}
+      }
+    },
+    "source": {
+      "type": "object",
+      "required": ["raw_file", "engine", "license"],
+      "additionalProperties": true,
+      "properties": {
+        "raw_file": {"type": "string"},
+        "engine": {"type": "string"},
+        "license": {"type": "string", "description": "SPDX-ish license of source engine/weights, audited against the allowlist"},
+        "seed": {"type": ["integer", "null"]}
+      }
+    },
+    "qc": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "passed": {"type": "boolean"},
+        "integrated_lufs": {"type": ["number", "null"]},
+        "true_peak_dbtp": {"type": ["number", "null"]},
+        "lead_silence_ms": {"type": ["number", "null"]},
+        "lra_lu": {"type": ["number", "null"]},
+        "clap_score": {"type": ["number", "null"]},
+        "loop_seam_db": {"type": ["number", "null"]}
+      }
+    },
+    "variation": {
+      "type": "object",
+      "required": ["variation_id", "files", "recipe", "sources", "qc"],
+      "additionalProperties": false,
+      "properties": {
+        "variation_id": {"type": "string"},
+        "files": {"type": "object", "additionalProperties": {"type": "string"}},
+        "recipe": {"type": ["string", "null"]},
+        "sources": {"type": "array", "items": {"$ref": "#/$defs/source"}},
+        "qc": {"$ref": "#/$defs/qc"}
+      }
+    }
+  }
+}

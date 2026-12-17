@@ -23,6 +23,8 @@ dependencies = [
   "edge-tts",
   "faster-whisper",
   "yt-dlp",
+  "mcp[cli]>=1.0,<2",
+  "pyloudnorm",
   "winrt-windows-media-ocr; sys_platform == 'win32'",
   "winrt-windows-graphics-imaging; sys_platform == 'win32'",
   "winrt-windows-storage; sys_platform == 'win32'",

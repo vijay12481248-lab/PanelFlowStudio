@@ -1,0 +1,44 @@
+# PanelFlow Audio Studio — local model configuration (Phase 0 audit, 2026-12-17)
+# No weights are downloaded by this package. Point each path at a local install
+# you already own; adapters report MODEL_NOT_FOUND (recoverable) until then.
+device:
+  # Detected on this Mac: Apple Silicon MPS, no CUDA.
+  preferred: mps            # cuda | mps | cpu
+  precision: fp16           # fp16 | bf16
+  serial_gpu_queue: true    # one GPU job at a time (prevents VRAM contention)
+
+engines:
+  ace_step:
+    enabled: true
+    # PanelFlow default music generator (AGENTS.md): ACE-Step 1.5 SFT.
+    endpoint: "${ACESTEP_API_URL:-http://127.0.0.1:8001}"
+    install_path: "${PANELFLOW_LOCAL_TOOLS_ROOT:-D:/Tools}/ACE-Step-1.5"  # owner's Windows install; set locally on macOS
+    model: acestep-v15-sft
+    fast_draft_model: acestep-v15-turbo   # optional scratch previews only, never the default
+    inference_steps: 50
+    guidance_scale: 7.5
+    license: MIT
+  ming_omni:
+    enabled: false
+    install_path: ""        # set to a local Ming-omni-tts checkout when available
+    license: MIT
+  stable_audio:
+    enabled: false          # optional; requires explicit flag below
+    enable_stability_community_license: false   # owner must opt in (<$1M revenue registration)
+    license: Stability-Community
+  voicebox:
+    enabled: false
+    endpoint: "${VOICEBOX_URL:-http://127.0.0.1:17494}"
+    license: MIT
+  step_editx:
+    enabled: false
+    install_path: ""
+    license: Apache-2.0
+  demucs:
+    enabled: false          # optional extra: pip install demucs + local checkpoint
+    model: htdemucs
+    license: MIT
+  clap:
+    enabled: false          # optional extra: pip install laion-clap + local CC0 checkpoint
+    checkpoint: ""
+    license: CC0-1.0

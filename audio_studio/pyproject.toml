@@ -1,0 +1,38 @@
+[project]
+name = "panelflow-audio-studio"
+version = "0.1.0"
+description = "PanelFlow Studio AI-first Audio Studio (commercial-safe, local-first, non-destructive)"
+requires-python = ">=3.12,<3.15"
+license = { text = "MIT" }
+# Commercial-safe licenses ONLY: MIT / Apache-2.0 / BSD-3-Clause / BSD-2-Clause / ISC / CC0-1.0.
+# Strong copyleft (GPL/AGPL/LGPL-linking) and research-only / non-commercial model weights are strictly forbidden.
+# NOTE: model *weights* are NOT downloaded by this package; local model paths are configured in config/models.yaml.
+dependencies = [
+  "mcp[cli]>=1.0,<2",      # Official MCP Python SDK - MIT
+  "numpy>=1.26",           # BSD-3-Clause
+  "scipy>=1.11",           # BSD-3-Clause
+  "soundfile>=0.12",       # BSD-3-Clause (bundled libsndfile: LGPL-2.1 as a separate shared library, not linked into this source)
+  "pydantic>=2.0",         # MIT
+  "pyyaml>=6.0",           # MIT
+  "jsonschema>=4.0",       # MIT
+  "pyloudnorm>=0.1",       # MIT - ITU-R BS.1770-4 loudness
+  "imageio-ffmpeg>=0.4",   # BSD-3-Clause; bundled ffmpeg binary invoked as a SEPARATE PROCESS (never linked); see README license note
+]
+
+[project.optional-dependencies]
+# LAION-CLAP weights are NOT downloaded automatically. CC0-1.0 code; provide a local checkpoint explicitly.
+# If the `laion-clap` package + checkpoint are present, semantic prompt-alignment scoring is enabled.
+clap = ["laion-clap>=1.1"]                     # CC0-1.0 - semantic audio-text QA (optional; requires local checkpoint)
+# Demucs weights are NOT downloaded automatically. MIT code; provide local checkpoints explicitly.
+stems = ["demucs>=4.0"]                        # MIT - music stem separation (optional; requires local checkpoint)
+test = ["pytest>=7", "pytest-asyncio>=0.23"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+addopts = "-ra"
+
+# ---- Explicit license allowlist / blocklist enforcement (see licensing.py) ----
+[tool.panelflow-audio-studio.licensing]
+allowed = ["MIT", "Apache-2.0", "BSD-3-Clause", "BSD-2-Clause", "ISC", "CC0-1.0", "Stability-Community", "LGPL-2.1-only", "LGPL-3.0-only", "0BSD", "Unlicense"]
+blocked = ["GPL", "AGPL", "LGPL-linked", "non-commercial", "research-only", "CC-BY-NC", "proprietary", "Stability-AI-Restricted"]

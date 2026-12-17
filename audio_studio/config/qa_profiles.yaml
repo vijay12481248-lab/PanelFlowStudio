@@ -1,0 +1,38 @@
+# Per-bus QA gates (spec §6C). LUFS per ITU-R BS.1770-4 (PyLoudNorm).
+buses:
+  sfx:
+    target_lufs: -12.0
+    tolerance_lu: 2.0
+    peak_ceiling_dbtp: -1.0
+    max_lead_silence_ms: 5
+    min_clap_score: 0.30
+    loop_seam_db: null        # optional
+  ui:
+    target_lufs: -14.0
+    tolerance_lu: 2.0
+    peak_ceiling_dbtp: -1.0
+    max_lead_silence_ms: 10
+    min_clap_score: 0.28
+    loop_seam_db: null
+  voice:
+    target_lufs: -16.0
+    tolerance_lu: 1.5
+    peak_ceiling_dbtp: -1.0
+    max_lead_silence_ms: 20
+    min_clap_score: 0.30
+    loop_seam_db: null
+  bgm:
+    target_lufs: -20.0
+    tolerance_lu: 2.0
+    peak_ceiling_dbtp: -1.0
+    max_lead_silence_ms: 15
+    min_clap_score: 0.32
+    loop_seam_db: -40.0       # required if looping
+  ambience:
+    target_lufs: -26.0
+    tolerance_lu: 2.5
+    peak_ceiling_dbtp: -2.0
+    max_lead_silence_ms: null
+    min_clap_score: 0.28
+    loop_seam_db: -45.0       # required
+max_retries: 3                # after 3 failed QC attempts -> needs_human_review (never loop forever)

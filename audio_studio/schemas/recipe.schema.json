@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "panelflow/recipe.schema.json",
+  "title": "Non-destructive DSP recipe",
+  "type": "object",
+  "required": ["recipe_version", "source_file", "operations", "created_at"],
+  "additionalProperties": false,
+  "properties": {
+    "recipe_version": {"const": "1.0.0"},
+    "source_file": {"type": "string"},
+    "output_file": {"type": ["string", "null"]},
+    "created_at": {"type": "string"},
+    "operations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["op"],
+        "additionalProperties": true,
+        "properties": {
+          "op": {"type": "string", "enum": [
+            "trim_silence", "remove_dc", "fade", "de_click", "eq", "highpass", "lowpass",
+            "pitch_semitones", "speed_ratio", "gain_db", "compress", "reverb_ir",
+            "make_seamless_loop", "layer_and_mix", "master"
+          ]}
+        }
+      }
+    },
+    "sources": {"type": "array", "items": {"type": "object", "additionalProperties": true}},
+    "notes": {"type": ["string", "null"]}
+  }
+}
