@@ -23,6 +23,17 @@ Run the registration script using the project's virtual environment:
 ```
 This registers `com.panelflow.studio.bridge` in the Windows Registry (`HKCU\Software\Google\Chrome\NativeMessagingHosts` and Microsoft Edge).
 
+### macOS / Linux
+```bash
+.venv/bin/python scripts/register_native_host.py   # installs ~/.panelflow/native_messaging host + Chrome/Chromium manifest
+cd apps/browser-extension && npm install && npm run build
+```
+Then load unpacked (step 2 below) selecting this `apps/browser-extension` folder — or unzip
+`panelflow-browser-bridge.zip` (pre-built, `manifest.json` at zip root) anywhere and select that folder.
+The manifest `key` pins the extension ID to `bdamdampopknfcfmgogieplbmfoglgke`, which is the
+native host's allowed origin. Browser notes: if you later install Edge, re-run the register
+script to add its NativeMessagingHosts entry.
+
 ### 2. Load Extension in Google Chrome
 1. Open Google Chrome and navigate to `chrome://extensions/`.
 2. Turn on **Developer mode** (toggle in the top-right corner).
