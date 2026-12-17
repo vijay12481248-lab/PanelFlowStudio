@@ -16,7 +16,10 @@ import re
 from typing import Any, Dict, List, Optional, Type, TypeVar
 from pydantic import BaseModel
 
-import google.antigravity as ag
+try:
+    import google.antigravity as ag
+except ImportError:  # optional: section 3 is skipped and the provider fallback (section 4) is used
+    ag = None  # type: ignore[assignment]
 from engine.creative.schema import (
     ChapterBeat,
     ChapterOutline,
@@ -113,8 +116,10 @@ async def _execute_agent_prompt(
                 else:
                     raise cloud_err
 
-    # 3. Antigravity Agent session (for local Ollama)
+    # 3. Antigravity Agent session (for local Ollama), when the package is installed
     try:
+        if ag is None:
+            raise ImportError("google.antigravity is not installed in this environment")
         caps = ag.types.CapabilitiesConfig(
             file_reads=False,
             file_writes=False,
