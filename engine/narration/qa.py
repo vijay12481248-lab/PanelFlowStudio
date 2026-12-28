@@ -29,7 +29,7 @@ PRONUNCIATION_LIMIT = 0.30  # a name heard wrongly often enough to matter
 CLIPPED_SAMPLES = 0.005  # 0.5% of the samples at full scale: the take distorts
 SILENCE_RATIO = 0.60  # under this share of audible samples, the take is mostly a gap
 DURATION_TOLERANCE = 0.5  # a take may run half a second either side of its estimate
-WORDS_PER_SECOND = 2.75
+WORDS_PER_SECOND = 3.6  # 216 wpm directed pace, matching steps/perform.py (measured reference channels run 214-237 wpm)
 
 
 class _Strict(BaseModel):

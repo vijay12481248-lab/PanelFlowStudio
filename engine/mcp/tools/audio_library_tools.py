@@ -51,6 +51,13 @@ async def make_music(description: str, seconds: float | None = None, bpm: int | 
     return await bridge.post(f"{_BASE}/sounds/music", _body(description=description, seconds=seconds, bpm=bpm, key_scale=key_scale, name=name), timeout_s=1800)
 
 
+@registry.tool(name="panelflow_audio_library_generate", description="Make a sound effect or music from a description with local Stable Audio 3 (through ComfyUI). Returns takes to hear first; keep one with panelflow_audio_library_keep_effect. Describe one sound, its material, distance and place, e.g. 'one heavy wooden door closing, close, small stone room'. Licence: Stability AI Community (free below 1M USD yearly revenue, the owner registers).",
+               input_schema=_schema({"description": {"type": "string"}, "kind": {"type": "string", "enum": ["effect", "music"]}, "seconds": {"type": "number", "description": "1..180"},
+                                     "takes": {"type": "integer", "description": "1..4"}, "seed": {"type": "integer"}}, ["description"]), domain="chronoflow")
+async def generate(description: str, kind: str | None = None, seconds: float | None = None, takes: int | None = None, seed: int | None = None) -> Any:
+    return await bridge.post(f"{_BASE}/generate", _body(description=description, kind=kind, seconds=seconds, takes=takes, seed=seed), timeout_s=900)
+
+
 @registry.tool(name="panelflow_audio_library_find_effects", description="Candidate sound effects to hear before keeping one: code-made kinds (whoosh, impact, click, pop, ding, riser, drop, noise_bed) or an Openverse CC0 search for any other word.",
                input_schema=_schema({"description": {"type": "string"}, "kind": {"type": "string"}, "limit": {"type": "integer"}, "allow_cc_by": {"type": "boolean"}}), domain="chronoflow")
 async def find_effects(description: str | None = None, kind: str | None = None, limit: int | None = None, allow_cc_by: bool | None = None) -> Any:

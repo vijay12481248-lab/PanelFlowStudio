@@ -1616,12 +1616,15 @@ export abstract class BaseProviderAdapter {
     onProgress("🖱️ [4/6] Automatically clicking generate / render button...");
     const triggered = await this.triggerSubmitWithRetry(doc, inputEl, custom?.submit);
     if (!triggered) {
+      const diag = String((this as any).lastSubmitDiag || "");
       return {
         commandId: prompt.id,
         providerId: this.id,
         prompt: prompt.rawPrompt,
         success: false,
-        error: "Failed to trigger video generate button",
+        error: diag
+          ? `Failed to trigger video generate button [${diag}]`
+          : "Failed to trigger video generate button",
       };
     }
 

@@ -9,6 +9,7 @@ import json
 import secrets
 import shutil
 import tempfile
+import textwrap
 import time
 from pathlib import Path
 from typing import Any
@@ -219,6 +220,43 @@ def find_effects(
     raise RuntimeError(_why(providers, cue))
 
 
+def generate_sounds(store: SoundStore, description: str, kind: str = "effect", seconds: float = 4.0, takes: int = 2, seed: int | None = None,
+                    generate=None) -> list[dict[str, Any]]:
+    """Takes from Stable Audio 3 to hear before keeping one (keep_candidate). Effects lose the silence around them."""
+    import soundfile as sf
+    from engine.audio.library import ops
+    from engine.audio.library.store import decode
+    from engine.audio.studio.sources import stable_audio as sa
+    description = (description or "").strip()
+    if not description:
+        raise ValueError("describe the sound first")
+    if kind not in ("effect", "music"):
+        raise ValueError("Stable Audio 3 makes effects and music, not speech")
+    seconds, takes = min(max(float(seconds), sa.SECONDS[0]), sa.SECONDS[1]), min(max(int(takes), sa.TAKES[0]), sa.TAKES[1])
+    d, out = _cand_dir(store), []
+    with tempfile.TemporaryDirectory(prefix="pf-lib-sa3-") as tmp:
+        files, prov = (generate or sa.generate)(description, seconds, takes, Path(tmp), seed)
+        for i, f in enumerate(files, 1):
+            x = decode(f)
+            if kind == "effect" and abs(x).max(initial=0.0) > 1e-3:
+                x = ops.apply("trim_silence", x, params={"threshold_db": -60.0})
+            cid = "cand_" + secrets.token_hex(5)
+            sf.write(str(d / f"{cid}.wav"), x, ops.SR, subtype="FLOAT")
+            meta = {"id": cid, "label": f"Take {i}", "file": f"{cid}.wav", "kind": "generated", "sound_kind": kind, "intent": description,
+                    "duration_s": round(len(x) / ops.SR, 3), "provenance": prov.model_dump()}
+            (d / f"{cid}.json").write_text(json.dumps(meta), encoding="utf-8")
+            out.append(meta)
+    return out
+
+
+def variant(store: SoundStore, sid: str, version: int | None, op: str, params: dict | None = None) -> Sound:
+    """A changed copy as its own sound: the original, and every place that uses it, stays as it is."""
+    from engine.audio.library import ops
+    s = store.load(sid)
+    y = ops.apply(op, store.read(sid, version), params=params)
+    return store.create(y, f"{s.name} ({ops.OPS[op]['label'].split(' (')[0].lower()})"[:80], s.kind, s.provenance, {**s.info, "from": sid, "op": op, "params": params or {}})
+
+
 def candidate_file(store: SoundStore, cid: str) -> Path:
     meta = _meta(store, cid)
     return store.root / "_candidates" / meta["file"]
@@ -235,7 +273,7 @@ def _meta(store: SoundStore, cid: str) -> dict:
 
 def keep_candidate(store: SoundStore, cid: str, name: str = "") -> Sound:
     meta = _meta(store, cid)
-    return store.create_from_file(store.root / "_candidates" / meta["file"], name or meta["intent"][:48] or meta["kind"], "effect",
+    return store.create_from_file(store.root / "_candidates" / meta["file"], name or textwrap.shorten(meta["intent"], 48, placeholder="…") or meta["kind"], meta.get("sound_kind", "effect"),
                                   Provenance(**meta["provenance"]), info={"kind": meta["kind"], "description": meta["intent"]})
 
 

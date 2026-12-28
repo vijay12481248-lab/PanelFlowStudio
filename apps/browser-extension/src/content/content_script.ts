@@ -4,11 +4,18 @@
  */
 
 import { providerRegistry } from "../providers";
+import {
+  cancelYouTubeUpload,
+  detectYouTubeChannel,
+  executeYouTubeUpload,
+} from "./youtube_uploader";
+import { inspectPageState } from "./page_inspector";
 import type {
   ImageCandidate,
   NativeHostMessage,
   PreparedPrompt,
   ProviderId,
+  YouTubeUploadTask,
 } from "../shared/types";
 
 (() => {
@@ -18,9 +25,11 @@ import type {
   (window as any).__PANELFLOW_CS_LOADED__ = true;
 
   const currentUrl = window.location.href;
+  const isYouTube =
+    currentUrl.includes("studio.youtube.com") || currentUrl.includes("www.youtube.com");
   const activeAdapter = providerRegistry.findByUrl(currentUrl);
 
-  if (!activeAdapter) {
+  if (!activeAdapter && !isYouTube) {
     return;
   }
 
@@ -47,8 +56,8 @@ import type {
     const container = document.createElement("div");
     container.id = "panelflow-bridge-hud";
     container.style.position = "fixed";
-    container.style.bottom = "20px";
-    container.style.right = "20px";
+    container.style.bottom = "12px";
+    container.style.left = "12px";
     container.style.zIndex = "999999";
     container.style.fontFamily = "system-ui, -apple-system, sans-serif";
     container.style.fontSize = "13px";
@@ -138,6 +147,74 @@ import type {
   }
 
   const hud = mountAssistiveHUD();
+
+  // Dedicated YouTube Studio branch (keeps AI provider code completely untouched)
+  if (!activeAdapter && isYouTube) {
+    if (hud?.label) {
+      hud.label.textContent = currentUrl.includes("studio.youtube.com")
+        ? "PanelFlow · YT Studio Ready"
+        : "PanelFlow · YouTube";
+    }
+
+    chrome.runtime.onMessage.addListener((message: NativeHostMessage, _sender, sendResponse) => {
+      if (message.type === "GET_STATUS") {
+        const ch = detectYouTubeChannel(document);
+        sendResponse({
+          providerId: "youtube_studio",
+          name: "YouTube Studio",
+          isOpen: true,
+          authState: ch.isAuthenticated ? "authenticated" : "unauthenticated",
+          channelInfo: ch,
+        });
+        return false;
+      }
+
+      if (message.type === "YOUTUBE_DETECT_CHANNEL") {
+        sendResponse({ success: true, channel: detectYouTubeChannel(document) });
+        return false;
+      }
+
+      if (message.type === "INSPECT_PAGE_STATE") {
+        const maxControls = Number((message.payload as any)?.maxControls || 120);
+        sendResponse({ success: true, snapshot: inspectPageState(document, maxControls) });
+        return false;
+      }
+
+      if (message.type === "CANCEL_EXECUTION") {
+        const cid = (message.payload as any)?.command_id;
+        cancelYouTubeUpload(cid);
+        if (hud?.label) hud.label.textContent = "YT Upload Cancelled";
+        sendResponse({ success: true });
+        return false;
+      }
+
+      if (message.type === "EXECUTE_YOUTUBE_UPLOAD") {
+        const task = message.payload as YouTubeUploadTask;
+        executeYouTubeUpload(document, task, (step) => {
+          if (hud?.label) hud.label.textContent = step;
+          if (task.id) {
+            chrome.runtime.sendMessage({
+              type: "EXECUTION_STEP",
+              payload: { command_id: task.id, step, status: "RUNNING" },
+            });
+          }
+        }).then((result) => {
+          if (hud?.label) {
+            hud.label.textContent = result.success
+              ? "YT Uploaded ✓"
+              : result.needsNavigation
+              ? "Switching channel..."
+              : "YT Upload Failed";
+          }
+          sendResponse(result);
+        });
+        return true;
+      }
+    });
+    return;
+  }
+
+  if (!activeAdapter) return;
 
   // Handle Image Import Trigger
   async function handleImageImport(candidate: ImageCandidate) {
@@ -237,6 +314,12 @@ import type {
       const payload = (message.payload || {}) as { customSelectors?: any };
       const testRes = activeAdapter.testSelectors(document, payload.customSelectors);
       sendResponse({ success: true, ...testRes });
+      return false;
+    }
+
+    if (message.type === "INSPECT_PAGE_STATE") {
+      const maxControls = Number((message.payload as any)?.maxControls || 120);
+      sendResponse({ success: true, snapshot: inspectPageState(document, maxControls) });
       return false;
     }
 

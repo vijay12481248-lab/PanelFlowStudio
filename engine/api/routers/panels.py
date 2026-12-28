@@ -204,7 +204,7 @@ def detect_panels(
     direction = req.reading_direction if req else "ltr"
     min_area = req.min_area_ratio if req else 0.02
     profile = req.profile if req and hasattr(req, "profile") else "AUTO"
-    engine = req.engine if req else "legacy"
+    engine = req.engine if req else "cie"
     detector = req.detector if req else "auto"
     replace = req.replace if req else True
     try:

@@ -21,8 +21,8 @@ from engine.narration.steps.factview import (
 )
 from engine.narration.steps.understand import NeedsReview
 
-WRITE_PROMPT_VERSION = "v4"  # scene prompt: v4 adds worked caption-to-story examples; schema unchanged
-CANDIDATE_PROMPT_VERSION = "v3"  # the hook/cliffhanger candidates prompt is unchanged
+WRITE_PROMPT_VERSION = "v5"  # v5: POV from the bible ($pov), numbers and question-budget rules (measured Manga Explained pattern, docs/MANGA_NARRATION_PATTERN.md)
+CANDIDATE_PROMPT_VERSION = "v4"  # v4: $pov plus the hook-contrast / mid-action cliffhanger formulas
 FEWSHOT_PACK = "recap_v2"  # story-telling lines; recap_v1 taught picture captions
 SCENE_STEP = "write_scene"
 CANDIDATE_STEP = "write_candidates"
@@ -85,6 +85,7 @@ async def write_chapter(
     names = char_names(bible, sheet, cues_of(facts))
     voice = bible.narrator_voice
     common = dict(
+        pov=voice.pov_phrase,
         style="; ".join(voice.style_notes) or "plain, vivid recap voice",
         banned=", ".join((*DEFAULT_BANNED, *voice.banned_phrases)) or "(none)",
         examples="\n".join(f"facts: {r['facts']}\nline: {r['line']}"

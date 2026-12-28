@@ -413,3 +413,214 @@ async def browser_bridge_import_image(
         provider_id=provider_id,
         panel_id=panel_id,
     )
+
+
+# -----------------------------------------------------------------------------
+# 4. YouTube Studio Browser-Extension Upload Automation
+# -----------------------------------------------------------------------------
+@registry.tool(
+    name="panelflow_browser_bridge_youtube_detect_channel",
+    description="Detect the currently active YouTube channel (ID, @handle, name) in the YouTube Studio tab via the PanelFlow Chrome extension.",
+    input_schema={"type": "object", "properties": {}},
+    domain="browser_bridge",
+)
+async def panelflow_browser_bridge_youtube_detect_channel() -> dict[str, Any]:
+    return await bridge.post("/api/browser-bridge/youtube-detect-channel", {})
+
+
+@registry.tool(
+    name="panelflow_browser_bridge_youtube_upload",
+    description=(
+        "Upload a local video to YouTube Studio through the PanelFlow Chrome extension (no YouTube API quota needed). "
+        "Verifies/switches to the target channel, clicks Create -> Upload videos, attaches the real MP4 file via "
+        "Chrome debugger DOM.setFileInputFiles, fills title/description/tags/thumbnail/playlist/COPPA/altered-content, "
+        "waits for upload transfer, sets visibility, and submits. Defaults to 'private'; public/schedule requires confirm_public=true."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "video_path": {"type": "string", "description": "Absolute local path to the rendered MP4 video."},
+            "title": {"type": "string", "description": "Video title (<= 100 chars)."},
+            "description": {"type": "string", "default": "", "description": "Video description (<= 5000 chars)."},
+            "tags": {"type": "array", "items": {"type": "string"}, "default": [], "description": "SEO tags."},
+            "thumbnail_path": {"type": "string", "description": "Optional absolute local path to custom thumbnail image."},
+            "channel_id": {"type": "string", "description": "Target YouTube channel ID (UC...) for exact navigation/verification."},
+            "channel_handle": {"type": "string", "description": "Target YouTube @handle for verification/account switching."},
+            "channel_name": {"type": "string", "description": "Target YouTube channel display name."},
+            "made_for_kids": {"type": "boolean", "description": "Mandatory COPPA declaration (no default)."},
+            "altered_content": {"type": "boolean", "description": "Optional 'Altered or synthetic content' Yes/No declaration."},
+            "visibility": {"type": "string", "enum": ["private", "unlisted", "public", "schedule"], "default": "private"},
+            "schedule_date": {"type": "string", "description": "Schedule date when visibility='schedule'."},
+            "schedule_time": {"type": "string", "description": "Schedule time (HH:MM) when visibility='schedule'."},
+            "playlist": {"type": "string", "description": "Optional playlist title to add video to."},
+            "confirm_public": {"type": "boolean", "default": False, "description": "Must be true to publish 'public' or 'schedule'."},
+            "auto_publish": {"type": "boolean", "default": True, "description": "False stops on Visibility step for human review."},
+            "timeout_seconds": {"type": "integer", "default": 1800, "description": "Upload transfer timeout in seconds."},
+        },
+        "required": ["video_path", "title", "made_for_kids"],
+    },
+    domain="browser_bridge",
+)
+async def panelflow_browser_bridge_youtube_upload(
+    video_path: str,
+    title: str,
+    made_for_kids: bool,
+    description: str = "",
+    tags: Optional[list[str]] = None,
+    thumbnail_path: Optional[str] = None,
+    channel_id: Optional[str] = None,
+    channel_handle: Optional[str] = None,
+    channel_name: Optional[str] = None,
+    altered_content: Optional[bool] = None,
+    visibility: str = "private",
+    schedule_date: Optional[str] = None,
+    schedule_time: Optional[str] = None,
+    playlist: Optional[str] = None,
+    confirm_public: bool = False,
+    auto_publish: bool = True,
+    timeout_seconds: int = 1800,
+) -> dict[str, Any]:
+    return await bridge.post(
+        "/api/browser-bridge/youtube-upload",
+        {
+            "video_path": video_path,
+            "title": title,
+            "description": description,
+            "tags": tags or [],
+            "thumbnail_path": thumbnail_path,
+            "channel_id": channel_id,
+            "channel_handle": channel_handle,
+            "channel_name": channel_name,
+            "made_for_kids": made_for_kids,
+            "altered_content": altered_content,
+            "visibility": visibility,
+            "schedule_date": schedule_date,
+            "schedule_time": schedule_time,
+            "playlist": playlist,
+            "confirm_public": confirm_public,
+            "auto_publish": auto_publish,
+            "timeout_seconds": timeout_seconds,
+        },
+    )
+
+
+# -----------------------------------------------------------------------------
+# Adaptive Page Inspection & Google Flow Knowledge Base MCP Tools
+# -----------------------------------------------------------------------------
+@registry.tool(
+    name="panelflow_browser_bridge_inspect_page",
+    description="Capture structured DOM/accessibility snapshot, UI fingerprint, and visible tab PNG screenshot for adaptive visual automation.",
+    input_schema={
+        "type": "object",
+        "properties": {
+            "provider_id": {"type": "string", "default": "google_flow"},
+            "profile_id": {"type": "string", "description": "Optional auto or custom Chrome profile ID."},
+            "url": {"type": "string", "description": "Optional target URL or substring."},
+            "capture_screenshot": {"type": "boolean", "default": True},
+            "max_controls": {"type": "integer", "default": 120},
+        },
+    },
+    domain="browser_bridge",
+)
+async def panelflow_browser_bridge_inspect_page(
+    provider_id: str = "google_flow",
+    profile_id: Optional[str] = None,
+    url: Optional[str] = None,
+    capture_screenshot: bool = True,
+    max_controls: int = 120,
+) -> dict[str, Any]:
+    return await bridge.post(
+        "/api/browser-bridge/inspect-page",
+        {
+            "provider_id": provider_id,
+            "profile_id": profile_id,
+            "url": url,
+            "capture_screenshot": capture_screenshot,
+            "max_controls": max_controls,
+        },
+    )
+
+
+@registry.tool(
+    name="panelflow_flow_knowledge_search",
+    description="Search the persistent Google Flow operational knowledge base (features, models, recipes, UI drift history, accounts).",
+    input_schema={
+        "type": "object",
+        "properties": {
+            "query": {"type": "string", "default": ""},
+            "category": {"type": "string"},
+            "verification_status": {"type": "string", "enum": ["documented", "verified_live", "assumed", "deprecated"]},
+            "limit": {"type": "integer", "default": 25},
+        },
+    },
+    domain="browser_bridge",
+)
+async def panelflow_flow_knowledge_search(
+    query: str = "",
+    category: Optional[str] = None,
+    verification_status: Optional[str] = None,
+    limit: int = 25,
+) -> dict[str, Any]:
+    params: dict[str, Any] = {"query": query, "limit": limit}
+    if category:
+        params["category"] = category
+    if verification_status:
+        params["verification_status"] = verification_status
+    return await bridge.get("/api/browser-bridge/knowledge/search", params=params)
+
+
+@registry.tool(
+    name="panelflow_flow_record_observation",
+    description="Persist a verified or documented Google Flow observation in the PanelFlow knowledge base.",
+    input_schema={
+        "type": "object",
+        "properties": {
+            "category": {"type": "string"},
+            "feature_name": {"type": "string"},
+            "summary": {"type": "string"},
+            "source": {"type": "string"},
+            "verification_status": {"type": "string", "default": "verified_live"},
+            "confidence": {"type": "number", "default": 0.85},
+            "account_context": {"type": "string", "default": ""},
+            "workflow": {"type": "string", "default": ""},
+            "limitations": {"type": "string", "default": ""},
+        },
+        "required": ["category", "feature_name", "summary", "source"],
+    },
+    domain="browser_bridge",
+)
+async def panelflow_flow_record_observation(
+    category: str,
+    feature_name: str,
+    summary: str,
+    source: str,
+    verification_status: str = "verified_live",
+    confidence: float = 0.85,
+    account_context: str = "",
+    workflow: str = "",
+    limitations: str = "",
+) -> dict[str, Any]:
+    return await bridge.post(
+        "/api/browser-bridge/knowledge/observations",
+        {
+            "category": category,
+            "feature_name": feature_name,
+            "summary": summary,
+            "source": source,
+            "verification_status": verification_status,
+            "confidence": confidence,
+            "account_context": account_context,
+            "workflow": workflow,
+            "limitations": limitations,
+        },
+    )
+
+
+@registry.tool(
+    name="panelflow_flow_account_matrix",
+    description="Return the non-sensitive Google Flow account capability matrix across authorized browser profiles.",
+    input_schema={"type": "object", "properties": {}},
+    domain="browser_bridge",
+)
+async def panelflow_flow_account_matrix() -> dict[str, Any]:
+    return await bridge.get("/api/browser-bridge/knowledge/accounts")

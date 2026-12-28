@@ -557,6 +557,37 @@ async def panelflow_chronoflow_fusion_clear(job_id: str, clip: int | str | None 
 
 
 @registry.tool(
+    name="panelflow_chronoflow_sound_get",
+    description=(
+        "READ FIRST before editing sound. The Sound page of a ChronoFlow job: every named row (volume, muted) with its sounds in time order "
+        "(id, label, start, end, volume, fades), and `changes`: every sound edit you can make with its fields."
+    ),
+    input_schema={"type": "object", "properties": {"job_id": {"type": "string", "description": "ChronoFlow job id"}}, "required": ["job_id"]},
+    domain="chronoflow",
+)
+async def panelflow_chronoflow_sound_get(job_id: str) -> dict[str, Any]:
+    return await bridge.get(f"/api/chronoflow/timeline/{job_id}/sounds")
+
+
+@registry.tool(
+    name="panelflow_chronoflow_sound_edit",
+    description=(
+        "Edit the sounds under the film: volume, fades, timing, trim, split, add from the sound library, remove, and rows. Send every change of one request "
+        "together, e.g. [{\"op\": \"sound_set\", \"which\": {\"row\": \"Mei's steps\"}, \"change_db\": -4}, "
+        "{\"op\": \"sound_fade\", \"which\": {\"kind\": \"music\"}, \"at\": 22, \"seconds\": 2}]. All of them are made or none, and one Ctrl+Z in the studio undoes "
+        "them all. Ops: sound_set (volume, fades, side, tone, volume curve, place), sound_fade, sound_add, sound_copy, sound_swap, sound_hit, sound_remove, sound_split, row_set, row_add, row_remove (fields: panelflow_chronoflow_sound_get). "
+        "Takes about 4 s: it checks that the change stayed."
+    ),
+    input_schema={"type": "object", "properties": {
+        "job_id": {"type": "string", "description": "ChronoFlow job id"},
+        "changes": {"type": "array", "items": {"type": "object"}, "description": "The changes, made in order"}}, "required": ["job_id", "changes"]},
+    domain="chronoflow",
+)
+async def panelflow_chronoflow_sound_edit(job_id: str, changes: list[dict[str, Any]]) -> dict[str, Any]:
+    return await _op(job_id, "sound_edit", {"changes": changes})
+
+
+@registry.tool(
     name="panelflow_chronoflow_assemble_storyboard",
     description=(
         "Concatenate rendered storyboard shots into a unified master timeline video. "

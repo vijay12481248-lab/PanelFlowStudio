@@ -1087,6 +1087,266 @@ async def test_command_result_imports_before_marking_completed(monkeypatch):
     assert waited_cmd["imported_assets"][0]["asset_id"] == "asset-race-1"
 
 
+def test_youtube_upload_extension_safety_and_lifecycle(test_client, tmp_path):
+    """Verify YouTube Studio browser-extension upload queue, safety gates, and result persistence."""
+    video_file = tmp_path / "episode_01.mp4"
+    video_file.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"0" * 128)
+    thumb_file = tmp_path / "thumb.png"
+    Image.new("RGB", (64, 36), color=(10, 20, 30)).save(thumb_file, format="PNG")
+
+    # 1. Public without confirm_public=true MUST be rejected (403)
+    res_block = test_client.post("/api/browser-bridge/youtube-upload", json={
+        "video_path": str(video_file),
+        "title": "Test Video",
+        "made_for_kids": False,
+        "visibility": "public",
+        "confirm_public": False,
+    })
+    assert res_block.status_code == 403
+    assert "CONFIRM_PUBLIC_REQUIRED" in res_block.json()["detail"]
+
+    # 2. Schedule without confirm_public=true MUST be rejected (403)
+    res_sched = test_client.post("/api/browser-bridge/youtube-upload", json={
+        "video_path": str(video_file),
+        "title": "Scheduled Video",
+        "made_for_kids": False,
+        "visibility": "schedule",
+    })
+    assert res_sched.status_code == 403
+
+    # 3. Missing video file MUST be rejected (404)
+    res_missing = test_client.post("/api/browser-bridge/youtube-upload", json={
+        "video_path": str(tmp_path / "does_not_exist.mp4"),
+        "title": "Missing",
+        "made_for_kids": False,
+        "visibility": "private",
+    })
+    assert res_missing.status_code == 404
+
+    # 4. Valid private upload queues EXECUTE_YOUTUBE_UPLOAD with camelCase fields & fitted tags
+    res_ok = test_client.post("/api/browser-bridge/youtube-upload", json={
+        "video_path": str(video_file),
+        "thumbnail_path": str(thumb_file),
+        "channel_id": "UC12345678901234567890",
+        "channel_handle": "@testchannel",
+        "title": "My Generated Episode #1",
+        "description": "Full recap episode.",
+        "tags": ["manhua", "recap", "a" * 500],
+        "made_for_kids": False,
+        "altered_content": True,
+        "visibility": "private",
+    })
+    assert res_ok.status_code == 200
+    cmd_id = res_ok.json()["command_id"]
+
+    # 5. Extension polls and receives exact payload
+    poll_res = test_client.get("/api/browser-bridge/poll-commands")
+    assert poll_res.status_code == 200
+    cmd = next(c for c in poll_res.json()["commands"] if c["id"] == cmd_id)
+    assert cmd["type"] == "EXECUTE_YOUTUBE_UPLOAD"
+    assert cmd["videoPath"] == str(video_file.resolve())
+    assert cmd["thumbnailPath"] == str(thumb_file.resolve())
+    assert cmd["channelId"] == "UC12345678901234567890"
+    assert cmd["madeForKids"] is False
+    assert cmd["alteredContent"] is True
+    assert cmd["tags"] == ["manhua", "recap"]
+
+    # 6. Extension reports completion with YouTube URL
+    res_done = test_client.post("/api/browser-bridge/command-result", json={
+        "command_id": cmd_id,
+        "success": True,
+        "provider_id": "youtube_studio",
+        "youtube_result": {
+            "success": True,
+            "videoUrl": "https://youtu.be/dQw4w9WgXcQ",
+            "videoId": "dQw4w9WgXcQ",
+            "channelId": "UC12345678901234567890",
+            "channelName": "Test Channel",
+            "visibility": "private",
+        },
+    })
+    assert res_done.status_code == 200
+
+    status_res = test_client.get(f"/api/browser-bridge/command-status/{cmd_id}")
+    assert status_res.status_code == 200
+    saved = status_res.json()["command"]
+    assert saved["status"] == "COMPLETED"
+    assert saved["video_url"] == "https://youtu.be/dQw4w9WgXcQ"
+    assert saved["video_id"] == "dQw4w9WgXcQ"
+
+    # 7. Detect channel endpoint queues YOUTUBE_DETECT_CHANNEL
+    det_res = test_client.post("/api/browser-bridge/youtube-detect-channel")
+    assert det_res.status_code == 200
+    det_id = det_res.json()["command_id"]
+    poll2 = test_client.get("/api/browser-bridge/poll-commands")
+    assert any(c["id"] == det_id and c["type"] == "YOUTUBE_DETECT_CHANNEL" for c in poll2.json()["commands"])
+
+    # 8. Confirm MCP tools are registered
+    assert registry.get_tool("panelflow_browser_bridge_youtube_upload") is not None
+    assert registry.get_tool("panelflow_browser_bridge_youtube_detect_channel") is not None
+
+
+def test_youtube_upload_profile_filtered_polling(test_client, tmp_path):
+    """Profile-targeted uploads must only be claimed by the matching Chrome profile."""
+    from engine.api.routers.browser_bridge import state_manager
+
+    state_manager.command_queue.clear()
+    state_manager.pending_cancels.clear()
+    state_manager.connected_profiles.clear()
+
+    video_a = tmp_path / "stickman.mp4"
+    video_b = tmp_path / "recap.mp4"
+    video_a.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+    video_b.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+
+    res_a = test_client.post("/api/browser-bridge/youtube-upload", json={
+        "video_path": str(video_a),
+        "title": "Stickman Ep 1",
+        "made_for_kids": False,
+        "profile_id": "Account_A",
+        "channel_id": "UC_STICKMAN_1",
+        "visibility": "private",
+    })
+    assert res_a.status_code == 200
+    assert res_a.json()["profile_id"] == "account_a"
+    cmd_a = res_a.json()["command_id"]
+
+    res_b = test_client.post("/api/browser-bridge/youtube-upload", json={
+        "video_path": str(video_b),
+        "title": "Recap Ep 1",
+        "made_for_kids": False,
+        "profile_id": "account_b",
+        "channel_id": "UC_RECAP_1",
+        "visibility": "private",
+    })
+    assert res_b.status_code == 200
+    cmd_b = res_b.json()["command_id"]
+
+    # Unrelated profile_c sees neither command
+    poll_c = test_client.get("/api/browser-bridge/poll-commands?profile_id=account_c")
+    assert poll_c.status_code == 200
+    assert poll_c.json()["commands"] == []
+
+    # Untargeted poller must not steal profile-targeted uploads
+    poll_none = test_client.get("/api/browser-bridge/poll-commands")
+    assert poll_none.status_code == 200
+    assert poll_none.json()["commands"] == []
+
+    # Profile B claims ONLY its own command; Profile A's stays queued
+    poll_b = test_client.get("/api/browser-bridge/poll-commands?profile_id=ACCOUNT_B")
+    assert poll_b.status_code == 200
+    ids_b = [c["id"] for c in poll_b.json()["commands"]]
+    assert ids_b == [cmd_b]
+    assert poll_b.json()["commands"][0]["targetProfileId"] == "account_b"
+
+    # Profile A claims ONLY its own command
+    poll_a = test_client.get("/api/browser-bridge/poll-commands?profile_id=account_a")
+    assert poll_a.status_code == 200
+    ids_a = [c["id"] for c in poll_a.json()["commands"]]
+    assert ids_a == [cmd_a]
+
+    # /status lists active connected profiles
+    st = test_client.get("/api/browser-bridge/status").json()
+    assert set(["account_a", "account_b", "account_c"]).issubset(set(st["active_profiles"]))
+
+    # Profile-filtered detect-channel
+    det = test_client.post("/api/browser-bridge/youtube-detect-channel?profile_id=account_b")
+    assert det.status_code == 200
+    assert det.json()["profile_id"] == "account_b"
+    det_id = det.json()["command_id"]
+    assert test_client.get("/api/browser-bridge/poll-commands?profile_id=account_a").json()["commands"] == []
+    det_b = test_client.get("/api/browser-bridge/poll-commands?profile_id=account_b").json()["commands"]
+    assert [c["id"] for c in det_b] == [det_id]
+
+    # Profile-filtered Google Flow video generation
+    vid_a = test_client.post("/api/browser-bridge/execute-video", json={
+        "provider_id": "google_flow",
+        "profile_id": "account_a",
+        "prompt": "vertical 9:16 stickman waving happily",
+        "aspect_ratio": "9:16",
+        "flow_mode": "text_to_video",
+    })
+    assert vid_a.status_code == 200
+    assert vid_a.json()["profile_id"] == "account_a"
+    vid_id = vid_a.json()["command_id"]
+    assert test_client.get("/api/browser-bridge/poll-commands?profile_id=account_b").json()["commands"] == []
+    got_a = test_client.get("/api/browser-bridge/poll-commands?profile_id=account_a").json()["commands"]
+    assert [c["id"] for c in got_a] == [vid_id]
+
+
+def test_auto_profile_channel_learning_and_flow_round_robin(test_client, tmp_path):
+    """Auto-discovered profiles route YouTube uploads by channel_id and skip rate-limited Flow profiles."""
+    from engine.api.routers.browser_bridge import state_manager
+
+    state_manager.command_queue.clear()
+    state_manager.pending_cancels.clear()
+    state_manager.connected_profiles.clear()
+    state_manager.profile_registry.clear()
+    state_manager.channel_to_profile.clear()
+    state_manager._flow_rr_index = 0
+
+    # Two auto-ID profiles report their open YouTube channels and Google Flow tabs
+    test_client.post("/api/browser-bridge/sync-tabs", json={
+        "profile_id": "prof_1111aaaa",
+        "youtube_channel_ids": ["UC_ALPHA_1", "UC_ALPHA_2"],
+        "google_flow_open": True,
+        "providers": {"google_flow": {"isOpen": True}},
+    })
+    test_client.post("/api/browser-bridge/sync-tabs", json={
+        "profile_id": "prof_2222bbbb",
+        "youtube_channel_ids": ["UC_BETA_1"],
+        "google_flow_open": True,
+        "providers": {"google_flow": {"isOpen": True}},
+    })
+
+    st = test_client.get("/api/browser-bridge/status").json()
+    assert st["channel_to_profile"]["UC_ALPHA_2"] == "prof_1111aaaa"
+    assert st["channel_to_profile"]["UC_BETA_1"] == "prof_2222bbbb"
+
+    # Upload WITHOUT explicit profile_id auto-routes to prof_2222bbbb via learned channel_id
+    mp4 = tmp_path / "auto.mp4"
+    mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+    up = test_client.post("/api/browser-bridge/youtube-upload", json={
+        "video_path": str(mp4),
+        "title": "Auto Routed Short",
+        "channel_id": "UC_BETA_1",
+        "made_for_kids": False,
+        "visibility": "private",
+    })
+    assert up.status_code == 200
+    assert up.json()["profile_id"] == "prof_2222bbbb"
+    assert up.json()["auto_routed_profile"] is True
+    state_manager.command_queue.clear()
+
+    # Round-robin across open healthy Google Flow profiles
+    v1 = test_client.post("/api/browser-bridge/execute-video", json={
+        "provider_id": "google_flow", "prompt": "shot 1", "aspect_ratio": "9:16",
+    }).json()
+    v2 = test_client.post("/api/browser-bridge/execute-video", json={
+        "provider_id": "google_flow", "prompt": "shot 2", "aspect_ratio": "9:16",
+    }).json()
+    assert {v1["profile_id"], v2["profile_id"]} == {"prof_1111aaaa", "prof_2222bbbb"}
+
+    # Simulate rate limit on prof_1111aaaa -> must ONLY cool down that profile, not prof_2222bbbb
+    test_client.post("/api/browser-bridge/command-result", json={
+        "command_id": v1["command_id"],
+        "success": False,
+        "provider_id": "google_flow",
+        "rate_limited": True,
+        "http_status": 429,
+        "error": "Rate limit reached",
+    })
+    st2 = test_client.get("/api/browser-bridge/status").json()
+    assert st2["profiles"]["prof_1111aaaa"]["google_flow_in_cooldown"] is True
+    assert st2["profiles"]["prof_2222bbbb"]["google_flow_in_cooldown"] is False
+
+    v3 = test_client.post("/api/browser-bridge/execute-video", json={
+        "provider_id": "google_flow", "prompt": "shot 3", "aspect_ratio": "9:16",
+    }).json()
+    assert v3["profile_id"] == "prof_2222bbbb"
+
+
+
 
 
 

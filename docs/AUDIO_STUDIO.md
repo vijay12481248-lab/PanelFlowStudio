@@ -122,3 +122,21 @@ recording with a real microphone (the browser path was not exercised headless), 
 Media Pool in a real mouse session (Playwright's drag was used). Known limits: sounds on the timeline only play at 1x (shuttle speeds are silent), the timeline stores a sound's
 file version (editing the sound later does not change items already placed), speed and pitch use rubberband when ffmpeg has it and a lower-quality fallback otherwise, UI check 11 leaves
 a project record in the test engine's data (use a fresh data folder).
+
+## Sound page (2026-12-23)
+
+Design: `docs/superpowers/specs/2026-12-23-sound-page-design.md`. Video Studio -> **Sound** (`static/nle/sound-page.js`): the film on top, every sound on **named rows** under it
+(`tl.rows`, rules in `model.js`), the selected sound (volume, fades, start, row) or the sound library on the right. Same timeline, undo and server copy as Edit.
+- A timeline with rows exports through `mix_exact` (`engine/audio/library/timeline_mix.py`): the volumes as set, no auto-level, no loudness target, a limiter for peaks.
+  Older timelines keep the old mix. The browser preview uses its own limiter, so the very loudest moments can differ a little from the file.
+- Checks: `tests/js/nle_model.test.js` (rows), `tests/unit/audio_library/test_timeline_exact.py`, `tests/ui/sound_page_check.py` (drives the real page).
+- **Agents** edit the same sounds with `panelflow_chronoflow_sound_get` / `panelflow_chronoflow_sound_edit` (rules: `engine/chronoflow/timeline_sound.py`): one request is one list of
+  changes, all or none, one Ctrl+Z, and the page shows a note of what changed. If the owner saves an edit at the same moment it is applied on top of it; an undo stays undone.
+  Without the tools: `python -m engine.chronoflow.timeline_sound <job id> '<json list>'` (no list = show the rows and sounds). Tests: `tests/unit/test_chronoflow_timeline_sound.py`.
+- **Tools per sound** (`model.js`; the browser plays them in `soundShape`, nle.js; the export makes the same samples in `_shape`, timeline_mix.py): `curve` [[seconds in the file, dB]],
+  `pan` -1..1, `tone` {low, high dB; muffle 0..1}. Several sounds at once (Ctrl+click, Shift+drag a box, Ctrl+A for the row), copy / paste / duplicate, swap (the strike keeps its
+  moment), strike on a frame (`audio/library/hits.py`), changed copies (`/sounds/{id}/variant`: pitch, speed, room...; the original stays). Solo is for listening only, never exported.
+- **Stable Audio 3** (`audio/studio/sources/stable_audio.py`, tab "Make a sound", `panelflow_audio_library_generate`): runs in the local ComfyUI, takes are heard before one is kept.
+  Files: `D:/Tools/stable-audio-3`, linked into ComfyUI as `models/checkpoints/stable_audio_3` and `models/text_encoders/stable_audio_3`. ComfyUI keeps a copy of each take in
+  `output/panelflow`. Licence: Stability AI Community (free below 1M USD yearly revenue; the owner registers before commercial use).
+- Checks: `tests/ui/sound_tools_check.py` (also compares browser and export samples), `tests/unit/audio_library/test_generate.py`. Not verified: how it sounds to a person, the Tauri window.

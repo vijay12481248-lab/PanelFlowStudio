@@ -3749,6 +3749,8 @@
           <div class="audio-plan-pane" id="audioPlanPane"></div>
           <div class="audio-monitor" id="audioMonitor"></div>
           <div class="audio-inspector" id="audioInspector"></div>
+          <!-- Sound page: selected sound / library (right); built by static/nle/sound-page.js -->
+          <div class="sound-side" id="soundSide"></div>
         </div>
 
         <div class="cf-split-h" id="cfSplitH" data-split="h" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Resize timeline (drag, or use arrow keys; double-click to reset)" title="Drag to resize · double-click to reset"></div>
@@ -3763,6 +3765,9 @@
 
         <!-- Audio lanes + mixer (bottom on the Audio page) -->
         <div class="audio-panel" id="audioPanel"></div>
+
+        <!-- Named rows of sounds (bottom on the Sound page) -->
+        <div class="sound-panel" id="soundPanel"></div>
 
       </div>
     </div>
@@ -13758,7 +13763,7 @@ The AI Director is adjusting the prompt and rendering in ComfyUI.`);
 
     // Video Studio pages. ONE source of truth: the rail highlight, the layout (data-page, see layout.css) and the
     // Color / Fusion / Deliver / Library modules all follow cfPage. Nothing else may highlight the rail.
-    const CF_PAGES = ['media', 'edit', 'fusion', 'color', 'audio', 'deliver'];
+    const CF_PAGES = ['media', 'edit', 'fusion', 'color', 'sound', 'audio', 'deliver'];
     let cfPage = 'edit';
     function switchResolvePage(page) {
       if (!CF_PAGES.includes(page)) page = 'edit';
@@ -13775,12 +13780,14 @@ The AI Director is adjusting the prompt and rendering in ComfyUI.`);
       if (window.NLEFusion && page !== 'fusion') NLEFusion.close();
       if (window.NLEDeliver && page !== 'deliver') NLEDeliver.close();
       if (window.NLEAudio && page !== 'audio') NLEAudio.close();
+      if (window.NLESound && page !== 'sound') NLESound.close();
       if (window.CFLibrary) { if (page === 'media') CFLibrary.open(); else CFLibrary.close(); }
       if (page === 'color' && window.NLEColor) NLEColor.open();
       if (page === 'fusion' && window.NLEFusion) NLEFusion.open();
       if (page === 'audio' && window.NLEAudio) NLEAudio.open();
       if (page === 'deliver' && window.NLEDeliver) NLEDeliver.open();   // has its own settings + render queue; "Bake Master Cut" stays the quick export
       if (window.CFPanels) CFPanels.apply(page);
+      if (page === 'sound' && window.NLESound) NLESound.open();   // after the panel sizes: it fits the film to its width
       if (page !== 'media' && typeof initTimeline === 'function') initTimeline();
     }
 
@@ -13789,14 +13796,14 @@ The AI Director is adjusting the prompt and rendering in ComfyUI.`);
     function loadNLEAssets() {
       const v = Date.now();
       const tq = ENGINE_TOKEN ? `token=${encodeURIComponent(ENGINE_TOKEN)}&v=${v}` : `v=${v}`;
-      ['nle.css', 'color.css', 'fusion.css', 'deliver.css', 'library.css', 'audio.css', 'sound-editor.css', 'layout.css'].forEach(sheet => {
+      ['nle.css', 'color.css', 'fusion.css', 'deliver.css', 'library.css', 'audio.css', 'sound-editor.css', 'sound-page.css', 'layout.css'].forEach(sheet => {
         const css = document.createElement('link');
         css.rel = 'stylesheet'; css.href = `${STATIC_BASE}/nle/${sheet}?${tq}`; document.head.appendChild(css);
       });
       const load = (f) => new Promise((res, rej) => { const s = document.createElement('script'); s.src = `${STATIC_BASE}/nle/${f}?${tq}`; s.onload = res; s.onerror = () => rej(new Error(`could not load ${f}`)); document.head.appendChild(s); });
       const loadRoot = (f) => new Promise((res, rej) => { const s = document.createElement('script'); s.src = `${STATIC_BASE || '/chronoflow/static'}/${f}?${tq}`; s.onload = () => { if (document.body.dataset.tab === 'unified-chat' && typeof window.initUnifiedChat === 'function') window.initUnifiedChat(); res(); }; s.onerror = () => rej(new Error(`could not load ${f}`)); document.head.appendChild(s); });
       const ucReady = loadRoot('unified_chat.js');
-      const nleReady = ['model.js', 'webgpu-monitor.js', 'nle.js', 'frame-edit.js', 'grade.js', 'color.js', 'fusion-graph.js', 'fusion.js', 'colorfx.js', 'deliver.js', 'library.js', 'audio-model.js', 'audio.js', 'sound-editor.js', 'panels.js', 'newvideo.js']
+      const nleReady = ['model.js', 'webgpu-monitor.js', 'nle.js', 'frame-edit.js', 'grade.js', 'color.js', 'fusion-graph.js', 'fusion.js', 'colorfx.js', 'deliver.js', 'library.js', 'audio-model.js', 'audio.js', 'sound-editor.js', 'sound-page.js', 'panels.js', 'newvideo.js']
         .reduce((p, f) => p.then(() => load(f)), Promise.resolve());
       return Promise.all([ucReady, nleReady]);
     }
@@ -13911,6 +13918,10 @@ The AI Director is adjusting the prompt and rendering in ComfyUI.`);
     <button type="button" class="resolve-rail-item" id="railColor" onclick="switchResolvePage('color')" title="Color: grade the look of your clips">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><line x1="12" y1="3" x2="12" y2="8"/><line x1="12" y1="16" x2="12" y2="21"/><line x1="3" y1="12" x2="8" y2="12"/><line x1="16" y1="12" x2="21" y2="12"/></svg>
       <span>Color</span>
+    </button>
+    <button type="button" class="resolve-rail-item" id="railSound" onclick="switchResolvePage('sound')" title="Sound: play the film and edit every sound under it">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg>
+      <span>Sound</span>
     </button>
     <button type="button" class="resolve-rail-item" id="railAudio" onclick="switchResolvePage('audio')" title="Audio: Multitrack cue sheet, mixer strips, Foley & music studio">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="9" x2="4" y2="15"/><line x1="8" y1="5" x2="8" y2="19"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="16" y1="3" x2="16" y2="21"/><line x1="20" y1="9" x2="20" y2="15"/></svg>

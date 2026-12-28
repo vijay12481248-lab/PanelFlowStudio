@@ -954,7 +954,7 @@ class ProjectService:
         profile: str = "AUTO",
         page_ids: list[str] | None = None,
         operation_only: bool = False,
-        engine: str = "legacy",
+        engine: str = "cie",
         cie_detector: str = "auto",
         replace: bool = True,
     ) -> str:

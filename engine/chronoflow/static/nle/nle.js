@@ -75,7 +75,8 @@
     try { localStorage.setItem(key(), JSON.stringify(tl)); } catch (e) { /* private mode */ }
     applyAspectRatioUI();
     renderAll(); refreshAt(); emit('load', tl);
-    status(`Timeline updated by ${rec.source === 'agent' ? 'an agent' : 'another window'} (version ${rec.version}). Ctrl+Z undoes it.`);
+    const note = rec.source === 'agent' && rec.timeline.agentEdit && rec.timeline.agentEdit.note;
+    status(note ? `Agent: ${note}. Ctrl+Z undoes it.` : `Timeline updated by ${rec.source === 'agent' ? 'an agent' : 'another window'} (version ${rec.version}). Ctrl+Z undoes it.`);
   }
   function restore(sig) {
     try {
@@ -288,11 +289,18 @@
     master.connect(split); master.connect(ctx.destination);
     split.connect(anL, 0); split.connect(anR, 1);
     const nodes = decks.map((d) => { const g = ctx.createGain(); ctx.createMediaElementSource(d.el).connect(g); g.connect(master); return { gain: g }; });
-    audio = { ctx, master, nodes, anL, anR, bufL: new Float32Array(512), bufR: new Float32Array(512) };
+    // sounds on named rows pass a peak limiter, as in the export (mix_exact), so a busy moment does not crackle in the preview
+    const safe = ctx.createDynamicsCompressor(), trim = ctx.createGain();
+    safe.threshold.value = -1.5; safe.knee.value = 0; safe.ratio.value = 20; safe.attack.value = 0.001; safe.release.value = 0.06;
+    trim.gain.value = 0.91;   // takes back the make-up gain the browser adds
+    safe.connect(trim); trim.connect(master);
+    audio = { ctx, master, safe, nodes, anL, anR, bufL: new Float32Array(512), bufR: new Float32Array(512) };
     audio.master.gain.value = ui.muted ? 0 : 1;
     return audio;
   }
-  function applyGain(deckIdx, clip, factor) { if (audio && clip) audio.nodes[deckIdx].gain.gain.value = clip.volume * (factor == null ? 1 : factor); }
+  // solo is for listening only: never saved, never exported
+  const soloed = (a) => !(ui.solo && ui.solo.size && M.hasRows(tl)) || ui.solo.has(M.rowOf(tl, a).id);
+  function applyGain(deckIdx, clip, factor) { if (audio && clip) audio.nodes[deckIdx].gain.gain.value = ui.solo && ui.solo.size ? 0 : clip.volume * (factor == null ? 1 : factor); }
   function meterTick() {
     const set = (id, an, buf) => {
       an.getFloatTimeDomainData(buf);
@@ -690,7 +698,7 @@
     const k = `${a.sound}:${a.version}`;
     if (sndPeaks[k]) return;
     sndPeaks[k] = { peaks: [], dur: a.srcDur };
-    try { const p = await (await fetch(`${LIB}/sounds/${encodeURIComponent(a.sound)}/peaks?v=${a.version}&bins=2000`)).json(); sndPeaks[k] = { peaks: p.peaks || [], dur: p.duration || a.srcDur }; renderSounds(); }
+    try { const p = await (await fetch(`${LIB}/sounds/${encodeURIComponent(a.sound)}/peaks?v=${a.version}&bins=2000`)).json(); sndPeaks[k] = { peaks: p.peaks || [], dur: p.duration || a.srcDur }; renderSounds(); emit('peaks'); }
     catch (e) { /* drawn without a waveform */ }
   }
   function drawSndWave(cv, a, color) {
@@ -703,11 +711,11 @@
   }
   function renderSounds() {
     if (!root.snd) return;
-    const muted = tl.mutedTracks || [];
     SND.forEach((T) => {
+      const muted = M.trackMuted(tl, T.track);
       const lane = root.snd[T.track]; lane.innerHTML = '';
-      lane.classList.toggle('muted', muted.includes(T.track));
-      const btn = root.sndMute[T.track]; if (btn) btn.classList.toggle('on', muted.includes(T.track));
+      lane.classList.toggle('muted', muted);
+      const btn = root.sndMute[T.track]; if (btn) btn.classList.toggle('on', muted);
       (tl.audio || []).filter((a) => a.track === T.track).forEach((a) => {
         const d = el('div', `nle-clip snd${ui.sel && ui.sel.id === a.id ? ' sel' : ''}`);
         d.dataset.id = a.id; d.style.setProperty('--sc', T.color);
@@ -757,7 +765,7 @@
     });
   }
   function toggleTrackMute(track) {
-    edit(() => { const m = new Set(tl.mutedTracks || []); if (m.has(track)) m.delete(track); else m.add(track); tl.mutedTracks = [...m]; });
+    edit(() => M.toggleTrack(tl, track));
     if (ui.playing) scheduleSounds(ui.t);
   }
 
@@ -767,14 +775,31 @@
     if (!sndBufs[k]) sndBufs[k] = fetch(`${LIB}/sounds/${encodeURIComponent(a.sound)}/file?v=${a.version}`).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.arrayBuffer(); }).then((b) => ensureAudio().ctx.decodeAudioData(b)).catch((e) => { delete sndBufs[k]; throw e; });
     return sndBufs[k];
   }
-  function stopSounds() { sndNodes.forEach((n) => { try { n.src.stop(); } catch (e) { /* not started */ } n.src.disconnect(); n.g.disconnect(); }); sndNodes = []; }
+  function stopSounds() { sndNodes.forEach((n) => { try { n.src.stop(); } catch (e) { /* not started */ } n.src.disconnect(); n.chain.forEach((x) => x.disconnect()); }); sndNodes = []; }
+  /** Volume curve, tone and left/right of a sound (Sound page): nodes from the source to its volume node. The export does the same in timeline_mix.py. */
+  function soundShape(ctx, a, from, at) {
+    const chain = [], add = (n) => { if (chain.length) chain[chain.length - 1].connect(n); chain.push(n); return n; };
+    M.toneFilters(a).forEach((f) => { const n = add(ctx.createBiquadFilter()); n.type = f.type; n.frequency.value = f.freq; n.gain.value = f.gain; if (f.type === 'lowpass') n.Q.value = -3.0103; });
+    if (a.curve) {
+      const g = add(ctx.createGain()).gain, lin = (v) => Math.pow(10, v / 20), t0 = a.start - a.in, off = from - t0;   // curve times are inside the file
+      g.setValueAtTime(lin(M.curveAt(a, off)), at(from));
+      a.curve.forEach(([t, v]) => { if (t > off) g.exponentialRampToValueAtTime(lin(v), at(t0 + t)); });
+    }
+    if (a.pan) {
+      const two = add(ctx.createGain()); two.channelCount = 2; two.channelCountMode = 'explicit';   // one-channel sounds go to both sides first
+      const split = ctx.createChannelSplitter(2), merge = ctx.createChannelMerger(2), sides = M.panGains(a.pan).map((v) => { const g = ctx.createGain(); g.gain.value = v; return g; });
+      two.connect(split); sides.forEach((g, i) => { split.connect(g, i); g.connect(merge, 0, i); });
+      chain.push(split, ...sides, merge);
+    }
+    return chain;
+  }
   let schedTok = 0;
   async function scheduleSounds(t) {
     stopSounds();
     const tok = ++schedTok;
     if (!ui.playing || ui.rate !== 1 || !(tl.audio || []).length) return;
-    const A = ensureAudio(), muted = tl.mutedTracks || [];
-    const items = tl.audio.filter((a) => !muted.includes(a.track) && M.soundEnd(a) > t);
+    const A = ensureAudio(), withRows = M.hasRows(tl), duckLine = withRows ? M.duckPoints(tl) : [];   // with rows the export mixes exactly this (mix_exact)
+    const items = tl.audio.filter((a) => M.audible(tl, a) && soloed(a) && M.soundEnd(a) > t);
     const voice = items.filter((a) => a.track === 'voice').map((a) => [a.start, M.soundEnd(a)]);
     const clipVoice = (tl.clips || []).filter((c) => c.prompt && (c.prompt.includes('speak') || c.prompt.includes('says') || c.prompt.includes(':') || c.voice)).map((c) => {
       const loc = M.layout(tl).find((l) => l.clip.id === c.id);
@@ -786,21 +811,27 @@
     const now = A.ctx.currentTime + 0.03, t1 = clockBase + ((performance.now() - clockT0) / 1000) * ui.rate + 0.03;   // where the picture will be when these start
     items.forEach((a, i) => {
       const buf = bufs[i]; if (!buf) return;
-      const len = a.out - a.in, from = Math.max(t1, a.start), off = a.in + (from - a.start), when = now + (from - t1), base = Math.pow(10, a.gain_db / 20);
+      const len = a.out - a.in, from = Math.max(t1, a.start), off = a.in + (from - a.start), when = now + (from - t1), base = Math.pow(10, M.soundGain(tl, a) / 20);
       if (off >= a.out) return;
-      const src = A.ctx.createBufferSource(), g = A.ctx.createGain(); src.buffer = buf; src.connect(g); g.connect(A.master);
+      const src = A.ctx.createBufferSource(), g = A.ctx.createGain(); src.buffer = buf;
+      const shape = withRows ? soundShape(A.ctx, a, from, (tt) => when + (tt - from)) : [];
+      if (shape.length) { src.connect(shape[0]); shape[shape.length - 1].connect(g); } else src.connect(g);
+      const duck = a.track === 'music' && duckLine.length ? A.ctx.createGain() : null;
+      const to = withRows ? A.safe : A.master;
+      if (duck) { g.connect(duck); duck.connect(to); } else g.connect(to);
       const at = (tt) => when + (tt - from);   // timeline time -> context time
       const env = (tt) => { const x = tt - a.start; return Math.max(0, Math.min(1, a.fadeIn ? x / a.fadeIn : 1, a.fadeOut ? (len - x) / a.fadeOut : 1)); };
       g.gain.setValueAtTime(base * env(from), when);
       if (a.fadeIn && from < a.start + a.fadeIn) g.gain.linearRampToValueAtTime(base, at(a.start + a.fadeIn));
-      if (a.track === 'music') allVoice.forEach(([v0, v1]) => {   // -8 dB ducking (0.398) with smooth 0.25s attack and 0.40s release
+      if (duck) { duck.gain.setValueAtTime(M.levelAt(duckLine, from), when); duckLine.forEach(([p, v]) => { if (p > from) duck.gain.linearRampToValueAtTime(v, at(p)); }); }
+      if (a.track === 'music' && !withRows) allVoice.forEach(([v0, v1]) => {   // -8 dB ducking (0.398) with smooth 0.25s attack and 0.40s release
         if (v1 <= from || v0 >= a.start + len) return;
         g.gain.setValueAtTime(base, Math.max(when, at(v0 - 0.25))); g.gain.linearRampToValueAtTime(base * 0.398, Math.max(when, at(v0)));
         g.gain.setValueAtTime(base * 0.398, Math.max(when, at(v1))); g.gain.linearRampToValueAtTime(base, Math.max(when, at(v1 + 0.40)));
       });
       if (a.fadeOut) { const fs = a.start + len - a.fadeOut; if (fs > from) g.gain.setValueAtTime(base, at(fs)); g.gain.linearRampToValueAtTime(0, at(a.start + len)); }
       src.start(when, off, a.out - off);
-      sndNodes.push({ src, g });
+      sndNodes.push({ src, chain: [...shape, g, ...(duck ? [duck] : [])] });
     });
   }
 
@@ -1898,7 +1929,12 @@
     on: (n, f) => (listeners[n] = listeners[n] || []).push(f),
     get tl() { return tl; }, get ui() { return ui; }, get root() { return root; }, cfg, mediaUrl, apiUrl, q, info, selectedClip: selClip,
     addSound, placeSounds, placeNarration, clipAtPlayhead: () => M.locate(tl, ui.t), poolItems: () => tl.clips.map((c, i) => ({ clip: c, index: i })), renderAll, refreshAt,
-    toggleAspectRatio, toggleGuides, applyAspectRatioUI,
+    toggleAspectRatio, toggleGuides, applyAspectRatioUI, undo, redo, togglePlay,
+    canUndo: () => hist.canUndo, canRedo: () => hist.canRedo,
+    setSolo: (ids) => { ui.solo = new Set(ids); applyGain(active, (decks[active].clipId && M.byId(tl, decks[active].clipId)) || null); if (ui.playing) scheduleSounds(ui.t); },
+    soundShape,
+    replaySounds: () => { if (ui.playing) scheduleSounds(ui.t); },                          // after a change made while playing
+    soundPeaks: (a) => { ensureSndPeaks(a); return sndPeaks[`${a.sound}:${a.version}`]; },   // {peaks, dur}; 'peaks' fires when they arrive
   };
   window.NLE = api;
 })();

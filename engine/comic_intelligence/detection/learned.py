@@ -80,6 +80,7 @@ class LearnedPanelDetector:
         plan = plan_tiles(width, height, max(WINDOW_W, WINDOW_H), WINDOW_H // 2)
         panels: list[PanelCandidate] = []
         bubbles: list[Bubble] = []
+        promos: list[tuple[int, int, int, int, float]] = []
         with torch.inference_mode():
             for tile in plan.tiles:
                 crop = rgb[tile.y:tile.y + tile.height, tile.x:tile.x + tile.width]
@@ -105,6 +106,8 @@ class LearnedPanelDetector:
                     box = (int(x0), int(y0), max(1, int(x1 - x0)), max(1, int(y1 - y0)))
                     if cls == "bubble":
                         bubbles.append(Bubble(box, confidence=score, source=self.name))
+                    elif cls == "promo":
+                        promos.append((*box, score))
                     elif cls == "panel":
                         panels.append(PanelCandidate(
                             id=f"{page_id}:{box[0]}:{box[1]}:{box[2]}:{box[3]}",
@@ -116,8 +119,19 @@ class LearnedPanelDetector:
                             detection_method=self.name,
                         ))
         merged = merge_tiled_panels(panels, plan)
+        for panel in merged:
+            px, py, pw, ph = panel.box
+            p_area = max(1, pw * ph)
+            promo_hits = []
+            for rx, ry, rw, rh, rscore in promos:
+                ix = max(0, min(px + pw, rx + rw) - max(px, rx))
+                iy = max(0, min(py + ph, ry + rh) - max(py, ry))
+                if ix * iy > 0 and (ix * iy) / p_area >= 0.04:
+                    promo_hits.append({"box": [rx, ry, rw, rh], "confidence": round(rscore, 3), "area_share": round((ix * iy) / p_area, 3)})
+            if promo_hits:
+                panel.evidence["promo_hits"] = promo_hits
         merged.sort(key=lambda p: (p.box[1], p.box[0]))
-        return DetectorResult(panels=merged, bubbles=bubbles, notes=[f"model={self.model_path()}"])
+        return DetectorResult(panels=merged, bubbles=bubbles, notes=[f"model={self.model_path()}", f"promos={len(promos)}"])
 
 
 detector = LearnedPanelDetector()

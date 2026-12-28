@@ -40,7 +40,7 @@ def get_plans():
 
 def get_makers() -> dict[str, Any]:
     """The sources that make sounds; tests replace them with fakes."""
-    return {"narration": None, "music": None, "effects": None}
+    return {"narration": None, "music": None, "effects": None, "stable_audio": None}
 
 
 @contextmanager
@@ -88,6 +88,20 @@ class EffectBody(BaseModel):
     surface: str = "stone"
     duration_sec: float | None = None
     intensity: float = 0.75
+
+
+class GenerateBody(BaseModel):
+    description: str
+    kind: Literal["effect", "music"] = "effect"
+    seconds: float = 4.0
+    takes: int = 2
+    seed: int | None = None
+
+
+class VariantBody(BaseModel):
+    op: str
+    params: dict[str, Any] = {}
+    version: int | None = None
 
 
 class KeepBody(BaseModel):
@@ -177,6 +191,17 @@ async def new_music(body: MusicBody, store: SoundStore = Depends(get_store), mak
     return await run_in_threadpool(work)
 
 
+@router.post("/generate")
+async def generate(body: GenerateBody, store: SoundStore = Depends(get_store), makers=Depends(get_makers)) -> dict[str, Any]:
+    """Takes from Stable Audio 3 (local, through ComfyUI) to hear first; /effects/keep puts one in the library."""
+    music_source.bind_loop(asyncio.get_running_loop())   # it takes the shared GPU slot
+
+    def work():
+        with _errors():
+            return {"candidates": make.generate_sounds(store, body.description, body.kind, body.seconds, body.takes, body.seed, generate=makers.get("stable_audio"))}
+    return await run_in_threadpool(work)
+
+
 @router.post("/effects/find")
 async def find_effects(body: EffectBody, store: SoundStore = Depends(get_store), makers=Depends(get_makers)) -> dict[str, Any]:
     def work():
@@ -240,6 +265,26 @@ async def from_plan(body: FromPlanBody, store: SoundStore = Depends(get_store), 
             if not items:
                 raise ValueError("no cue has a sound yet: source the cues first")
             return {"plan_id": body.plan_id, "items": items}
+    return await run_in_threadpool(work)
+
+
+@router.get("/sounds/{sid}/hit")
+def hit(sid: str, v: int | None = None, a: float = 0.0, b: float | None = None, store: SoundStore = Depends(get_store)) -> dict[str, float]:
+    """Where the sound strikes, in seconds inside the file, looking only between a and b."""
+    with _errors():
+        from engine.audio.library.hits import hit_time
+        from engine.audio.library.ops import SR
+        x = store.read(sid, v)
+        a = max(0.0, a)
+        return {"hit": round(a + hit_time(x[int(a * SR):int(b * SR) if b is not None else None], SR), 4)}
+
+
+@router.post("/sounds/{sid}/variant")
+async def variant(sid: str, body: VariantBody, store: SoundStore = Depends(get_store)) -> dict[str, Any]:
+    """A changed copy (pitch, speed, room...) as a new sound; the original is not touched."""
+    def work():
+        with _errors():
+            return _out(make.variant(store, sid, body.version, body.op, body.params))
     return await run_in_threadpool(work)
 
 

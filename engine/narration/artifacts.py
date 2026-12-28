@@ -68,6 +68,11 @@ class NarratorVoice(_Strict):
     style_notes: list[str] = Field(default_factory=list)
     banned_phrases: list[str] = Field(default_factory=list)
     transitions: list[str] = Field(default_factory=list)
+    pov: Literal["third", "first"] = "third"  # narration person; follows the source comic/novel POV
+
+    @property
+    def pov_phrase(self) -> str:
+        return "first person, narrating as the protagonist" if self.pov == "first" else "third person"
 
 
 class BibleRevision(_Strict):
@@ -267,7 +272,7 @@ class LineMarks(_Strict):
     emotion: str
     energy: Literal["low", "med", "high"]
     rate: float = Field(ge=0.8, le=1.2)
-    pause_after_ms: int = Field(ge=150, le=800)
+    pause_after_ms: int = Field(ge=120, le=800)  # gapless telling: floor lowered with the 200/450 ms pause policy
     emphasis_words: list[str] = Field(default_factory=list)
     target_seconds: float | None = Field(default=None, gt=0)  # the length the direction asks for
     intent: str = ""  # why this line is said, in one clause ("hold the tension before the reveal")

@@ -24,7 +24,7 @@ class BackgroundSettings(BaseModel):
     tint_opacity: float = Field(default=0, ge=0, le=1)
     opacity: float = Field(default=1, ge=0, le=1)
     vignette: float = Field(default=0, ge=0, le=1)
-    edge_shadow: float = Field(default=0, ge=0, le=1)
+    edge_shadow: float = Field(default=0.25, ge=0, le=1)
     glow: float = Field(default=0, ge=0, le=1)
     motion: Literal["none", "slow_zoom", "pan_left", "pan_right"] = "none"
     motion_amount: float = Field(default=.08, ge=0, le=.5)

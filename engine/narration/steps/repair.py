@@ -23,7 +23,7 @@ from engine.narration.steps.factview import (
     FACT_REF, beat_context, char_names, cues_of, display_name, normalize_facts, panel_line,
 )
 
-REPAIR_PROMPT_VERSION = "v2"
+REPAIR_PROMPT_VERSION = "v3"  # v3: $pov from the bible, keep figures when fixing checks
 REPAIR_STEP = "repair_line"
 MAX_ROUNDS = 2
 FALLBACK_LIMIT = 0.10
@@ -139,7 +139,8 @@ async def repair_loop(
     voice = bible.narrator_voice
     prompt = load_prompt(REPAIR_STEP, REPAIR_PROMPT_VERSION)
     common = dict(banned=", ".join((*DEFAULT_BANNED, *voice.banned_phrases)) or "(none)",
-                  style="; ".join(voice.style_notes) or "plain, vivid recap voice")
+                  style="; ".join(voice.style_notes) or "plain, vivid recap voice",
+                  pov=voice.pov_phrase)
     revisions, cur, rep = [script], script, report
 
     async def one(text: str) -> RepairDraft:

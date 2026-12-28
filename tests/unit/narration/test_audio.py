@@ -141,7 +141,7 @@ def _fake_runner(tmp_path, body: str):
         "p = argparse.ArgumentParser(); s = p.add_subparsers(dest='cmd'); sp = s.add_parser('synth')\n"
         "sp.add_argument('--text'); sp.add_argument('--output'); sp.add_argument('--ref-audio', dest='ref_audio')\n"
         "sp.add_argument('--temperature'); sp.add_argument('--top-p', dest='top_p'); sp.add_argument('--top-k', dest='top_k')\n"
-        "sp.add_argument('--repetition-penalty', dest='rep')\n"
+        "sp.add_argument('--repetition-penalty', dest='rep'); sp.add_argument('--max-new-tokens', dest='max_new_tokens')\n"
         "a = p.parse_args()\n"
         "out = a.output\n"
         "sr = 24000\n"
@@ -180,6 +180,7 @@ def test_qwen_adapter_passes_the_emotion_sampler_to_the_runner(tmp_path, voice_d
     argv = seen.read_text(encoding="utf-8")
     assert "--temperature" in argv and str(DELIVERY_SAMPLER["grief"]["temperature"]) in argv
     assert "--top-k" in argv and str(int(DELIVERY_SAMPLER["grief"]["top_k"])) in argv
+    assert "--max-new-tokens" in argv  # EOS-miss loops are capped per line
 
 
 def test_sampler_for_unknown_emotion_is_neutral():

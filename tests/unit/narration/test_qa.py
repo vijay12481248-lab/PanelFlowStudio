@@ -27,7 +27,7 @@ def _tone(seconds=2.0, amp=0.5, rate=SR):
 
 
 def _take(tmp_path, **kw):
-    base = dict(line_id="L1", audio_path=_wav(tmp_path / "a.wav", _tone()), duration=2.0, words=[],
+    base = dict(line_id="L1", audio_path=_wav(tmp_path / "a.wav", _tone(1.4)), duration=1.4, words=[],
                 lead_ms=80, tail_ms=80, stt_text="the hero draws his sword", wer=0.0,
                 tts_model="kokoro-82m", voice_id="am_michael", rate=1.0, attempt=1)
     return VoiceTake(**{**base, **kw})

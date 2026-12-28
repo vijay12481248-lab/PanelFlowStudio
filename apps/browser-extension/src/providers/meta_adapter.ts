@@ -29,14 +29,17 @@ export class MetaAIAdapter extends BaseProviderAdapter {
   };
 
   readonly inputSelectors = [
+    'div[data-testid="composer-input"]',
     'textarea[placeholder*="Describe" i]',
     'textarea[placeholder*="Imagine" i]',
     'textarea[placeholder*="Ask" i]',
     'div[role="textbox"][contenteditable="true"]',
+    'div[role="textbox"]',
     'textarea',
   ];
 
   readonly submitSelectors = [
+    'button[data-testid="composer-send-button"]',
     'button[aria-label*="Send" i]',
     'button[aria-label*="Imagine" i]',
     'button[type="submit"]',

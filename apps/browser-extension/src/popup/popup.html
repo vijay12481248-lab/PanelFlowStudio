@@ -140,6 +140,35 @@
     .btn-secondary:hover {
       background: #334155;
     }
+    .profile-row {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .profile-input {
+      flex: 1;
+      background: #0b1124;
+      color: #f8fafc;
+      border: 1px solid #334155;
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 12px;
+      outline: none;
+    }
+    .profile-input:focus {
+      border-color: #60a5fa;
+    }
+    .btn-inline {
+      width: auto;
+      padding: 6px 10px;
+      font-size: 11px;
+      white-space: nowrap;
+    }
+    .profile-hint {
+      font-size: 11px;
+      color: #94a3b8;
+      margin-top: 6px;
+    }
     .footer {
       font-size: 11px;
       color: #64748b;
@@ -155,6 +184,18 @@
       <div id="host-dot" class="dot"></div>
       <span id="host-text">Connecting...</span>
     </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">
+      <span>Browser Profile ID</span>
+      <span id="profile-status" style="color: #94a3b8; font-weight: 600; text-transform: none;">Auto-detecting...</span>
+    </div>
+    <div class="profile-row">
+      <input id="profile-id-input" class="profile-input" type="text" placeholder="Auto-assigned (optional rename)" autocomplete="off" />
+      <button id="save-profile-btn" type="button" class="btn btn-inline">Rename</button>
+    </div>
+    <div class="profile-hint">Auto-assigned per Chrome profile and linked to open YouTube Studio channels. Rename only if you want a custom label.</div>
   </div>
 
   <div class="card">

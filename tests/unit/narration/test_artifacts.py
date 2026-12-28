@@ -83,7 +83,7 @@ def _marks(**kw):
 
 
 def test_marks_rate_bounds():
-    for bad in ({"rate": 0.79}, {"rate": 1.21}, {"pause_after_ms": 149}, {"pause_after_ms": 801}):
+    for bad in ({"rate": 0.79}, {"rate": 1.21}, {"pause_after_ms": 119}, {"pause_after_ms": 801}):
         with pytest.raises(ValidationError):
             _marks(**bad)
     assert _marks(rate=0.86, pause_after_ms=800).rate == 0.86

@@ -18,7 +18,8 @@
     "storage",
     "downloads",
     "nativeMessaging",
-    "alarms"
+    "alarms",
+    "debugger"
   ],
   "host_permissions": [
     "https://*.meta.ai/*",
@@ -35,6 +36,8 @@
     "https://*.flow.google.com/*",
     "https://*.labs.google/*",
     "https://*.aitestkitchen.withgoogle.com/*",
+    "https://studio.youtube.com/*",
+    "https://www.youtube.com/*",
     "http://127.0.0.1:8765/*",
     "http://localhost:8765/*",
     "https://*/*"
@@ -82,7 +85,9 @@
         "https://flow.google.com/*",
         "https://*.flow.google.com/*",
         "https://*.labs.google/*",
-        "https://*.aitestkitchen.withgoogle.com/*"
+        "https://*.aitestkitchen.withgoogle.com/*",
+        "https://studio.youtube.com/*",
+        "https://www.youtube.com/*"
       ],
       "js": [
         "dist/content/content_script.js"

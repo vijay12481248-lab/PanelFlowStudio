@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from engine.chronoflow import timeline_ops as ops
+from engine.chronoflow import timeline_sound
 
 router = APIRouter(prefix="/api/chronoflow/timeline", tags=["chronoflow-timeline"])
 
@@ -28,6 +29,16 @@ def _bad(e: Exception) -> HTTPException:
 @router.get("/describe")
 def describe() -> dict[str, Any]:
     return ops.describe()
+
+
+@router.get("/{job_id}/sounds")
+def get_sounds(job_id: str) -> dict[str, Any]:
+    """The Sound page's rows and sounds, short enough for an agent to read, and what it can change."""
+    try:
+        rec = ops.load(job_id)
+    except ops.TimelineError as e:
+        raise _bad(e)
+    return {"version": rec["version"] if rec else 0, "rows": timeline_sound.summary(rec["timeline"]) if rec else [], "changes": timeline_sound.GUIDE}
 
 
 @router.get("/{job_id}")
@@ -53,10 +64,13 @@ def save_timeline(job_id: str, req: SaveRequest) -> dict[str, Any]:
 @router.post("/{job_id}/op")
 def run_op(job_id: str, req: OpRequest) -> dict[str, Any]:
     try:
+        if req.op == "sound_edit":
+            return {"ok": True, **timeline_sound.edit(job_id, (req.args or {}).get("changes"))}
         rec = ops.load(job_id)
         if not rec:
             raise ops.TimelineError("no timeline for this job yet: open the job once in the ChronoFlow Video Studio (Edit page)")
         tl = rec["timeline"]
+        tl.pop("agentEdit", None)   # the note of an earlier sound edit
         result = ops.apply_op(tl, req.op, req.args or {})
         saved = ops.save(job_id, tl, "agent")
     except (ops.TimelineError, KeyError, TypeError) as e:

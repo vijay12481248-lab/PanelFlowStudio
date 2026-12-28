@@ -232,6 +232,9 @@ class CieSettings:
     canvas_height: int = 1080
     max_tile_side: int = 2560
     tile_overlap: int = 384
+    expand_for_bubbles: bool = False
+    trim_white_margins: bool = True
+    filter_non_story: bool = True
 
     @classmethod
     def from_env(cls, **overrides: Any) -> "CieSettings":

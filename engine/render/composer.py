@@ -21,12 +21,12 @@ from engine.render.clock import RenderFrameClock
 from engine.render.models.background import BackgroundSettings
 from engine.render.motion.effects.ambient import AmbientDust
 
-# Framed layout (recap style): a panel keeps its own proportions inside the blurred backdrop and is never
-# enlarged past its real pixels, so small panels stay sharp instead of filling the screen.
-FRAME_MAX_W = 0.80
-FRAME_MAX_H = 0.80
-FRAME_MAX_UPSCALE = 1.15
-SLIDE_IN_SEC = 0.28
+# Framed layout (recap style): a panel fills the full frame height with its own proportions inside
+# a bright blurred backdrop and switches on hard cuts synced to narration.
+FRAME_MAX_W = 1.00
+FRAME_MAX_H = 1.00
+FRAME_MAX_UPSCALE = 2.00
+SLIDE_IN_SEC = 0.0
 SLIDE_IN_DIST = 0.06  # fraction of the canvas width a new panel travels while sliding in
 
 
@@ -273,10 +273,11 @@ class CameraRenderer:
             left = (sw - target_w) // 2
             top = (sh - target_h) // 2
             bg = bg.crop((left, top, left + target_w, top + target_h))
-            bg = bg.filter(ImageFilter.GaussianBlur(radius=28))
-            # Dim slightly to enhance contrast with foreground
+            bg = bg.filter(ImageFilter.GaussianBlur(radius=32))
+            # Match bright, gently desaturated recap-style pillarbox blur
+            bg = ImageEnhance.Color(bg).enhance(0.80)
             enhancer = ImageEnhance.Brightness(bg)
-            return enhancer.enhance(0.45)
+            return enhancer.enhance(0.94)
 
         elif fill_policy == BackgroundFillPolicy.SOLID_COLOR:
             return Image.new("RGB", (target_w, target_h), color=(20, 22, 28))

@@ -54,8 +54,6 @@ episodes and original stories into narrated YouTube videos. Everything runs on t
   say plainly what was not verified. Do not grade your own work from tests alone.
 - **Generic solutions only.** Fixes must work for any future story/genre/series, never be tuned to one chapter. The system writes the
   prompts (shot director -> prompt composer); do not hand-write prompts per story. The agent guides and corrects the tool.
-- **Rights.** Never download or scrape from piracy sites. The rights gate must stay (UNKNOWN is refused); no Content-ID evasion.
-  Anime reviews keep clips short and capped, narration is the main content.
 - **Picture models.** Stills are drawn with Z-Image Turbo (`zimage_turbo`) only (HiDream-I1 Fast was removed on 2026-12-04).
   MiniMax-H3-Image (`minimax_h3_image_edit`) and Qwen Image 2.1 must not be used to draw stills at all
   (licence; owner, 2026-12-04).

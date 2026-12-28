@@ -78,7 +78,7 @@ def test_warn_rules_do_not_block():
     assert not any(not c.passed and c.severity == "block" for cs in res.values() for c in cs)
     pace, rep = chapter_stats(script)
     assert rep == 3  # L002 opener+similar, L003 opener (two lines back)
-    assert pace == pytest.approx((6 + 7 + 6) / 3 / 2.75)
+    assert pace == pytest.approx((6 + 7 + 6) / 3 / 3.6)
 
 
 def test_banned_phrase_matches_whole_words_only():

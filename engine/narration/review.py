@@ -158,7 +158,8 @@ async def regenerate_line(run_dir: Path, line_id: str, hint: str, client: ModelC
         story=beat_context(sheet, ln.panel_id),
         previous=script.lines[i - 1].text if i else "(none)",
         next=script.lines[i + 1].text if i + 1 < len(script.lines) else "(none)",
-        banned=", ".join(voice.banned_phrases) or "(none)", style="; ".join(voice.style_notes) or "plain, vivid recap voice")
+        banned=", ".join(voice.banned_phrases) or "(none)", style="; ".join(voice.style_notes) or "plain, vivid recap voice",
+        pov=voice.pov_phrase)
 
     async def one(t: str) -> RepairDraft:
         return await cached_call(client, cache, "writer", REPAIR_STEP, prompt.sha256, t, RepairDraft)

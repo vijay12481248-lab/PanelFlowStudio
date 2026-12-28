@@ -94,6 +94,7 @@ class NativeMessagingHost:
         self.stdout = sys.stdout.buffer
         self._write_lock = threading.Lock()
         self._running = False
+        self.profile_id: str | None = None
 
     def read_message(self) -> dict[str, Any] | None:
         """Read a 32-bit little-endian length prefixed JSON message."""
@@ -160,6 +161,16 @@ class NativeMessagingHost:
             forward_to_engine("/api/browser-bridge/prompt-staged-ack", payload)
             self.send_message({"type": "STAGE_ACK", "requestId": request_id, "payload": {"status": "ok"}})
 
+        elif msg_type == "SET_PROFILE_ID":
+            raw = str(payload.get("profileId") or payload.get("profile_id") or "").strip().lower()
+            self.profile_id = raw or None
+            logger.info("Native host bound to browser profile_id=%s", self.profile_id or "any")
+            self.send_message({
+                "type": "PROFILE_ID_ACK",
+                "requestId": request_id,
+                "payload": {"profileId": self.profile_id},
+            })
+
         else:
             logger.debug("Unhandled extension message type: %s", msg_type)
             self.send_message({
@@ -173,7 +184,11 @@ class NativeMessagingHost:
         logger.info("Started background command polling thread")
         while self._running:
             try:
-                res = forward_to_engine("/api/browser-bridge/poll-commands?wait_s=4.0", method="GET")
+                endpoint = "/api/browser-bridge/poll-commands?wait_s=4.0"
+                if self.profile_id:
+                    from urllib.parse import quote
+                    endpoint += f"&profile_id={quote(self.profile_id)}"
+                res = forward_to_engine(endpoint, method="GET")
                 cancel_cmds = res.get("cancel_commands") or []
                 for c in cancel_cmds:
                     logger.info("Forwarding cancel command %s to Chrome extension", c.get("command_id"))

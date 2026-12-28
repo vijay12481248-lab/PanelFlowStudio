@@ -60,6 +60,10 @@ class BridgeStateManager:
         self.command_history: Dict[str, Dict[str, Any]] = {}
         self.pending_cancels: List[Dict[str, str]] = []
         self.extension_active_timestamp: float = 0.0
+        self.connected_profiles: Dict[str, float] = {}
+        self.profile_registry: Dict[str, Dict[str, Any]] = {}
+        self.channel_to_profile: Dict[str, str] = {}
+        self._flow_rr_index: int = 0
         self._waiter_lock = threading.Lock()
         self._queue_waiters: List[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
         self._cmd_waiters: Dict[str, List[tuple[asyncio.AbstractEventLoop, asyncio.Event]]] = {}
@@ -227,6 +231,26 @@ class BridgeStateManager:
                     "supportsImageImport": True,
                 },
             },
+            "youtube_studio": {
+                "name": "YouTube Studio (Upload Automation)",
+                "default_url": "https://studio.youtube.com/",
+                "isOpen": False,
+                "url": "https://studio.youtube.com/",
+                "authState": "unknown",
+                "isGenerating": False,
+                "capabilities": {
+                    "textToImage": False,
+                    "imageToImage": False,
+                    "textGeneration": False,
+                    "multimodalVision": False,
+                    "videoGeneration": False,
+                    "videoUpload": True,
+                    "aspectRatios": [],
+                    "negativePromptSupport": False,
+                    "maxPromptLength": 5000,
+                    "supportsImageImport": False,
+                },
+            },
         }
         for pdata in self.providers.values():
             pdata.setdefault("cooldownUntil", None)
@@ -349,6 +373,10 @@ class ExecuteAutomatedRequest(BaseModel):
     flow_mode: Optional[str] = Field(default=None, description="Google Flow generation mode")
     camera_motion: Optional[str] = Field(default=None, description="Camera motion preset")
     outputs_count: int = Field(default=1, ge=1, le=4, description="Number of variants to generate")
+    profile_id: Optional[str] = Field(
+        default=None,
+        description="Optional Chrome profile ID so only that logged-in browser profile claims the command.",
+    )
     custom_selectors: Optional[Dict[str, str]] = Field(default=None, description="Custom element selectors override")
 
 
@@ -383,7 +411,33 @@ class CommandResultPayload(BaseModel):
     http_status: Optional[int] = None
     retry_after_seconds: Optional[int] = None
     tab_url: Optional[str] = None
+    youtube_result: Optional[Dict[str, Any]] = None
     error: Optional[str] = None
+
+
+class YouTubeUploadBridgeRequest(BaseModel):
+    video_path: str = Field(..., min_length=1, description="Absolute local path to the MP4 video file")
+    title: str = Field(..., min_length=1, max_length=100, description="Video title (<= 100 chars)")
+    description: str = Field(default="", max_length=5000, description="Video description (<= 5000 chars)")
+    tags: List[str] = Field(default_factory=list, description="SEO tags (auto-fitted to <= 500 chars)")
+    thumbnail_path: Optional[str] = Field(default=None, description="Optional absolute local path to thumbnail image")
+    channel_id: Optional[str] = Field(default=None, description="Target YouTube channel ID (UC...) for verification")
+    channel_handle: Optional[str] = Field(default=None, description="Target YouTube @handle for verification/switching")
+    channel_name: Optional[str] = Field(default=None, description="Target YouTube channel display name")
+    profile_id: Optional[str] = Field(
+        default=None,
+        description="Optional Chrome profile ID (e.g. 'account_a') so only that browser profile claims this upload",
+    )
+    made_for_kids: bool = Field(..., description="Mandatory COPPA declaration (no default)")
+    altered_content: Optional[bool] = Field(default=None, description="Optional 'Altered or synthetic content' declaration")
+    visibility: str = Field(default="private", description="private | unlisted | public | schedule")
+    schedule_date: Optional[str] = Field(default=None, description="Optional schedule date (e.g. 'Dec 30, 2026')")
+    schedule_time: Optional[str] = Field(default=None, description="Optional schedule time (e.g. '18:00')")
+    playlist: Optional[str] = Field(default=None, description="Optional playlist name to check")
+    confirm_public: bool = Field(default=False, description="Must be true when visibility is 'public' or 'schedule'")
+    auto_publish: bool = Field(default=True, description="True to click Save/Publish/Schedule; False to stop at Visibility")
+    timeout_seconds: int = Field(default=1800, ge=60, le=7200, description="Max seconds to wait for upload transfer")
+    custom_selectors: Optional[Dict[str, str]] = None
 
 
 class ExecuteVideoRequest(BaseModel):
@@ -398,6 +452,10 @@ class ExecuteVideoRequest(BaseModel):
     reference_image_base64: Optional[str] = None
     reference_image_mime_type: Optional[str] = "image/png"
     project_id: str = Field(default="default")
+    profile_id: Optional[str] = Field(
+        default=None,
+        description="Optional Chrome profile ID (e.g. 'account_a') so only that Google Flow Pro profile claims this job",
+    )
     custom_selectors: Optional[Dict[str, str]] = None
 
 
@@ -425,6 +483,10 @@ class InspectImageRequest(BaseModel):
         description="Vision critique prompt",
     )
     project_id: str = Field(default="default")
+    profile_id: Optional[str] = Field(
+        default=None,
+        description="Optional Chrome profile ID (e.g. 'account_a') so only that Google Flow Pro profile claims this job",
+    )
     custom_selectors: Optional[Dict[str, str]] = None
 
 
@@ -448,6 +510,15 @@ class SaveSelectorsRequest(BaseModel):
 
 class SyncTabsPayload(BaseModel):
     providers: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
+    profile_id: Optional[str] = Field(default=None, description="Auto-assigned or custom Chrome profile ID")
+    youtube_channel_ids: List[str] = Field(
+        default_factory=list,
+        description="YouTube Studio UC... channel IDs currently open in this Chrome profile",
+    )
+    google_flow_open: Optional[bool] = Field(
+        default=None,
+        description="Whether Google Flow is open in this Chrome profile",
+    )
 
 
 class ImportAssetRequest(BaseModel):
@@ -466,6 +537,42 @@ class ImportAssetRequest(BaseModel):
 class OpenTabRequest(BaseModel):
     provider_id: str = Field(default="meta_ai", description="Target provider ID (e.g. meta_ai, chatgpt, gemini, google_flow)")
     url: Optional[str] = Field(default=None, description="Optional direct project/chat URL override")
+    profile_id: Optional[str] = Field(default=None, description="Optional target Chrome profile ID")
+
+
+class InspectPageRequest(BaseModel):
+    provider_id: str = Field(default="google_flow", description="Target provider ID (e.g. google_flow, youtube_studio)")
+    profile_id: Optional[str] = Field(default=None, description="Optional target Chrome profile ID")
+    url: Optional[str] = Field(default=None, description="Optional URL substring or target URL to inspect")
+    capture_screenshot: bool = Field(default=True, description="Capture visible tab PNG screenshot")
+    max_controls: int = Field(default=120, ge=10, le=300)
+
+
+class KnowledgeObservationRequest(BaseModel):
+    category: str
+    feature_name: str
+    summary: str
+    source: str
+    verification_status: str = "verified_live"
+    confidence: float = 0.85
+    account_context: str = ""
+    workflow: str = ""
+    ui_evidence: Dict[str, Any] = Field(default_factory=dict)
+    limitations: str = ""
+
+
+class KnowledgeRecipeRequest(BaseModel):
+    recipe_id: str
+    steps: List[str]
+    preconditions: List[str] = Field(default_factory=list)
+    postconditions: List[str] = Field(default_factory=list)
+    fallback: str = ""
+    verification_status: str = "verified_live"
+
+
+class AccountCapabilityUpdateRequest(BaseModel):
+    profile_id: str
+    capabilities: Dict[str, Any] = Field(default_factory=dict)
 
 
 class OpenSessionRequest(BaseModel):
@@ -484,12 +591,100 @@ class ExecutePromptRequest(BaseModel):
 # -----------------------------------------------------------------------------
 # Endpoints
 # -----------------------------------------------------------------------------
+def _normalize_profile_id(value: Optional[str]) -> Optional[str]:
+    cleaned = (value or "").strip().lower()
+    return cleaned or None
+
+
+def _command_matches_profile(cmd: Dict[str, Any], profile_id: Optional[str]) -> bool:
+    """Return True if a queued command may be claimed by the polling extension profile."""
+    target = _normalize_profile_id(cmd.get("targetProfileId") or cmd.get("profileId"))
+    if not target:
+        return True
+    return target == _normalize_profile_id(profile_id)
+
+
+def _touch_profile(
+    profile_id: str,
+    *,
+    youtube_channel_ids: Optional[List[str]] = None,
+    google_flow_open: Optional[bool] = None,
+) -> Dict[str, Any]:
+    import time
+
+    now = time.time()
+    state_manager.connected_profiles[profile_id] = now
+    entry = state_manager.profile_registry.setdefault(
+        profile_id,
+        {
+            "profile_id": profile_id,
+            "last_seen": now,
+            "youtube_channel_ids": [],
+            "google_flow_open": False,
+            "google_flow_cooldown_until": None,
+            "google_flow_rate_limit_reason": None,
+        },
+    )
+    entry["last_seen"] = now
+    if google_flow_open is not None:
+        entry["google_flow_open"] = bool(google_flow_open)
+    if youtube_channel_ids:
+        existing = list(entry.get("youtube_channel_ids") or [])
+        for raw_cid in youtube_channel_ids:
+            cid = str(raw_cid or "").strip()
+            if not cid:
+                continue
+            if cid not in existing:
+                existing.append(cid)
+            state_manager.channel_to_profile[cid] = profile_id
+        entry["youtube_channel_ids"] = sorted(existing)
+    return entry
+
+
+def _pick_healthy_flow_profile() -> Optional[str]:
+    """Round-robin pick among recently seen, open, non-rate-limited Google Flow profiles."""
+    import time
+
+    now = time.time()
+    candidates: List[str] = []
+    for pid in sorted(state_manager.profile_registry.keys()):
+        entry = state_manager.profile_registry[pid]
+        if (now - float(entry.get("last_seen") or 0.0)) >= 30.0:
+            continue
+        if not entry.get("google_flow_open"):
+            continue
+        cd = entry.get("google_flow_cooldown_until")
+        if isinstance(cd, (int, float)) and cd > now:
+            continue
+        candidates.append(pid)
+    if not candidates:
+        return None
+    picked = candidates[state_manager._flow_rr_index % len(candidates)]
+    state_manager._flow_rr_index += 1
+    return picked
+
+
 @router.get("/status")
 def get_browser_bridge_status() -> Dict[str, Any]:
     """Returns extension and native host installation status, detected provider tabs, and staged prompt."""
     import time
+    now = time.time()
     is_installed = state_manager.check_native_host_installed()
-    ext_active = (time.time() - state_manager.extension_active_timestamp) < 20.0
+    ext_active = (now - state_manager.extension_active_timestamp) < 20.0
+    active_profiles = sorted(
+        pid for pid, ts in state_manager.connected_profiles.items() if (now - ts) < 30.0
+    )
+    profiles_summary: Dict[str, Dict[str, Any]] = {}
+    for pid, entry in sorted(state_manager.profile_registry.items()):
+        age_s = round(now - float(entry.get("last_seen") or 0.0), 1)
+        cd = entry.get("google_flow_cooldown_until")
+        in_cooldown = bool(isinstance(cd, (int, float)) and cd > now)
+        profiles_summary[pid] = {
+            **entry,
+            "active": age_s < 30.0,
+            "last_seen_age_s": age_s,
+            "google_flow_in_cooldown": in_cooldown,
+        }
     
     # Auto-detect active provider
     active_prov = "meta_ai"
@@ -504,9 +699,15 @@ def get_browser_bridge_status() -> Dict[str, Any]:
         "extension_active": ext_active,
         "extension_supported": True,
         "active_provider": active_prov,
+        "active_profiles": active_profiles,
+        "profiles": profiles_summary,
+        "channel_to_profile": dict(sorted(state_manager.channel_to_profile.items())),
         "providers": state_manager.providers,
         "staged_prompt": state_manager.staged_prompt,
         "commands_queued": len(state_manager.command_queue),
+        "extension_last_poll_age_s": round(now - state_manager.extension_active_timestamp, 1)
+        if state_manager.extension_active_timestamp
+        else None,
         "presets": [
             {"id": pid, "name": pdata["name"], "url": pdata["default_url"]}
             for pid, pdata in state_manager.providers.items()
@@ -517,6 +718,7 @@ def get_browser_bridge_status() -> Dict[str, Any]:
 @router.post("/open-tab")
 def open_browser_tab(req: OpenTabRequest) -> Dict[str, Any]:
     """Queues an OPEN_TAB command for Chrome Extension to focus or launch the provider portal."""
+    target_profile = _normalize_profile_id(req.profile_id)
     cmd_id = str(uuid.uuid4())
     provider_info = state_manager.providers.get(req.provider_id, {})
     default_url = req.url or provider_info.get("default_url", "https://www.meta.ai/")
@@ -525,6 +727,7 @@ def open_browser_tab(req: OpenTabRequest) -> Dict[str, Any]:
         "id": cmd_id,
         "type": "OPEN_TAB",
         "providerId": req.provider_id,
+        "targetProfileId": target_profile,
         "url": default_url,
         "status": "QUEUED",
         "steps": [f"🚀 Opening or focusing browser tab for: {req.provider_id} ({default_url})"],
@@ -594,6 +797,7 @@ def execute_automated_browser_generation(req: ExecuteAutomatedRequest) -> Dict[s
         "flowMode": req.flow_mode,
         "cameraMotion": req.camera_motion,
         "outputsCount": req.outputs_count,
+        "targetProfileId": _normalize_profile_id(req.profile_id),
         "customSelectors": merge_selectors(effective_provider, req.custom_selectors),
         "status": "QUEUED",
         "steps": [
@@ -628,11 +832,20 @@ def execute_automated_video_generation(req: ExecuteVideoRequest) -> Dict[str, An
     if req.camera_motion:
         engineered_text = f"{req.prompt}, {req.camera_motion} camera motion"
 
+    target_profile = _normalize_profile_id(req.profile_id)
+    auto_routed_profile = False
+    if not target_profile and req.provider_id == "google_flow":
+        picked = _pick_healthy_flow_profile()
+        if picked:
+            target_profile = picked
+            auto_routed_profile = True
     cmd = {
         "id": cmd_id,
         "type": "EXECUTE_VIDEO_AUTOMATED",
         "modality": "video",
         "providerId": req.provider_id,
+        "targetProfileId": target_profile,
+        "autoRoutedProfile": auto_routed_profile,
         "rawPrompt": req.prompt,
         "engineeredPrompt": engineered_text,
         "aspectRatio": req.aspect_ratio,
@@ -648,7 +861,11 @@ def execute_automated_video_generation(req: ExecuteVideoRequest) -> Dict[str, An
         "status": "QUEUED",
         "steps": [
             f"🚀 [1/6] Automated video generation command queued for provider: {req.provider_id}",
-            "⏳ Waiting for Chrome Extension / Native Host to claim command...",
+            (
+                f"⏳ Waiting for Chrome profile '{target_profile}' to claim command..."
+                if target_profile
+                else "⏳ Waiting for Chrome Extension / Native Host to claim command..."
+            ),
         ],
         "createdAt": datetime.now(timezone.utc).isoformat(),
         "error": None,
@@ -660,10 +877,11 @@ def execute_automated_video_generation(req: ExecuteVideoRequest) -> Dict[str, An
     state_manager.enqueue_command(cmd)
     state_manager.command_history[cmd_id] = cmd
 
-    logger.info("Queued video command %s (provider=%s): %s", cmd_id, req.provider_id, req.prompt[:60])
+    logger.info("Queued video command %s (provider=%s, profile=%s): %s", cmd_id, req.provider_id, target_profile or "any", req.prompt[:60])
     return {
         "success": True,
         "command_id": cmd_id,
+        "profile_id": target_profile,
         "status": "QUEUED",
         "message": f"Video generation queued for {req.provider_id}",
     }
@@ -790,37 +1008,84 @@ def queue_vision_inspection(req: InspectImageRequest) -> Dict[str, Any]:
 
 
 @router.get("/poll-commands")
-async def poll_commands_for_extension(wait_s: float = 0.0) -> Dict[str, Any]:
-    """Polled by Native Messaging Host and/or Chrome Extension; supports instant long-poll wakeup."""
+async def poll_commands_for_extension(
+    wait_s: float = 0.0,
+    profile_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Polled by Native Messaging Host and/or Chrome Extension; supports profile-filtered long-poll wakeup."""
     import time
-    state_manager.extension_active_timestamp = time.time()
+    norm_profile = _normalize_profile_id(profile_id)
+    now = time.time()
+    state_manager.extension_active_timestamp = now
+    if norm_profile:
+        _touch_profile(norm_profile)
+
+    def _has_matching_command() -> bool:
+        return any(_command_matches_profile(c, norm_profile) for c in state_manager.command_queue)
 
     clamped_wait = min(max(float(wait_s or 0.0), 0.0), 25.0)
-    if not state_manager.command_queue and not state_manager.pending_cancels and clamped_wait > 0:
+    if clamped_wait > 0 and not _has_matching_command() and not state_manager.pending_cancels:
         loop = asyncio.get_running_loop()
+        deadline = loop.time() + clamped_wait
         waiter = (loop, asyncio.Event())
         with state_manager._waiter_lock:
             state_manager._queue_waiters.append(waiter)
         try:
-            await asyncio.wait_for(waiter[1].wait(), timeout=clamped_wait)
-        except asyncio.TimeoutError:
-            pass
+            while not _has_matching_command() and not state_manager.pending_cancels:
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    break
+                waiter[1].clear()
+                if _has_matching_command() or state_manager.pending_cancels:
+                    break
+                try:
+                    await asyncio.wait_for(waiter[1].wait(), timeout=remaining)
+                except asyncio.TimeoutError:
+                    break
         finally:
             with state_manager._waiter_lock:
                 if waiter in state_manager._queue_waiters:
                     state_manager._queue_waiters.remove(waiter)
-            state_manager.extension_active_timestamp = time.time()
+            ts = time.time()
+            state_manager.extension_active_timestamp = ts
+            if norm_profile:
+                state_manager.connected_profiles[norm_profile] = ts
 
     pending: List[Dict[str, Any]] = []
-    while state_manager.command_queue:
-        cmd = state_manager.command_queue.pop(0)
-        cmd["status"] = "DISPATCHED"
-        cmd["steps"].append("⚡ [2/6] Dispatched to Chrome Extension! Locating browser tab...")
-        pending.append(cmd)
-        state_manager.notify_command(cmd.get("id"))
+    remaining_queue: List[Dict[str, Any]] = []
+    for cmd in state_manager.command_queue:
+        if _command_matches_profile(cmd, norm_profile):
+            cmd["status"] = "DISPATCHED"
+            cmd["updatedAt"] = datetime.now(timezone.utc).isoformat()
+            if norm_profile:
+                cmd["claimedByProfileId"] = norm_profile
+                cmd["steps"].append(
+                    f"⚡ [2/6] Dispatched to Chrome profile '{norm_profile}'! Locating browser tab..."
+                )
+            else:
+                cmd["steps"].append("⚡ [2/6] Dispatched to Chrome Extension! Locating browser tab...")
+            pending.append(cmd)
+            state_manager.notify_command(cmd.get("id"))
+        else:
+            remaining_queue.append(cmd)
+    state_manager.command_queue = remaining_queue
+
     cancels = list(state_manager.pending_cancels)
-    state_manager.pending_cancels.clear()
-    return {"success": True, "commands": pending, "cancel_commands": cancels}
+    if cancels and not norm_profile:
+        state_manager.pending_cancels.clear()
+    elif cancels:
+        # Filter cancels to those relevant to this profile (or untargeted)
+        matched_cancels: List[Dict[str, str]] = []
+        kept_cancels: List[Dict[str, str]] = []
+        for c in cancels:
+            target = _normalize_profile_id(c.get("profile_id"))
+            if not target or target == norm_profile:
+                matched_cancels.append(c)
+            else:
+                kept_cancels.append(c)
+        cancels = matched_cancels
+        state_manager.pending_cancels = kept_cancels
+    return {"success": True, "commands": pending, "cancel_commands": cancels, "profile_id": norm_profile}
 
 
 @router.post("/cancel-command/{command_id}")
@@ -860,9 +1125,20 @@ def record_command_result(payload: CommandResultPayload) -> Dict[str, Any]:
         or any(tok in err_low for tok in ("rate limit", "usage limit", "too many requests", "429"))
     )
 
+    claimed_profile = _normalize_profile_id((cmd or {}).get("claimedByProfileId") or (cmd or {}).get("targetProfileId"))
+    if claimed_profile and pid == "google_flow":
+        prof_entry = _touch_profile(claimed_profile)
+        if is_rate_limited:
+            backoff_s = max(30, int(payload.retry_after_seconds or 300))
+            prof_entry["google_flow_cooldown_until"] = time.time() + backoff_s
+            prof_entry["google_flow_rate_limit_reason"] = payload.error or f"HTTP {payload.http_status or 429}"
+        elif payload.success:
+            prof_entry["google_flow_cooldown_until"] = None
+            prof_entry["google_flow_rate_limit_reason"] = None
+
     if pid and pid in state_manager.providers:
         prov_state = state_manager.providers[pid]
-        if is_rate_limited:
+        if is_rate_limited and not (claimed_profile and pid == "google_flow"):
             backoff_s = max(30, int(payload.retry_after_seconds or 300))
             prov_state["cooldownUntil"] = time.time() + backoff_s
             prov_state["rateLimitReason"] = payload.error or f"HTTP {payload.http_status or 429}"
@@ -871,6 +1147,56 @@ def record_command_result(payload: CommandResultPayload) -> Dict[str, Any]:
             prov_state["rateLimitReason"] = None
         if payload.tab_url:
             prov_state["url"] = payload.tab_url
+
+    yt_res = payload.youtube_result or {}
+    yt_cid = str(yt_res.get("channelId") or "").strip() if isinstance(yt_res, dict) else ""
+    if claimed_profile and yt_cid:
+        _touch_profile(claimed_profile, youtube_channel_ids=[yt_cid])
+
+    # Persist adaptive INSPECT_PAGE_STATE snapshot & detect UI drift automatically
+    if cmd and cmd.get("type") == "INSPECT_PAGE_STATE" and payload.success and payload.text:
+        try:
+            from engine.browser_bridge.flow_knowledge import record_ui_snapshot, snapshots_dir
+
+            parsed = json.loads(payload.text)
+            snap = parsed.get("snapshot") or {}
+            shot_b64 = parsed.get("screenshotBase64")
+            shot_path: Optional[str] = None
+            if isinstance(shot_b64, str) and shot_b64:
+                fname = f"{payload.command_id}_{snap.get('pageState', 'page')}.png"
+                out_file = snapshots_dir() / fname
+                out_file.write_bytes(base64.b64decode(shot_b64))
+                shot_path = str(out_file)
+            snap_res = record_ui_snapshot(
+                provider_id=str(pid or "google_flow"),
+                page_state=str(snap.get("pageState") or "unknown"),
+                url=str(snap.get("url") or payload.tab_url or ""),
+                fingerprint=str(snap.get("fingerprint") or ""),
+                profile_id=str(parsed.get("profileId") or claimed_profile or "") or None,
+                screenshot_path=shot_path,
+                element_count=len(snap.get("controls") or []),
+                auth_state=str(snap.get("authState") or "unknown"),
+                alerts=list(snap.get("alerts") or []),
+                controls_summary=list(snap.get("controls") or [])[:60],
+            )
+            cmd["snapshot"] = snap_res["snapshot"]
+            cmd["drift_detected"] = snap_res["drift_detected"]
+            cmd["drift_event"] = snap_res["drift_event"]
+            cmd["screenshot_path"] = shot_path
+            payload.text = json.dumps({
+                "snapshot_id": snap_res["snapshot"]["id"],
+                "pageState": snap.get("pageState"),
+                "fingerprint": snap.get("fingerprint"),
+                "drift_detected": snap_res["drift_detected"],
+                "screenshot_path": shot_path,
+                "authState": snap.get("authState"),
+                "rateLimitDetected": snap.get("rateLimitDetected"),
+                "captchaDetected": snap.get("captchaDetected"),
+                "controls_count": len(snap.get("controls") or []),
+                "agentTextSample": (snap.get("agentTextSample") or [])[:12],
+            })
+        except Exception as exc:
+            logger.warning("Failed persisting INSPECT_PAGE_STATE snapshot: %s", exc)
 
     if cmd and (cmd.get("status") == "CANCELLED" or cmd.get("cancelled")):
         state_manager.notify_command(payload.command_id)
@@ -956,12 +1282,23 @@ def record_command_result(payload: CommandResultPayload) -> Dict[str, Any]:
         cmd["asset_id"] = payload.asset_id
         cmd["imported_assets"] = imported_assets
         cmd["imported_videos"] = imported_videos
+        if payload.youtube_result:
+            cmd["youtube_result"] = payload.youtube_result
+            cmd["video_url"] = payload.youtube_result.get("videoUrl")
+            cmd["video_id"] = payload.youtube_result.get("videoId")
+            cmd["channel_id"] = payload.youtube_result.get("channelId")
+            cmd["channel_name"] = payload.youtube_result.get("channelName")
         if payload.error:
             prefix = "⚠️ Rate limit hit" if is_rate_limited else "❌ Error during generation"
             cmd["steps"].append(f"{prefix}: {payload.error}")
         else:
             if cmd.get("type") == "TEST_SELECTORS":
                 cmd["steps"].append(f"✓ Selector test finished: {payload.text or 'OK'}")
+            elif cmd.get("type") == "EXECUTE_YOUTUBE_UPLOAD":
+                url = (payload.youtube_result or {}).get("videoUrl") or payload.text or ""
+                cmd["steps"].append(f"✓ [7/7] YouTube upload complete! {url}".strip())
+            elif cmd.get("type") == "YOUTUBE_DETECT_CHANNEL":
+                cmd["steps"].append(f"✓ Detected YouTube channel: {payload.text or 'OK'}")
             elif payload.verdict:
                 cmd["steps"].append(f"✓ [6/6] Vision inspection complete! Verdict: {payload.verdict} ({len(payload.defects)} defect(s))")
             elif payload.text:
@@ -1033,14 +1370,173 @@ def get_command_status(command_id: str) -> Dict[str, Any]:
                 if ts.tzinfo is None:
                     ts = ts.replace(tzinfo=timezone.utc)
                 age_sec = (datetime.now(timezone.utc) - ts).total_seconds()
-                if age_sec > 300.0:
+                # Fail fast when the extension claimed the command but never reported a
+                # single progress step (tab missing, logged out, or content script not loaded).
+                # A healthy run posts "[3/6] Locating prompt input..." within seconds.
+                max_stale_s = (
+                    max(360.0, float(cmd.get("timeoutSeconds") or 1800) + 120.0)
+                    if cmd.get("type") == "EXECUTE_YOUTUBE_UPLOAD"
+                    else 300.0
+                )
+                if cmd.get("status") == "DISPATCHED" and age_sec > 60.0:
                     cmd["status"] = "FAILED"
-                    cmd["error"] = "COMMAND_STALE_TIMEOUT: browser did not report completion within 300s"
+                    cmd["error"] = (
+                        "EXTENSION_NO_PROGRESS: the browser extension claimed this command but "
+                        "reported no progress for 60s. Check that the provider tab is open and "
+                        "logged in inside the Chrome profile that has the PanelFlow extension, "
+                        "reload the tab, and retry."
+                    )
+                    cmd["steps"].append(f"❌ {cmd['error']}")
+                    cmd["updatedAt"] = datetime.now(timezone.utc).isoformat()
+                    state_manager.notify_command(command_id)
+                elif age_sec > max_stale_s:
+                    cmd["status"] = "FAILED"
+                    cmd["error"] = f"COMMAND_STALE_TIMEOUT: browser did not report completion within {int(max_stale_s)}s"
                     cmd["steps"].append(f"❌ {cmd['error']}")
             except Exception:
                 pass
 
     return {"success": True, "command": cmd}
+
+
+@router.post("/youtube-upload")
+def queue_youtube_upload_via_extension(req: YouTubeUploadBridgeRequest) -> Dict[str, Any]:
+    """Queues an automated YouTube Studio upload through the PanelFlow Chrome extension."""
+    vis = req.visibility.strip().lower()
+    if vis not in ("private", "unlisted", "public", "schedule"):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="visibility must be one of: private, unlisted, public, schedule",
+        )
+    if vis in ("public", "schedule") and not req.confirm_public:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"CONFIRM_PUBLIC_REQUIRED: visibility='{vis}' requires confirm_public=true. "
+                "Default to 'private' or 'unlisted', or confirm explicitly before going live."
+            ),
+        )
+
+    video_file = Path(req.video_path).expanduser().resolve()
+    if not video_file.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Video file not found on disk: {video_file}",
+        )
+
+    thumb_str: Optional[str] = None
+    if req.thumbnail_path:
+        thumb_file = Path(req.thumbnail_path).expanduser().resolve()
+        if not thumb_file.is_file():
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Thumbnail file not found on disk: {thumb_file}",
+            )
+        thumb_str = str(thumb_file)
+
+    # Fit tags cleanly within YouTube's 500-character limit
+    fitted_tags: List[str] = []
+    used = 0
+    for raw in req.tags:
+        t = raw.strip().replace(",", "")
+        if not t:
+            continue
+        if used + len(t) + 1 > 495:
+            break
+        fitted_tags.append(t)
+        used += len(t) + 1
+
+    target_profile = _normalize_profile_id(req.profile_id)
+    auto_routed_profile = False
+    if not target_profile and req.channel_id:
+        learned = state_manager.channel_to_profile.get(req.channel_id.strip())
+        if learned:
+            target_profile = learned
+            auto_routed_profile = True
+    cmd_id = str(uuid.uuid4())
+    cmd = {
+        "id": cmd_id,
+        "type": "EXECUTE_YOUTUBE_UPLOAD",
+        "providerId": "youtube_studio",
+        "videoPath": str(video_file),
+        "thumbnailPath": thumb_str,
+        "channelId": req.channel_id,
+        "channelHandle": req.channel_handle,
+        "channelName": req.channel_name,
+        "targetProfileId": target_profile,
+        "autoRoutedProfile": auto_routed_profile,
+        "title": req.title.strip()[:100],
+        "description": req.description[:5000],
+        "tags": fitted_tags,
+        "madeForKids": req.made_for_kids,
+        "alteredContent": req.altered_content,
+        "visibility": vis,
+        "scheduleDate": req.schedule_date,
+        "scheduleTime": req.schedule_time,
+        "playlist": req.playlist,
+        "confirmPublic": req.confirm_public,
+        "autoPublish": req.auto_publish,
+        "timeoutSeconds": req.timeout_seconds,
+        "customSelectors": merge_selectors("youtube_studio", req.custom_selectors),
+        "status": "QUEUED",
+        "steps": [
+            f"🚀 YouTube Studio upload queued ({vis.upper()}): {video_file.name}",
+            (
+                f"⏳ Waiting for Chrome profile '{target_profile}' to claim command..."
+                if target_profile
+                else "⏳ Waiting for PanelFlow Chrome Extension to claim command..."
+            ),
+        ],
+        "createdAt": datetime.now(timezone.utc).isoformat(),
+        "error": None,
+        "images": [],
+        "videos": [],
+    }
+    state_manager.enqueue_command(cmd)
+    state_manager.command_history[cmd_id] = cmd
+    logger.info(
+        "Queued YouTube Studio upload %s (%s, vis=%s, profile=%s)",
+        cmd_id,
+        video_file.name,
+        vis,
+        target_profile or "any",
+    )
+    return {
+        "success": True,
+        "command_id": cmd_id,
+        "status": "QUEUED",
+        "visibility": vis,
+        "profile_id": target_profile,
+        "auto_routed_profile": auto_routed_profile,
+        "video_path": str(video_file),
+        "message": "YouTube Studio upload queued for PanelFlow Browser Extension",
+    }
+
+
+@router.post("/youtube-detect-channel")
+def queue_youtube_channel_detect(profile_id: Optional[str] = None) -> Dict[str, Any]:
+    """Queues a probe to identify the currently active channel in the open YouTube Studio tab."""
+    target_profile = _normalize_profile_id(profile_id)
+    cmd_id = str(uuid.uuid4())
+    cmd = {
+        "id": cmd_id,
+        "type": "YOUTUBE_DETECT_CHANNEL",
+        "providerId": "youtube_studio",
+        "targetProfileId": target_profile,
+        "status": "QUEUED",
+        "steps": [
+            f"🔍 Detecting active YouTube Studio channel on profile '{target_profile}'..."
+            if target_profile
+            else "🔍 Detecting active YouTube Studio channel..."
+        ],
+        "createdAt": datetime.now(timezone.utc).isoformat(),
+        "error": None,
+        "images": [],
+        "videos": [],
+    }
+    state_manager.enqueue_command(cmd)
+    state_manager.command_history[cmd_id] = cmd
+    return {"success": True, "command_id": cmd_id, "profile_id": target_profile, "status": "QUEUED"}
 
 
 @router.post("/test-selectors")
@@ -1268,6 +1764,13 @@ def sync_all_tab_statuses(payload: SyncTabsPayload) -> Dict[str, Any]:
 
     now = time.time()
     state_manager.extension_active_timestamp = now
+    norm_profile = _normalize_profile_id(payload.profile_id)
+    if norm_profile:
+        _touch_profile(
+            norm_profile,
+            youtube_channel_ids=payload.youtube_channel_ids,
+            google_flow_open=payload.google_flow_open,
+        )
     changed_urls: List[tuple[str, str]] = []
     for pid, pinfo in payload.providers.items():
         target = state_manager.providers.get(pid)
@@ -1755,3 +2258,120 @@ async def generate_with_prompt_engineer_and_review(
         execution_time_sec=0.0,
         error=None,
     )
+
+
+# -----------------------------------------------------------------------------
+# Adaptive Visual Inspection & Persistent Google Flow Knowledge Base Routes
+# -----------------------------------------------------------------------------
+@router.post("/reload-extension")
+def queue_extension_reload(profile_id: Optional[str] = None) -> Dict[str, Any]:
+    """Queue a remote chrome.runtime.reload() so future rebuilds never need manual Chrome reloads."""
+    target_profile = _normalize_profile_id(profile_id)
+    cmd_id = str(uuid.uuid4())
+    cmd = {
+        "id": cmd_id,
+        "type": "RELOAD_EXTENSION",
+        "providerId": "auto",
+        "targetProfileId": target_profile,
+        "status": "QUEUED",
+        "steps": [f"🔄 Reload extension queued (profile={target_profile or 'any'})"],
+        "createdAt": datetime.now(timezone.utc).isoformat(),
+        "error": None,
+        "images": [],
+        "videos": [],
+    }
+    state_manager.enqueue_command(cmd)
+    state_manager.command_history[cmd_id] = cmd
+    return {"success": True, "command_id": cmd_id, "profile_id": target_profile, "status": "QUEUED"}
+
+
+@router.post("/inspect-page")
+def queue_inspect_page(req: InspectPageRequest) -> Dict[str, Any]:
+    """Queue an adaptive DOM/a11y + screenshot inspection on a browser profile."""
+    target_profile = _normalize_profile_id(req.profile_id)
+    cmd_id = str(uuid.uuid4())
+    cmd = {
+        "id": cmd_id,
+        "type": "INSPECT_PAGE_STATE",
+        "providerId": req.provider_id,
+        "targetProfileId": target_profile,
+        "url": req.url,
+        "captureScreenshot": req.capture_screenshot,
+        "maxControls": req.max_controls,
+        "status": "QUEUED",
+        "steps": [
+            f"👁️ Page state inspection queued ({req.provider_id}, profile={target_profile or 'any'})"
+        ],
+        "createdAt": datetime.now(timezone.utc).isoformat(),
+        "error": None,
+        "images": [],
+        "videos": [],
+    }
+    state_manager.enqueue_command(cmd)
+    state_manager.command_history[cmd_id] = cmd
+    return {
+        "success": True,
+        "command_id": cmd_id,
+        "profile_id": target_profile,
+        "status": "QUEUED",
+    }
+
+
+@router.get("/knowledge/search")
+def search_flow_knowledge(
+    query: str = "",
+    category: Optional[str] = None,
+    verification_status: Optional[str] = None,
+    limit: int = 25,
+) -> Dict[str, Any]:
+    from engine.browser_bridge.flow_knowledge import search_knowledge
+
+    return {
+        "success": True,
+        **search_knowledge(
+            query=query,
+            category=category,
+            verification_status=verification_status,
+            limit=limit,
+        ),
+    }
+
+
+@router.post("/knowledge/observations")
+def add_flow_observation(req: KnowledgeObservationRequest) -> Dict[str, Any]:
+    from engine.browser_bridge.flow_knowledge import record_observation
+
+    try:
+        obs = record_observation(**req.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    return {"success": True, "observation": obs}
+
+
+@router.post("/knowledge/recipes")
+def upsert_flow_recipe(req: KnowledgeRecipeRequest) -> Dict[str, Any]:
+    from engine.browser_bridge.flow_knowledge import upsert_recipe
+
+    try:
+        recipe = upsert_recipe(**req.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    return {"success": True, "recipe": recipe}
+
+
+@router.get("/knowledge/accounts")
+def list_flow_account_capabilities() -> Dict[str, Any]:
+    from engine.browser_bridge.flow_knowledge import get_account_matrix
+
+    return {"success": True, **get_account_matrix()}
+
+
+@router.post("/knowledge/accounts")
+def save_flow_account_capabilities(req: AccountCapabilityUpdateRequest) -> Dict[str, Any]:
+    from engine.browser_bridge.flow_knowledge import update_account_capability
+
+    try:
+        entry = update_account_capability(req.profile_id, req.capabilities)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    return {"success": True, "account": entry}

@@ -252,6 +252,7 @@
   }
   const removeOverlay = (tl, id) => { const n = tl.overlays.length; tl.overlays = tl.overlays.filter((o) => o.id !== id); return tl.overlays.length < n; };
 
+  const CURVE_MIN = -60, CURVE_MAX = 12;   // the same numbers as in timeline_mix.py and timeline_sound.py
   // ---------- A2-A4: library sounds, free-placed (no ripple). Item: {id, sound, version, url, label, track, start, in, out, srcDur, gain_db, fadeIn, fadeOut}
   const SOUND_TRACKS = ['voice', 'music', 'effect'];
   const soundEnd = (a) => r6(a.start + (a.out - a.in));
@@ -278,7 +279,17 @@
     if (patch.fadeIn != null) a.fadeIn = r6(clamp(+patch.fadeIn, 0, len / 2));
     if (patch.fadeOut != null) a.fadeOut = r6(clamp(+patch.fadeOut, 0, len / 2));
     a.fadeIn = Math.min(a.fadeIn, len / 2); a.fadeOut = Math.min(a.fadeOut, len / 2);
-    if (patch.track != null && SOUND_TRACKS.includes(patch.track)) a.track = patch.track;
+    if (patch.pan != null) { const v = r6(clamp(+patch.pan || 0, -1, 1)); if (v) a.pan = v; else delete a.pan; }
+    if (patch.tone != null) {   // {low, high: dB on the shelves, muffle: 0..1}; the filters are in soundTone
+      const t = { ...(a.tone || {}), ...patch.tone }, out = {};
+      [['low', -18, 18], ['high', -18, 18], ['muffle', 0, 1]].forEach(([k, lo, hi]) => { const v = r6(clamp(+t[k] || 0, lo, hi)); if (v) out[k] = v; });
+      if (Object.keys(out).length) a.tone = out; else delete a.tone;
+    }
+    if (patch.curve !== undefined) {   // [[seconds inside the sound file, dB]...]: added to the volume, straight lines in dB
+      const pts = (patch.curve || []).map(([t, v]) => [r6(clamp(+t || 0, 0, a.srcDur)), r6(clamp(+v || 0, CURVE_MIN, CURVE_MAX))]).sort((x, y) => x[0] - y[0]);
+      if (pts.length) a.curve = pts; else delete a.curve;
+    }
+    if (patch.track != null && SOUND_TRACKS.includes(patch.track) && patch.track !== a.track) { a.track = patch.track; delete a.row; }
     return a;
   }
   /** Trim from the left edge to timeline time t: the start moves and the sound's in point moves with it. */
@@ -313,13 +324,147 @@
     a.fadeIn = Math.min(a.fadeIn, d / 2); a.fadeOut = Math.min(a.fadeOut, d / 2);
     return a;
   }
+  // ---------- named rows (the Sound page). tl.rows: [{id, name, type: voice|music|effect, gain_db, mute}]; a sound names its row in a.row.
+  // Without tl.rows the three classic lanes stand in as rows, so older timelines keep working (and exporting) as before.
+  const CLASSIC = { voice: 'Voice', music: 'Music', effect: 'Effects' };
+  const hasRows = (tl) => Array.isArray(tl.rows) && tl.rows.length > 0;
+  const rows = (tl) => (hasRows(tl) ? tl.rows : SOUND_TRACKS.map((t) => ({ id: t, name: CLASSIC[t], type: t, gain_db: 0, mute: (tl.mutedTracks || []).includes(t) })));
+  function rowOf(tl, a) { const R = rows(tl); return R.find((r) => r.id === a.row) || R.find((r) => r.type === a.track) || R[0]; }
+  /** Write the rows into the timeline (first edit on the Sound page): every sound gets its row, lane mutes become row mutes. */
+  function ensureRows(tl) {
+    if (!hasRows(tl)) { tl.rows = rows(tl); tl.mutedTracks = []; }
+    (tl.audio || []).forEach((a) => { const r = rowOf(tl, a); a.row = r.id; a.track = r.type; });
+    return tl.rows;
+  }
+  function addRow(tl, spec) {
+    ensureRows(tl);
+    const r = { id: newId(tl, 'r'), name: String((spec && spec.name) || 'New row').trim().slice(0, 40) || 'New row', type: SOUND_TRACKS.includes(spec && spec.type) ? spec.type : 'effect', gain_db: 0, mute: false };
+    tl.rows.push(r);
+    return r;
+  }
+  function updateRow(tl, id, patch) {
+    ensureRows(tl);
+    const r = tl.rows.find((x) => x.id === id);
+    if (!r) return null;
+    if (patch.name != null && String(patch.name).trim()) r.name = String(patch.name).trim().slice(0, 40);
+    if (patch.gain_db != null) r.gain_db = r6(clamp(+patch.gain_db || 0, -40, 12));
+    if (patch.mute != null) r.mute = !!patch.mute;
+    return r;
+  }
+  /** Remove a row with its sounds; the last row stays. */
+  function removeRow(tl, id) {
+    ensureRows(tl);
+    if (tl.rows.length < 2 || !tl.rows.some((r) => r.id === id)) return false;
+    tl.audio = (tl.audio || []).filter((a) => a.row !== id);
+    tl.rows = tl.rows.filter((r) => r.id !== id);
+    return true;
+  }
+  function moveToRow(tl, soundId, rowId) {
+    ensureRows(tl);
+    const a = (tl.audio || []).find((x) => x.id === soundId), r = tl.rows.find((x) => x.id === rowId);
+    if (!a || !r) return null;
+    a.row = r.id; a.track = r.type;
+    return a;
+  }
+  const trackMuted = (tl, track) => { const R = rows(tl).filter((r) => r.type === track); return R.length > 0 && R.every((r) => r.mute); };
+  function toggleTrack(tl, track) {   // the Edit page's M button: all rows of that kind at once
+    const mute = !trackMuted(tl, track);
+    if (hasRows(tl)) tl.rows.forEach((r) => { if (r.type === track) r.mute = mute; });
+    else tl.mutedTracks = mute ? [...(tl.mutedTracks || []), track] : (tl.mutedTracks || []).filter((t) => t !== track);
+    return mute;
+  }
+  const audible = (tl, a) => !rowOf(tl, a).mute;
+  const soundGain = (tl, a) => r6(a.gain_db + (rowOf(tl, a).gain_db || 0));   // what is heard: the sound's volume plus its row's
+  /** Sounds of one row that overlap go on lines under each other: {line: {id: 0..}, count}. */
+  function stackSounds(items) {
+    const ends = [], line = {};
+    items.slice().sort((a, b) => a.start - b.start || a.id.localeCompare(b.id)).forEach((a) => {
+      let k = ends.findIndex((e) => e <= a.start + 1e-6);
+      if (k < 0) k = ends.length;
+      ends[k] = soundEnd(a); line[a.id] = k;
+    });
+    return { line, count: Math.max(1, ends.length) };
+  }
+  /** Music under voice on a timeline with rows: [[t, gain]...] straight lines, the same numbers as DUCK in timeline_mix.py. */
+  const DUCK = { gain: 0.398, attack: 0.25, release: 0.4 };
+  function duckPoints(tl) {
+    const spans = [];
+    (tl.audio || []).filter((a) => a.track === 'voice' && audible(tl, a)).map((a) => [a.start, soundEnd(a)]).sort((a, b) => a[0] - b[0]).forEach(([s, e]) => {
+      const last = spans[spans.length - 1];
+      if (last && s - last[1] < DUCK.attack + DUCK.release) last[1] = Math.max(last[1], e); else spans.push([s, e]);
+    });
+    return spans.flatMap(([s, e]) => [[r6(s - DUCK.attack), 1], [s, DUCK.gain], [e, DUCK.gain], [r6(e + DUCK.release), 1]]);
+  }
+  function levelAt(points, t) {
+    if (!points.length || t <= points[0][0]) return 1;
+    for (let i = 1; i < points.length; i++) if (t < points[i][0]) { const [a, x] = points[i - 1], [b, y] = points[i]; return x + (y - x) * (t - a) / (b - a); }
+    return 1;
+  }
+
+  /** Volume curve of a sound at t seconds inside its file, in dB. */
+  function curveAt(a, t) {
+    const p = a.curve; if (!p || !p.length) return 0;
+    if (t <= p[0][0]) return p[0][1];
+    for (let i = 1; i < p.length; i++) if (t < p[i][0]) return p[i - 1][1] + (p[i][1] - p[i - 1][1]) * (t - p[i - 1][0]) / (p[i][0] - p[i - 1][0]);
+    return p[p.length - 1][1];
+  }
+  /** Left/right as volumes of the two sides: the far side goes down, the near side stays. */
+  const panGains = (pan) => [pan > 0 ? Math.cos(pan * Math.PI / 2) : 1, pan < 0 ? Math.cos(pan * Math.PI / 2) : 1];
+  /** The tone filters of a sound: [{type, freq, gain}], as Web Audio biquads; timeline_mix.py computes the same ones. */
+  function toneFilters(a) {
+    const t = a.tone || {}, out = [];
+    if (t.low) out.push({ type: 'lowshelf', freq: 200, gain: t.low });
+    if (t.high) out.push({ type: 'highshelf', freq: 4000, gain: t.high });
+    if (t.muffle) out.push({ type: 'lowpass', freq: r6(20000 * Math.pow(300 / 20000, t.muffle)), gain: 0 });
+    return out;
+  }
+  const copyOf = (a) => JSON.parse(JSON.stringify(a));
+  /** Put copies of sounds in the timeline, the earliest at t, the others keeping their distance; each on its own row (or the first one). */
+  function pasteSounds(tl, items, t) {
+    if (!items.length) return [];
+    ensureRows(tl);
+    const first = Math.min(...items.map((a) => a.start));
+    return items.map((a) => {
+      const b = { ...copyOf(a), id: newId(tl, 'a'), start: r6(Math.max(0, t + a.start - first)) }; delete b.origin;   // sending a plan again must not remove copies
+      const r = rowOf(tl, b); b.row = r.id; b.track = r.type;
+      tl.audio.push(b);
+      return b;
+    });
+  }
+  /** Put another library sound in place of this one: start, volume, fades, tone and side stay. spec.hit / spec.wasHit (seconds inside the files) keep the strike on its moment. */
+  function swapSound(tl, id, spec) {
+    const a = (tl.audio || []).find((x) => x.id === id); if (!a) return null;
+    const d = Math.max(minDur(tl), +spec.duration || 1), at = a.start;
+    if (Number.isFinite(spec.hit) && Number.isFinite(spec.wasHit)) a.start = at + (spec.wasHit - a.in) - spec.hit;
+    const cut = Math.max(0, -a.start);   // would begin before the film: trim its head instead
+    Object.assign(a, { sound: spec.sound, version: spec.version || 1, label: spec.label || a.label, url: '', srcDur: r6(d), in: r6(Math.min(cut, d - minDur(tl))), out: r6(d), start: r6(Math.max(0, a.start)) });
+    delete a.curve; delete a.origin;   // drawn for the old sound
+    return updateSound(tl, id, {});
+  }
+  /** A changed copy (pitch, speed, room...) takes the place of the file it was made from: same place, same part of the sound. */
+  function useVariant(tl, id, spec) {
+    const a = (tl.audio || []).find((x) => x.id === id); if (!a) return null;
+    const f = +spec.scale || 1, d = r6(Math.max(minDur(tl), +spec.duration || a.srcDur)), whole = a.out >= a.srcDur - 1e-3;
+    let i = a.in * f, o = whole ? d : Math.min(d, a.out * f), c = (a.curve || []).map(([t, v]) => [t * f, v]);
+    if (spec.reverse) { [i, o] = [whole ? 0 : d - o, d - a.in * f]; c = c.map(([t, v]) => [d - t, v]); }
+    Object.assign(a, { sound: spec.sound, version: spec.version || 1, label: spec.label || a.label, url: '', srcDur: d, in: r6(clamp(i, 0, d - minDur(tl))), out: r6(o) }); delete a.origin;
+    return updateSound(tl, id, c.length ? { curve: c } : {});
+  }
+  /** Move several sounds together by d seconds; none passes 0:00. Returns the distance used. */
+  function shiftSounds(tl, ids, d) {
+    const S = (tl.audio || []).filter((a) => ids.includes(a.id)); if (!S.length) return 0;
+    const m = Math.max(d, -Math.min(...S.map((a) => a.start)));
+    S.forEach((a) => { a.start = r6(a.start + m); });
+    return m;
+  }
+
   const removeSound = (tl, id) => { const n = (tl.audio || []).length; tl.audio = (tl.audio || []).filter((a) => a.id !== id); return tl.audio.length < n; };
   /** Split the sound under t into two items; returns the new right-hand item or null. */
   function splitSound(tl, id, t) {
     const a = (tl.audio || []).find((x) => x.id === id);
     if (!a || t <= a.start + minDur(tl) || t >= soundEnd(a) - minDur(tl)) return null;
     const cut = r6(a.in + (t - a.start));
-    const b = { ...a, id: newId(tl, 'a'), start: r6(t), in: cut, fadeIn: 0 };
+    const b = { ...copyOf(a), id: newId(tl, 'a'), start: r6(t), in: cut, fadeIn: 0 };
     a.out = cut; a.fadeOut = 0;
     tl.audio.push(b);
     return b;
@@ -373,7 +518,8 @@
     return {
       clips: clips,
       overlays: tl.overlays.map((o) => ({ filename: o.src, start: o.start, duration: o.dur })),
-      audio: (tl.audio || []).filter((a) => !(tl.mutedTracks || []).includes(a.track)).map((a) => ({ sound: a.sound, version: a.version, track: a.track, start: a.start, in: a.in, out: a.out, gain_db: a.gain_db, fade_in: a.fadeIn, fade_out: a.fadeOut })),
+      audio: (tl.audio || []).filter((a) => audible(tl, a)).map((a) => ({ sound: a.sound, version: a.version, track: a.track, start: a.start, in: a.in, out: a.out, gain_db: soundGain(tl, a), fade_in: a.fadeIn, fade_out: a.fadeOut,
+        ...(hasRows(tl) ? { exact: true, ...(a.pan ? { pan: a.pan } : {}), ...(a.tone ? { tone: a.tone } : {}), ...(a.curve ? { curve: a.curve } : {}) } : {}) })),   // exact: mixed as heard on the Sound page
       luts: luts,
       aspect_ratio: tl.aspect || '16:9',
     };
@@ -399,6 +545,8 @@
     SPEED_MIN, SPEED_MAX, TRANSITIONS, DEFAULT_TRANS, overlapAt, setTransition, create, clipDur, minDur, frame, layout, total, locate, addClip, byId, splitAt, trimEdge, moveClip,
     removeClip, setSpeed, setVolume, duplicateClip, mergeClips, mergeOverlays, snapPoints, snap, neighbour, addOverlay, updateOverlay, removeOverlay,
     addMarker, removeMarker, toTimecode, toEdl, createHistory, SOUND_TRACKS, addSound, updateSound, placeLines, useSoundVersion, trimSoundStart, removeSound, splitSound, soundsAt, soundEnd,
+    hasRows, rows, rowOf, ensureRows, addRow, updateRow, removeRow, moveToRow, trackMuted, toggleTrack, audible, soundGain, stackSounds, duckPoints, levelAt,
+    CURVE_MIN, CURVE_MAX, curveAt, panGains, toneFilters, pasteSounds, swapSound, useVariant, shiftSounds,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.NLEModel = api;

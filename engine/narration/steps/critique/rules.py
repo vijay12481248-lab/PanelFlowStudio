@@ -12,7 +12,7 @@ from engine.narration.lexicon import DEFAULT_BANNED, appearance_hits, appearance
 NEARBY = 3  # a character seen this many panels away is still in the scene
 _SHE = re.compile(r"\b(she|her|hers|herself)\b", re.I)
 _HE = re.compile(r"\b(he|him|his|himself)\b", re.I)
-WORDS_PER_SECOND = 2.75
+WORDS_PER_SECOND = 3.6  # 216 wpm directed pace: measured Manga Explained references run 214-237 wpm (docs/MANGA_NARRATION_PATTERN.md)
 MIN_WORDS, MAX_WORDS = 4, 18  # a story line (event + meaning + feeling) needs more room than a caption
 _STOP = {"the", "a", "an", "i", "i'm", "i've", "i'll", "i'd", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday",
          "sunday", "january", "february", "march", "april", "may", "june", "july", "august", "september",

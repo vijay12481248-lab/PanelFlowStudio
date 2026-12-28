@@ -50,10 +50,12 @@ def marks_to_tts(draft: MarksDraft, beat_function: str, is_scene_last: bool, is_
     rate = min(1.08, max(0.86, rate))
     if is_last:
         return rate, 0
-    return rate, min(800, max(150, 650 if is_scene_last or next_is_reveal else 250))
+    # gapless telling: reference compilations carry no silence over 0.25 s in sampled audio, so even
+    # a scene turn stays under half a second (docs/MANGA_NARRATION_PATTERN.md)
+    return rate, min(500, max(120, 450 if is_scene_last or next_is_reveal else 200))
 
 
-WORDS_PER_SECOND = 2.75  # measured Qwen3-TTS pace at rate 1.0 (docs/ORIGINAL_STORY_STUDIO.md)
+WORDS_PER_SECOND = 3.6  # directed pace 216 wpm at rate 1.0 (band 186-233): references measure 214-237 wpm; native Qwen3-TTS pace at rate 1.0 was 2.75 (docs/ORIGINAL_STORY_STUDIO.md), fitted up in voice.fit_duration (stretch cap 1.40)
 
 
 def target_seconds(text: str, rate: float) -> float:
@@ -110,9 +112,9 @@ async def perform(script: ScriptIR, sheet: BeatSheet, facts: list[PanelFacts], b
                                        nxt is not None and func.get(nxt, "setup") == "reveal")
             stripped = (w.strip(" \t.,;:!?\"'()") for w in d.emphasis_words)
             words = [w for w in dict.fromkeys(stripped) if w and re.search(rf"\b{re.escape(w)}\b", ln.text, re.I)]
-            # the last line's 0 ms pause is stored as the 150 ms floor the artifact allows
+            # the last line's 0 ms pause is stored as the 120 ms floor the artifact allows
             marks[i] = LineMarks(line_id=ln.line_id, emotion=d.emotion, energy=d.energy, rate=rate,
-                                 pause_after_ms=max(150, pause), emphasis_words=words,
+                                 pause_after_ms=max(120, pause), emphasis_words=words,
                                  target_seconds=round(target_seconds(ln.text, rate), 2),
                                  intent=" ".join(d.intent.split())[:160])
     return PerformancePlan(project_id=script.project_id, script_revision=script.revision,

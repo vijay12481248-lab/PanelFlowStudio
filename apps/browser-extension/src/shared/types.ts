@@ -166,6 +166,57 @@ export interface VideoQueryResult {
   error?: string;
 }
 
+export type YouTubeVisibility = "private" | "unlisted" | "public" | "schedule";
+
+export interface YouTubeChannelInfo {
+  channelId?: string;
+  channelHandle?: string;
+  channelName?: string;
+  targetProfileId?: string;
+  url: string;
+  isStudio: boolean;
+  isAuthenticated: boolean;
+}
+
+export interface YouTubeUploadTask {
+  id: string;
+  videoPath: string;
+  thumbnailPath?: string;
+  channelId?: string;
+  channelHandle?: string;
+  channelName?: string;
+  targetProfileId?: string;
+  title: string;
+  description: string;
+  tags?: string[];
+  madeForKids: boolean;
+  alteredContent?: boolean;
+  visibility: YouTubeVisibility;
+  scheduleDate?: string;
+  scheduleTime?: string;
+  playlist?: string;
+  confirmPublic?: boolean;
+  autoPublish?: boolean;
+  timeoutSeconds?: number;
+  customSelectors?: Record<string, string>;
+}
+
+export interface YouTubeUploadResult {
+  commandId?: string;
+  success: boolean;
+  videoUrl?: string;
+  videoId?: string;
+  channelId?: string;
+  channelHandle?: string;
+  channelName?: string;
+  targetProfileId?: string;
+  visibility?: YouTubeVisibility;
+  uploadStatus?: string;
+  needsNavigation?: string;
+  needsAccountSwitch?: boolean;
+  error?: string;
+}
+
 export interface NativeHostMessage<T = unknown> {
   type:
     | "PING"
@@ -178,6 +229,14 @@ export interface NativeHostMessage<T = unknown> {
     | "EXECUTE_TEXT_AUTOMATED"
     | "EXECUTE_VISION_INSPECT"
     | "EXECUTE_VIDEO_AUTOMATED"
+    | "EXECUTE_YOUTUBE_UPLOAD"
+    | "YOUTUBE_DETECT_CHANNEL"
+    | "INSPECT_PAGE_STATE"
+    | "RELOAD_EXTENSION"
+    | "SET_PROFILE_ID"
+    | "GET_PROFILE_ID"
+    | "SET_FILE_INPUT_VIA_DEBUGGER"
+    | "TRUSTED_CLICK_VIA_DEBUGGER"
     | "CANCEL_EXECUTION"
     | "EXECUTION_STEP"
     | "EXECUTION_RESULT"
@@ -199,6 +258,7 @@ export interface NativeHostMessage<T = unknown> {
 export interface BridgeState {
   engineConnected: boolean;
   nativeHostConnected: boolean;
+  profileId?: string;
   activeProvider?: ProviderId;
   providers: Record<ProviderId, ProviderStatus>;
   stagedPrompt?: PreparedPrompt;

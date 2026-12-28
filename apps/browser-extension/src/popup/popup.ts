@@ -12,6 +12,7 @@ const PROVIDER_LINKS: Array<{ id: string; label: string; url: string }> = [
   { id: "qwen", label: "Qwen Chat", url: "https://chat.qwen.ai/" },
   { id: "meta_ai", label: "Meta AI / Imagine", url: "https://www.meta.ai/" },
   { id: "google_flow", label: "Google Flow / VideoFX", url: "https://flow.google.com/" },
+  { id: "youtube_studio", label: "YouTube Studio (Upload)", url: "https://studio.youtube.com/" },
 ];
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -21,6 +22,34 @@ document.addEventListener("DOMContentLoaded", () => {
   const providersList = document.getElementById("providers-list");
   const openStudioBtn = document.getElementById("open-studio-btn");
   const refreshBtn = document.getElementById("refresh-btn");
+  const profileInput = document.getElementById("profile-id-input") as HTMLInputElement | null;
+  const saveProfileBtn = document.getElementById("save-profile-btn");
+  const profileStatus = document.getElementById("profile-status");
+
+  function renderProfileStatus(profileId: string) {
+    if (profileStatus) {
+      if (profileId) {
+        profileStatus.textContent = profileId.startsWith("prof_")
+          ? `Auto: ${profileId}`
+          : `Label: ${profileId}`;
+        profileStatus.style.color = "#4ade80";
+      } else {
+        profileStatus.textContent = "Auto-detecting...";
+        profileStatus.style.color = "#94a3b8";
+      }
+    }
+  }
+
+  if (saveProfileBtn && profileInput) {
+    saveProfileBtn.addEventListener("click", () => {
+      const val = profileInput.value.trim().toLowerCase();
+      chrome.runtime.sendMessage({ type: "SET_PROFILE_ID", payload: { profileId: val } }, (res) => {
+        const saved = String(res?.profileId || "");
+        profileInput.value = saved;
+        renderProfileStatus(saved);
+      });
+    });
+  }
 
   async function refresh() {
     let activeTabUrl = "";
@@ -36,6 +65,11 @@ document.addEventListener("DOMContentLoaded", () => {
     } catch {}
 
     chrome.runtime.sendMessage({ type: "GET_STATUS" }, (response) => {
+      const currentProfileId = String(response?.profileId || "");
+      if (profileInput && document.activeElement !== profileInput) {
+        profileInput.value = currentProfileId;
+      }
+      renderProfileStatus(currentProfileId);
       if (hostDot && hostText) {
         if (response?.nativeHostConnected) {
           hostDot.className = "dot connected";

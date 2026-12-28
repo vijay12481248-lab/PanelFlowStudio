@@ -122,58 +122,79 @@ class SmartFramer:
         is_tall = saliency_info["is_tall"]
         aspect = saliency_info["aspect_ratio"]
 
-        # Case 1: Tall Vertical Panel -> Automatic Cinematic Vertical Scan
+        # Case 1: Tall Vertical Panel -> Full-height contain + smooth vertical scroll (no head/bubble cropping)
         if is_tall and duration_sec >= 2.5:
-            # We pan smoothly from the top focal area down to the bottom focal area
-            # Zoom is adjusted so width fills the 16:9 screen (or safe margin)
-            fill_scale = 1.05
             pan_start_y = max(0.0, min(1.0, saliency_info["top_focal_y"] / float(h)))
             pan_end_y = max(0.0, min(1.0, saliency_info["bottom_focal_y"] / float(h)))
 
             return {
                 "motion_type": "CINEMATIC_VERTICAL_PAN",
-                "scale": fill_scale,
-                "fit_mode": "cover",
+                "scale": 1.0,
+                "fit_mode": "contain",
                 "start_transform": {
                     "x": 0.0,
                     "y": round((0.5 - pan_start_y) * 40.0, 2),  # Pan offset in %
-                    "scale": fill_scale,
+                    "scale": 1.0,
                 },
                 "end_transform": {
                     "x": 0.0,
                     "y": round((0.5 - pan_end_y) * 40.0, 2),
-                    "scale": fill_scale * 1.02,
+                    "scale": 1.04,
                 },
                 "saliency_center": {
                     "norm_x": round(saliency_info["center_x"] / float(w), 3),
                     "norm_y": round(saliency_info["center_y"] / float(h), 3),
                 },
                 "is_tall": True,
-                "recommendation": "Smooth vertical camera glide across tall panel",
+                "recommendation": "Full-height contain with smooth vertical camera glide across tall panel",
             }
 
-        # Case 2: Wide / Landscape Panel -> Subtle Slow Push or Action Centered
+        # Case 2: Wide / Landscape Panel -> Full-width cover near 16:9, contain if ultra-wide
         if aspect >= 1.5:
             return {
                 "motion_type": "SLOW_PUSH_IN",
                 "scale": 1.0,
-                "fit_mode": "contain",
+                "fit_mode": "cover" if aspect <= 2.05 else "contain",
                 "start_transform": {"x": 0.0, "y": 0.0, "scale": 1.0},
-                "end_transform": {"x": 0.0, "y": 0.0, "scale": 1.06},
+                "end_transform": {"x": 0.0, "y": 0.0, "scale": 1.08},
                 "saliency_center": {
                     "norm_x": round(saliency_info["center_x"] / float(w), 3),
                     "norm_y": round(saliency_info["center_y"] / float(h), 3),
                 },
                 "is_tall": False,
-                "recommendation": "16:9 landscape push-in centered on action",
+                "recommendation": "16:9 full-width landscape push-in centered on action",
             }
 
         # Case 3: Standard Square / Balanced Panel
         focal_norm_x = (saliency_info["center_x"] / float(w)) - 0.5
         focal_norm_y = (saliency_info["center_y"] / float(h)) - 0.5
 
+        if duration_sec >= 5.0:
+            # Long holds gently pull out (matching recap-style pacing) so frames never feel static.
+            return {
+                "motion_type": "SLOW_PULL_OUT",
+                "scale": 1.0,
+                "fit_mode": "contain",
+                "start_transform": {
+                    "x": round(focal_norm_x * 15.0, 2),
+                    "y": round(focal_norm_y * 15.0, 2),
+                    "scale": 1.12,
+                },
+                "end_transform": {
+                    "x": round(focal_norm_x * 15.0, 2),
+                    "y": round(focal_norm_y * 15.0, 2),
+                    "scale": 1.0,
+                },
+                "saliency_center": {
+                    "norm_x": round(saliency_info["center_x"] / float(w), 3),
+                    "norm_y": round(saliency_info["center_y"] / float(h), 3),
+                },
+                "is_tall": False,
+                "recommendation": "Full-height focal pull-out with bright blurred background",
+            }
+
         return {
-            "motion_type": "FOCAL_HOLD",
+            "motion_type": "SLOW_PUSH_IN",
             "scale": 1.0,
             "fit_mode": "contain",
             "start_transform": {
@@ -184,12 +205,12 @@ class SmartFramer:
             "end_transform": {
                 "x": round(focal_norm_x * 15.0, 2),
                 "y": round(focal_norm_y * 15.0, 2),
-                "scale": 1.04,
+                "scale": 1.08,
             },
             "saliency_center": {
                 "norm_x": round(saliency_info["center_x"] / float(w), 3),
                 "norm_y": round(saliency_info["center_y"] / float(h), 3),
             },
             "is_tall": False,
-            "recommendation": "Balanced focal framing with duplicate-blur background",
+            "recommendation": "Full-height focal push-in with bright blurred background",
         }

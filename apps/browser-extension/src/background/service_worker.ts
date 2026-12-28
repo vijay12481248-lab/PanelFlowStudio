@@ -15,10 +15,75 @@ import type {
   VideoCandidate,
   VideoQueryResult,
   VisionCritiqueResult,
+  YouTubeUploadResult,
+  YouTubeUploadTask,
 } from "../shared/types";
 
 const NATIVE_HOST_NAME = "com.panelflow.studio.bridge";
 const ENGINE_BASE_URL = "http://127.0.0.1:8765";
+const PROFILE_STORAGE_KEY = "panelflowProfileId";
+
+function normalizeProfileId(raw?: string | null): string {
+  return (raw || "").trim().toLowerCase();
+}
+
+function generateAutoProfileId(): string {
+  const bytes = new Uint8Array(4);
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `prof_${hex}`;
+}
+
+async function getExtensionProfileId(): Promise<string> {
+  try {
+    const res = await chrome.storage.local.get(PROFILE_STORAGE_KEY);
+    const existing = normalizeProfileId(typeof res?.[PROFILE_STORAGE_KEY] === "string" ? res[PROFILE_STORAGE_KEY] : "");
+    if (existing) return existing;
+    const autoId = generateAutoProfileId();
+    await chrome.storage.local.set({ [PROFILE_STORAGE_KEY]: autoId });
+    syncProfileIdToNativeHost(autoId);
+    return autoId;
+  } catch {
+    return "";
+  }
+}
+
+async function setExtensionProfileId(raw: string): Promise<string> {
+  const cleaned = normalizeProfileId(raw) || generateAutoProfileId();
+  try {
+    await chrome.storage.local.set({ [PROFILE_STORAGE_KEY]: cleaned });
+  } catch {}
+  syncProfileIdToNativeHost(cleaned);
+  return cleaned;
+}
+
+async function collectOpenYouTubeChannelIds(): Promise<string[]> {
+  const ids = new Set<string>();
+  try {
+    const tabs = await chrome.tabs.query({});
+    for (const t of tabs) {
+      const url = t.url || "";
+      const m = url.match(/studio\.youtube\.com\/channel\/(UC[a-zA-Z0-9_-]+)/i);
+      if (m?.[1]) ids.add(m[1]);
+    }
+  } catch {}
+  return Array.from(ids).sort();
+}
+
+function syncProfileIdToNativeHost(profileId: string): void {
+  if (nativePort) {
+    try {
+      nativePort.postMessage({
+        type: "SET_PROFILE_ID",
+        payload: { profileId: profileId || null },
+      });
+    } catch {}
+  }
+}
 
 function bytesToBase64(bytes: Uint8Array): string {
   const chunkSize = 0x8000;
@@ -257,6 +322,7 @@ function connectNativeHost(): boolean {
     });
 
     console.info("[PanelFlow Bridge SW] Connected to Native Messaging Host:", NATIVE_HOST_NAME);
+    void getExtensionProfileId().then((pid) => syncProfileIdToNativeHost(pid));
     return true;
   } catch (err) {
     console.error("[PanelFlow Bridge SW] Failed to connect to Native Messaging Host:", err);
@@ -308,6 +374,7 @@ async function handleNativeMessage(msg: NativeHostMessage): Promise<void> {
     "EXECUTE_TEXT_AUTOMATED",
     "EXECUTE_VISION_INSPECT",
     "EXECUTE_VIDEO_AUTOMATED",
+    "EXECUTE_YOUTUBE_UPLOAD",
     "TEST_SELECTORS",
   ]);
   if (execTypes.has(msg.type)) {
@@ -739,6 +806,146 @@ async function handleNativeMessage(msg: NativeHostMessage): Promise<void> {
       break;
     }
 
+    case "EXECUTE_YOUTUBE_UPLOAD": {
+      const task = msg.payload as YouTubeUploadTask;
+      const commandId = task?.id || msg.requestId || "";
+      const result = await runYouTubeUploadInTab(task, commandId);
+      sendToNativeHost({
+        type: "EXECUTION_RESULT",
+        requestId: msg.requestId,
+        payload: result,
+        error: result.success ? undefined : result.error,
+      });
+      await reportYouTubeUploadResultHttp(commandId, result);
+      break;
+    }
+
+    case "RELOAD_EXTENSION": {
+      const commandId = (msg.payload as any)?.id || msg.requestId || "";
+      if (commandId) {
+        await reportCommandResultHttp(commandId, true, "auto", [], undefined, "Reloading extension...");
+      }
+      setTimeout(() => {
+        try {
+          (chrome.runtime as any).reload();
+        } catch {}
+      }, 250);
+      break;
+    }
+
+    case "YOUTUBE_DETECT_CHANNEL": {
+      const commandId = (msg.payload as any)?.id || msg.requestId || "";
+      const tab = await ensureYouTubeStudioTab(undefined, commandId);
+      if (!tab?.id) {
+        await reportCommandResultHttp(commandId, false, "youtube_studio", [], "Could not open YouTube Studio tab");
+        return;
+      }
+      const { response, error } = await sendTabMessageSafe<any>(tab.id, { type: "YOUTUBE_DETECT_CHANNEL" }, 15000);
+      if (error || !response?.success) {
+        await reportCommandResultHttp(commandId, false, "youtube_studio", [], error || "Channel detection failed");
+      } else {
+        await reportCommandResultHttp(
+          commandId,
+          true,
+          "youtube_studio",
+          [],
+          undefined,
+          JSON.stringify(response.channel)
+        );
+      }
+      break;
+    }
+
+    case "INSPECT_PAGE_STATE": {
+      const p = (msg.payload || {}) as {
+        id?: string;
+        providerId?: ProviderId;
+        url?: string;
+        captureScreenshot?: boolean;
+        maxControls?: number;
+      };
+      const commandId = p.id || msg.requestId || "";
+      const targetProvider = (p.providerId || "google_flow") as ProviderId;
+      let tab: chrome.tabs.Tab | undefined;
+      if (p.url) {
+        const tabs = await chrome.tabs.query({});
+        tab = tabs.find((t) => (t.url || "").includes(p.url!));
+      }
+      if (!tab) {
+        if (targetProvider === ("youtube_studio" as ProviderId)) {
+          tab = (await ensureYouTubeStudioTab(p.url, commandId)) || undefined;
+        } else {
+          const resolved = await ensureTabForProvider(
+            targetProvider,
+            undefined,
+            targetProvider,
+            commandId,
+            p.url
+          );
+          tab = resolved?.tab;
+        }
+      }
+      if (!tab?.id) {
+        await reportCommandResultHttp(commandId, false, targetProvider, [], "Could not locate or open target tab");
+        return;
+      }
+      try {
+        if (tab.windowId !== undefined) {
+          await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+        }
+        await chrome.tabs.update(tab.id, { active: true });
+        await new Promise((r) => setTimeout(r, 400));
+      } catch {}
+
+      let screenshotBase64: string | null = null;
+      let screenshotError: string | null = null;
+      if (p.captureScreenshot !== false) {
+        try {
+          const dataUrl = await (chrome.tabs as any).captureVisibleTab(tab.windowId, { format: "png" });
+          if (dataUrl && dataUrl.startsWith("data:image/png;base64,")) {
+            screenshotBase64 = dataUrl.slice("data:image/png;base64,".length);
+          } else {
+            screenshotError = "captureVisibleTab returned empty or non-PNG data";
+          }
+        } catch (err: any) {
+          screenshotError = String(err?.message || err || "captureVisibleTab failed");
+        }
+      }
+
+      const { response, error } = await sendTabMessageSafe<any>(
+        tab.id,
+        { type: "INSPECT_PAGE_STATE", payload: { maxControls: p.maxControls || 120 } },
+        15000
+      );
+      if (error || !response?.success) {
+        await reportCommandResultHttp(commandId, false, targetProvider, [], error || "Page inspection failed");
+      } else {
+        const profileId = await getExtensionProfileId();
+        const resultPayload = {
+          snapshot: response.snapshot,
+          screenshotBase64,
+          screenshotError,
+          profileId,
+        };
+        try {
+          await fetch(`${ENGINE_BASE_URL}/api/browser-bridge/command-result`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              command_id: commandId,
+              success: true,
+              provider_id: targetProvider,
+              images: [],
+              videos: [],
+              text: JSON.stringify(resultPayload),
+              tab_url: response.snapshot?.url || tab.url || null,
+            }),
+          });
+        } catch {}
+      }
+      break;
+    }
+
     case "CANCEL_EXECUTION": {
       const p = (msg.payload || {}) as { command_id?: string; commandId?: string; provider_id?: string; providerId?: string };
       await dispatchCancelCommands([
@@ -1016,6 +1223,228 @@ async function sendCommandToProviderTab<T extends { success?: boolean; rateLimit
   return { target, response: res.response, error: res.error };
 }
 
+async function trustedClickViaDebugger(
+  tabId: number,
+  x: number,
+  y: number
+): Promise<{ success: boolean; error?: string }> {
+  const target = { tabId };
+  const dbg = (chrome as any).debugger;
+  if (!dbg) {
+    return { success: false, error: "chrome.debugger API unavailable" };
+  }
+  let attached = false;
+  try {
+    try {
+      await dbg.detach(target);
+    } catch {}
+    await dbg.attach(target, "1.3");
+    attached = true;
+    await dbg.sendCommand(target, "Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x,
+      y,
+      button: "none",
+    });
+    await dbg.sendCommand(target, "Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x,
+      y,
+      button: "left",
+      clickCount: 1,
+    });
+    await dbg.sendCommand(target, "Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      x,
+      y,
+      button: "left",
+      clickCount: 1,
+    });
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: String(err?.message || err || "trusted click failed") };
+  } finally {
+    if (attached) {
+      try {
+        await dbg.detach(target);
+      } catch {}
+    }
+  }
+}
+
+async function setFileInputViaDebugger(
+  tabId: number,
+  selector: string,
+  filePath: string
+): Promise<{ success: boolean; error?: string }> {
+  const target = { tabId };
+  const dbg = (chrome as any).debugger;
+  if (!dbg) {
+    return { success: false, error: "chrome.debugger API unavailable. Reload the extension after updating manifest.json." };
+  }
+  let attached = false;
+  try {
+    try {
+      await dbg.detach(target);
+    } catch {}
+    await dbg.attach(target, "1.3");
+    attached = true;
+
+    // Deep shadow-DOM piercing lookup so Polymer/Lit components in YouTube Studio always resolve
+    const evalExpr = `(() => {
+      const sel = ${JSON.stringify(selector)};
+      const seen = new Set();
+      function find(root) {
+        if (!root || seen.has(root)) return null;
+        seen.add(root);
+        try {
+          const direct = root.querySelector(sel);
+          if (direct) return direct;
+        } catch (e) {}
+        let kids = [];
+        try { kids = root.querySelectorAll('*'); } catch (e) {}
+        for (const el of kids) {
+          if (el.shadowRoot) {
+            const hit = find(el.shadowRoot);
+            if (hit) return hit;
+          }
+        }
+        return null;
+      }
+      return find(document);
+    })()`;
+
+    const evalRes = await dbg.sendCommand(target, "Runtime.evaluate", {
+      expression: evalExpr,
+      returnByValue: false,
+    });
+    const objectId = evalRes?.result?.objectId;
+    if (!objectId) {
+      return { success: false, error: `File input not found for selector: ${selector}` };
+    }
+
+    await dbg.sendCommand(target, "DOM.setFileInputFiles", {
+      objectId,
+      files: [filePath],
+    });
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || String(err) };
+  } finally {
+    if (attached) {
+      await dbg.detach(target).catch(() => {});
+    }
+  }
+}
+
+async function ensureYouTubeStudioTab(
+  targetUrl?: string,
+  commandId?: string
+): Promise<chrome.tabs.Tab | null> {
+  const launchUrl = targetUrl || "https://studio.youtube.com/";
+  const allTabs = await chrome.tabs.query({});
+  const studioTabs = allTabs.filter((t) => t.url && t.url.includes("studio.youtube.com"));
+  const preferred =
+    studioTabs.find((t: any) => t.active && !t.discarded) ||
+    studioTabs.find((t: any) => !t.discarded) ||
+    studioTabs[0];
+
+  if (preferred?.id) {
+    if (targetUrl && !preferred.url?.includes(targetUrl.replace(/\/+$/, ""))) {
+      if (commandId) {
+        reportCommandStepHttp(commandId, `🌐 Navigating YouTube Studio to ${targetUrl}...`);
+      }
+      await chrome.tabs.update(preferred.id, { url: targetUrl, active: true });
+      await waitForTabComplete(preferred.id, 18000);
+      await waitForContentScriptReady(preferred.id, 3000);
+      return (await chrome.tabs.get(preferred.id).catch(() => preferred)) || preferred;
+    }
+    await chrome.tabs.update(preferred.id, { active: true });
+    if (preferred.windowId) {
+      await chrome.windows.update(preferred.windowId, { focused: true }).catch(() => {});
+    }
+    return preferred;
+  }
+
+  if (commandId) {
+    reportCommandStepHttp(commandId, `🌐 Opening YouTube Studio (${launchUrl}) in Chrome...`);
+  }
+  let newTab = await chrome.tabs.create({ url: launchUrl, active: true }).catch(() => null);
+  if (!newTab?.id) {
+    const win = await (chrome.windows as any).create({ url: launchUrl, focused: true }).catch(() => null);
+    newTab = win?.tabs?.[0] || null;
+  }
+  if (!newTab?.id) return null;
+  if (newTab.windowId) {
+    await chrome.windows.update(newTab.windowId, { focused: true }).catch(() => {});
+  }
+  await waitForTabComplete(newTab.id, 20000);
+  await waitForContentScriptReady(newTab.id, 3500);
+  await syncTabsToEngineHttp(true);
+  return (await chrome.tabs.get(newTab.id).catch(() => newTab)) || newTab;
+}
+
+async function reportYouTubeUploadResultHttp(
+  commandId: string,
+  result: YouTubeUploadResult
+): Promise<void> {
+  if (!commandId) return;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 12000);
+    await fetch(`${ENGINE_BASE_URL}/api/browser-bridge/command-result`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: ctrl.signal,
+      body: JSON.stringify({
+        command_id: commandId,
+        success: result.success,
+        provider_id: "youtube_studio",
+        images: [],
+        videos: [],
+        text: result.videoUrl || result.uploadStatus || null,
+        tab_url: result.videoUrl || null,
+        error: result.success ? null : (result.error || "YouTube upload failed"),
+        youtube_result: result,
+      }),
+    });
+    clearTimeout(timer);
+  } catch {}
+}
+
+async function runYouTubeUploadInTab(
+  task: YouTubeUploadTask,
+  commandId: string
+): Promise<YouTubeUploadResult> {
+  const initialUrl = task.channelId
+    ? `https://studio.youtube.com/channel/${encodeURIComponent(task.channelId)}`
+    : "https://studio.youtube.com/";
+
+  const maxTimeoutMs = Math.max(120, task.timeoutSeconds || 1800) * 1000 + 60000;
+
+  let nextUrl: string | undefined = initialUrl;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const tab = await ensureYouTubeStudioTab(nextUrl, commandId);
+    if (!tab?.id) {
+      return { commandId, success: false, error: "Could not open YouTube Studio tab in Chrome." };
+    }
+    const { response, error } = await sendTabMessageSafe<YouTubeUploadResult>(
+      tab.id,
+      { type: "EXECUTE_YOUTUBE_UPLOAD", payload: { ...task, id: commandId } },
+      maxTimeoutMs
+    );
+    if (error || !response) {
+      return { commandId, success: false, error: error || "No response from YouTube Studio tab." };
+    }
+    if (response.needsNavigation && attempt === 0) {
+      nextUrl = response.needsNavigation;
+      continue;
+    }
+    return { ...response, commandId };
+  }
+  return { commandId, success: false, error: "Failed to navigate to target YouTube channel." };
+}
+
 // Collect aggregate status across all providers
 async function collectBridgeStatus(): Promise<{
   nativeHostConnected: boolean;
@@ -1035,6 +1464,20 @@ async function collectBridgeStatus(): Promise<{
       capabilities: adapter.capabilities,
     };
   }
+
+  // Include YouTube Studio status without polluting AI generation ProviderRegistry
+  const allTabs = await chrome.tabs.query({});
+  const ytTab =
+    allTabs.find((t: any) => t.url && t.url.includes("studio.youtube.com") && !t.discarded) ||
+    allTabs.find((t) => t.url && t.url.includes("studio.youtube.com")) ||
+    null;
+  result["youtube_studio"] = {
+    providerId: "youtube_studio" as ProviderId,
+    name: "YouTube Studio",
+    isOpen: ytTab !== null,
+    tabId: ytTab?.id,
+    url: ytTab?.url,
+  };
 
   return {
     nativeHostConnected: nativePort !== null,
@@ -1067,9 +1510,51 @@ chrome.runtime.onMessage.addListener((message: NativeHostMessage, sender, sendRe
     return false;
   }
 
+  if (message.type === "TRUSTED_CLICK_VIA_DEBUGGER") {
+    const tabId = sender.tab?.id;
+    const payload = (message.payload || {}) as { x?: number; y?: number };
+    if (!tabId || typeof payload.x !== "number" || typeof payload.y !== "number") {
+      sendResponse({ success: false, error: "Missing tabId, x, or y" });
+      return false;
+    }
+    trustedClickViaDebugger(tabId, payload.x, payload.y).then((res) => {
+      sendResponse(res);
+    });
+    return true;
+  }
+
+  if (message.type === "SET_FILE_INPUT_VIA_DEBUGGER") {
+    const tabId = sender.tab?.id;
+    const payload = (message.payload || {}) as { selector?: string; filePath?: string };
+    if (!tabId || !payload.selector || !payload.filePath) {
+      sendResponse({ success: false, error: "Missing tabId, selector, or filePath" });
+      return false;
+    }
+    setFileInputViaDebugger(tabId, payload.selector, payload.filePath).then((res) => {
+      sendResponse(res);
+    });
+    return true; // async response
+  }
+
+  if (message.type === "GET_PROFILE_ID") {
+    getExtensionProfileId().then((profileId) => {
+      sendResponse({ success: true, profileId });
+    });
+    return true;
+  }
+
+  if (message.type === "SET_PROFILE_ID") {
+    const raw = String((message.payload as any)?.profileId || "");
+    setExtensionProfileId(raw).then((profileId) => {
+      void syncTabsToEngineHttp(true);
+      sendResponse({ success: true, profileId });
+    });
+    return true;
+  }
+
   if (message.type === "GET_STATUS") {
-    collectBridgeStatus().then((status) => {
-      sendResponse(status);
+    Promise.all([collectBridgeStatus(), getExtensionProfileId()]).then(([status, profileId]) => {
+      sendResponse({ ...status, profileId });
     });
     return true; // async response
   }
@@ -1082,9 +1567,15 @@ let lastSyncedAtMs = 0;
 async function syncTabsToEngineHttp(force = false): Promise<void> {
   try {
     const status = await collectBridgeStatus();
-    const signature = JSON.stringify(
-      Object.entries(status.providers).map(([k, v]) => [k, Boolean(v?.isOpen), v?.url || ""])
-    );
+    const profileId = await getExtensionProfileId();
+    const youtubeChannelIds = await collectOpenYouTubeChannelIds();
+    const googleFlowOpen = Boolean(status.providers?.google_flow?.isOpen);
+    const signature = JSON.stringify([
+      profileId,
+      googleFlowOpen,
+      youtubeChannelIds,
+      ...Object.entries(status.providers).map(([k, v]) => [k, Boolean(v?.isOpen), v?.url || ""]),
+    ]);
     const now = Date.now();
     if (!force && signature === lastSyncedSignature && now - lastSyncedAtMs < 10000) {
       return;
@@ -1095,7 +1586,12 @@ async function syncTabsToEngineHttp(force = false): Promise<void> {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal: ctrl.signal,
-      body: JSON.stringify({ providers: status.providers }),
+      body: JSON.stringify({
+        providers: status.providers,
+        profile_id: profileId || null,
+        youtube_channel_ids: youtubeChannelIds,
+        google_flow_open: googleFlowOpen,
+      }),
     });
     clearTimeout(timer);
     if (resp.ok) {
@@ -1105,7 +1601,7 @@ async function syncTabsToEngineHttp(force = false): Promise<void> {
   } catch {}
 }
 
-// Watch tab updates & closures to detect when AI provider tabs open or close
+// Watch tab updates & closures to detect when AI provider or YouTube Studio tabs open or close
 chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
   if (changeInfo.status === "complete" && tab.url) {
     const adapter = providerRegistry.findByUrl(tab.url);
@@ -1114,6 +1610,17 @@ chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
         type: "STATUS_UPDATE",
         payload: {
           providerId: adapter.id,
+          isOpen: true,
+          url: tab.url,
+        },
+      });
+      syncTabsToEngineHttp(true);
+      pollEngineCommandsHttpLoop();
+    } else if (tab.url.includes("studio.youtube.com")) {
+      sendToNativeHost({
+        type: "STATUS_UPDATE",
+        payload: {
+          providerId: "youtube_studio",
           isOpen: true,
           url: tab.url,
         },
@@ -1160,7 +1667,9 @@ async function pollEngineCommandsHttpLoop() {
           const abortTimer = setTimeout(() => ctrl.abort(), 24000);
           let resp: Response;
           try {
-            resp = await fetch(`${ENGINE_BASE_URL}/api/browser-bridge/poll-commands?wait_s=18`, {
+            const profileId = await getExtensionProfileId();
+            const profileQuery = profileId ? `&profile_id=${encodeURIComponent(profileId)}` : "";
+            resp = await fetch(`${ENGINE_BASE_URL}/api/browser-bridge/poll-commands?wait_s=18${profileQuery}`, {
               signal: ctrl.signal,
             });
           } finally {

@@ -20,7 +20,7 @@ from engine.narration.steps.factview import (
 )
 
 CRITIQUE_PROMPT_VERSION = "v1"
-JUDGE_PROMPT_VERSIONS = {"grounded": "v2"}  # v2 judges against the story context, not one picture
+JUDGE_PROMPT_VERSIONS = {"grounded": "v2", "voice": "v2"}  # grounded v2 judges against the story context; voice v2 takes the bible POV
 PAIR_STEP = "critique_pair"
 JUDGES = ("grounded", "clear", "voice", "flow")
 # Only grounding blocks: a 9B judge's style verdicts are too noisy to gate on (real Ch927 run: clear 38 %, flow 34 %).
@@ -56,7 +56,7 @@ async def judge_lines(
                              story=beat_context(sheet, ln.panel_id) + " | present in this scene: "
                              + cast_line(present_ids(scene_panels(sheet, ln.panel_id, facts)), names, bible)),
             "clear": dict(previous=prev, line=ln.text),
-            "voice": dict(style=style, line=ln.text),
+            "voice": dict(style=style, line=ln.text, pov=bible.narrator_voice.pov_phrase),
             "flow": dict(previous=prev, line=ln.text),
         }
         # a scene's first line is meant to jump; judging its flow against the last scene only adds noise

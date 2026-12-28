@@ -118,13 +118,14 @@ def analyze_rgb(
     if getattr(adapter, "name", "") != "classical":
         from .detection.bubbles import detect_bubbles
         result.bubbles = _merge_bubbles(result.bubbles, detect_bubbles(rgb))
-    from .geometry import bubble_extraction_boxes
-    extraction_boxes = bubble_extraction_boxes(panels, result.bubbles, width, height)
-    if extraction_boxes:
-        warnings.append(f"extraction boundary includes speech bubbles for {len(extraction_boxes)} panel(s)")
-    for panel in panels:
-        if panel.id in extraction_boxes:
-            panel.evidence["extraction_box"] = list(extraction_boxes[panel.id])
+    if settings.expand_for_bubbles:
+        from .geometry import bubble_extraction_boxes
+        extraction_boxes = bubble_extraction_boxes(panels, result.bubbles, width, height)
+        if extraction_boxes:
+            warnings.append(f"extraction boundary includes speech bubbles for {len(extraction_boxes)} panel(s)")
+        for panel in panels:
+            if panel.id in extraction_boxes:
+                panel.evidence["extraction_box"] = list(extraction_boxes[panel.id])
     mode = ReadingMode(reading_mode) if not isinstance(reading_mode, ReadingMode) else reading_mode
     if segmentation in ("sam2", "sam2.1", "auto"):
         from .segmentation import SamSegmenter, refine_low_confidence
@@ -361,13 +362,14 @@ def analyze_strip(
     merged = merge_tiled_panels(panels, plan, gutter_rows=gutter_rows,
                                 iou_threshold=min(0.5, settings.duplicate_iou))
     merged = split_at_gutters(merged, local_gutters, width)
-    from .geometry import bubble_extraction_boxes
-    extraction_boxes = bubble_extraction_boxes(merged, bubbles, width, total_height)
-    if extraction_boxes:
-        warnings.append(f"extraction boundary includes speech bubbles for {len(extraction_boxes)} panel(s)")
-    for panel in merged:
-        if panel.id in extraction_boxes:
-            panel.evidence["extraction_box"] = list(extraction_boxes[panel.id])
+    if settings.expand_for_bubbles:
+        from .geometry import bubble_extraction_boxes
+        extraction_boxes = bubble_extraction_boxes(merged, bubbles, width, total_height)
+        if extraction_boxes:
+            warnings.append(f"extraction boundary includes speech bubbles for {len(extraction_boxes)} panel(s)")
+        for panel in merged:
+            if panel.id in extraction_boxes:
+                panel.evidence["extraction_box"] = list(extraction_boxes[panel.id])
     if segmentation in ("sam2", "sam2.1", "auto"):
         from .segmentation import SamSegmenter, refine_low_confidence
         preview_rgb = _read_strip_window(pages, 0, 0, width, min(total_height, 4096))
@@ -422,6 +424,12 @@ def analyze_strip(
         panel.box = relative
         panel.evidence["strip_box"] = [round(sx, 2), round(sy, 2), round(sw, 2), round(sh, 2)]
         panel.evidence["strip_page_count"] = len(pages)
+        if panel.evidence.get("extraction_box"):
+            ex, ey, ew, eh = panel.evidence["extraction_box"]
+            panel.evidence["strip_extraction_box"] = [round(ex, 2), round(ey, 2), round(ew, 2), round(eh, 2)]
+            panel.evidence["extraction_box"] = [
+                int(round(ex)), int(round(ey - target.y0)), max(1, int(round(ew))), max(1, int(round(eh))),
+            ]
         if panel.polygon:
             panel.evidence["strip_polygon"] = [[round(px, 2), round(py, 2)] for px, py in panel.polygon]
             panel.polygon = [(int(round(px)), int(round(py - target.y0))) for px, py in panel.polygon]
@@ -547,15 +555,36 @@ def persist_page(
         try:
             if candidate.evidence.get("strip_box") and strip_pages:
                 image = _crop_strip_candidate(strip_pages, crop_candidate, mode)
+                if settings.trim_white_margins and mode is CropMode.RECT:
+                    from .filters import trim_outer_blank_margins
+                    image = trim_outer_blank_margins(image)
                 _save_image(image, target)
             else:
-                _, result = extract_candidate(page_image, crop_candidate, target, mode=mode,
-                                              padding=settings.rect_padding)
+                image, result = extract_candidate(page_image, crop_candidate, target, mode=mode,
+                                                  padding=settings.rect_padding, write=not settings.trim_white_margins)
+                if settings.trim_white_margins and mode is CropMode.RECT:
+                    from .filters import trim_outer_blank_margins
+                    image = trim_outer_blank_margins(image)
+                    _save_image(image, target)
         except Exception as error:
             logger.warning("CIE crop failed for %s: %s", panel_id, error)
             continue
 
         row = qa_by_id.get(panel_id)
+        status = _panel_status(row.state) if row else "NEEDS_REVIEW"
+        if settings.filter_non_story:
+            from .filters import classify_non_story_panel
+            seq_num = int(candidate.evidence.get("reading_order") or order_index.get(panel_id, count + 1))
+            total_in_scope = int(analysis.qa.metrics.get("chapter_total") or len(analysis.order) or len(analysis.panels))
+            decision = classify_non_story_panel(
+                image,
+                seq=seq_num,
+                total_panels=total_in_scope,
+                promo_hits=candidate.evidence.get("promo_hits"),
+            )
+            if decision.exclude:
+                status = "IGNORED"
+                candidate.evidence["excluded_reason"] = decision.reason
         x, y, w, h = candidate.box
         record = PanelRecord(
             id=panel_id, project_id=project.id, page_id=page.id,
@@ -571,7 +600,7 @@ def persist_page(
             detection_method=f"CIE_{analysis.detector.upper()}",
             confidence=round(float(candidate.detection_confidence), 4),
             panel_type=candidate.panel_kind.value,
-            status=_panel_status(row.state) if row else "NEEDS_REVIEW",
+            status=status,
             manually_modified=False, created_at=utc_now(), updated_at=utc_now(),
         )
         db.add(record)
@@ -599,6 +628,49 @@ def persist_page(
 def _now() -> str:
     from datetime import datetime, timezone
     return datetime.now(timezone.utc).isoformat()
+
+
+def _mark_chapter_edge_promos(db, project, panels_dir: Path, *, edge_window: int = 2) -> int:
+    """Use real OCR (when available) to mark cover/ending promo cards as IGNORED."""
+    from engine.database.models import PanelRecord
+    from engine.imaging.content_cleanup import is_promo_text, load_rules
+    try:
+        from engine.ocr.providers.registry import ocr_registry
+        ocr = ocr_registry.get_default_engine()
+        if not ocr.is_available() or "mock" in ocr.engine_id.lower():
+            return 0
+    except Exception:
+        return 0
+    rows = (
+        db.query(PanelRecord)
+        .filter(PanelRecord.project_id == project.id)
+        .order_by(PanelRecord.sequence.asc())
+        .all()
+    )
+    if not rows:
+        return 0
+    edges = rows[:edge_window] + [r for r in rows[-edge_window:] if r not in rows[:edge_window]]
+    labels = load_rules().labels
+    marked = 0
+    for row in edges:
+        if row.status == "IGNORED" or not row.crop_filename:
+            continue
+        crop_path = panels_dir / row.crop_filename
+        if not crop_path.is_file():
+            continue
+        try:
+            regions = ocr.extract_text(crop_path, row.id).regions
+            text = " | ".join(r.detected_text.strip() for r in regions if r.detected_text.strip())
+            if text and is_promo_text(text, labels):
+                row.status = "IGNORED"
+                row.updated_at = utc_now()
+                db.add(row)
+                marked += 1
+        except Exception as error:
+            logger.debug("edge promo OCR skipped for %s: %s", row.id, error)
+    if marked:
+        db.flush()
+    return marked
 
 
 def _crop_strip_candidate(pages: list[StripPageInput], candidate: PanelCandidate, mode: CropMode) -> Image.Image:
@@ -672,6 +744,7 @@ def detect_project(
                 warnings=strip.analysis.warnings,
             )
             subset.qa.metrics["reading_mode"] = "vertical"
+            subset.qa.metrics["chapter_total"] = len(strip.analysis.order) or len(strip.analysis.panels)
             total += persist_page(db, project, by_page[page_id], subset, settings=settings,
                                   strip_pages=inputs, replace=replace)
             summaries.append({"page_id": page_id, "panels": len(panels),
@@ -691,6 +764,8 @@ def detect_project(
             summaries.append({"page_id": page.id, "panels": count, "state": analysis.qa.state.value})
             progress(index / max(1, len(pages)), f"Detected {count} panels on page {index}/{len(pages)}")
 
+    if settings.filter_non_story:
+        _mark_chapter_edge_promos(db, project, workspace / "panels")
     project.settings = {
         **(project.settings or {}),
         "cie": {

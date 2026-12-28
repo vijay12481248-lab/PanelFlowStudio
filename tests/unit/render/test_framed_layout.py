@@ -29,17 +29,17 @@ def red_box(frame):
     return xs.min(), xs.max(), ys.min(), ys.max()
 
 
-def test_small_panel_is_not_blown_up_to_fill_the_screen(tmp_path):
+def test_small_panel_caps_upscale_to_recap_limit(tmp_path):
     [frame] = compose(tmp_path, (20, 20), [30])
     x0, x1, y0, y1 = red_box(frame)
-    assert 20 <= x1 - x0 + 1 <= 24 and 20 <= y1 - y0 + 1 <= 24  # at most 1.15x its real pixels
+    assert 38 <= x1 - x0 + 1 <= 42 and 38 <= y1 - y0 + 1 <= 42  # capped at 2.0x its real pixels
     assert frame[0, 0].max() == 0  # the rest of the screen is backdrop
 
 
-def test_wide_panel_leaves_room_for_the_backdrop(tmp_path):
+def test_wide_panel_fills_full_frame_recap_style(tmp_path):
     [frame] = compose(tmp_path, (1920, 1080), [30])
     x0, x1, y0, y1 = red_box(frame)
-    assert x0 >= W * 0.05 and W - 1 - x1 >= W * 0.05 and y0 >= H * 0.05  # no full-bleed 16:9 panel
+    assert x0 == 0 and x1 == W - 1 and y0 == 0 and y1 == H - 1  # full-bleed 16:9 panel
 
 
 def test_slow_move_is_smooth_at_sub_pixel_steps(tmp_path):
@@ -53,10 +53,12 @@ def test_slow_move_is_smooth_at_sub_pixel_steps(tmp_path):
     assert steps.min() > 0.2 and np.abs(np.diff(steps)).max() < 0.05, steps
 
 
-def test_new_panel_slides_in_then_settles(tmp_path):
+def test_new_panel_cuts_in_immediately_without_slide_lag(tmp_path):
     first, settled = compose(tmp_path, (40, 80), [0, 30])
-    assert red_box(first)[0] > red_box(settled)[0] + 10  # starts to the right
-    assert red_box(first)[1] <= W - 1                    # but is already on screen on its first frame
+    assert red_box(first)[0] == red_box(settled)[0]  # instant hard cut, already in final position
+    assert red_box(first)[3] - red_box(first)[2] + 1 == 160  # 2.0x upscale cap applied
+    [tall] = compose(tmp_path, (60, 120), [0])
+    assert red_box(tall)[2] == 0 and red_box(tall)[3] == H - 1  # full-height vertical framing
 
 
 def test_particles_are_deterministic_and_off_by_default(tmp_path):

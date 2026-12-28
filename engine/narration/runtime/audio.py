@@ -193,6 +193,7 @@ class Qwen3Tts:
                 "--top-p", str(sampler["top_p"]),
                 "--top-k", str(int(sampler["top_k"])),
                 "--repetition-penalty", str(sampler["repetition_penalty"]),
+                "--max-new-tokens", str(max(384, len(text.split()) * 24)),
                 "--ref-audio", str(ref_path),
             ]
 
@@ -241,6 +242,9 @@ class Qwen3Tts:
                     "language": "English",
                     "ref_audio": str(self._reference(voice)),
                     **{k: sampler_for(emotion)[k] for k in ("temperature", "top_p", "top_k", "repetition_penalty")},
+                    # Bound EOS-miss loops: without a cap a sampled run can
+                    # generate to the library maximum for many minutes.
+                    "max_new_tokens": max(384, len(text.split()) * 24),
                 }
                 tasks.append(task)
             inp, out = work / "in.json", work / "out.json"
